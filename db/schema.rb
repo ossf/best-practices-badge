@@ -216,7 +216,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_01_230000) do
     t.integer "warnings_strict_status", limit: 2, default: 0, null: false
     t.text "warnings_strict_justification"
     t.integer "know_secure_design_status", limit: 2, default: 0, null: false
-    t.datetime "last_link_check_at", comment: "Timestamp of most recent automated broken-link check"
     t.text "know_secure_design_justification"
     t.integer "know_common_errors_status", limit: 2, default: 0, null: false
     t.text "know_common_errors_justification"
@@ -309,8 +308,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_01_230000) do
     t.integer "access_continuity_status", limit: 2, default: 0, null: false
     t.text "access_continuity_justification"
     t.integer "bus_factor_status", limit: 2, default: 0, null: false
-    t.integer "broken_link_notification_send_attempts", default: 0, null: false, comment: "Failed attempts to deliver the pending broken-link warning"
-    t.text "pending_broken_link_notifications", default: "", null: false, comment: "JSON payload for a broken-link warning awaiting delivery"
     t.text "bus_factor_justification"
     t.integer "documentation_roadmap_status", limit: 2, default: 0, null: false
     t.text "documentation_roadmap_justification"
@@ -579,6 +576,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_01_230000) do
     t.date "badge_warning_effective_date", comment: "Date when pending criteria changes take effect (i.e., when the badge will be lost)"
     t.integer "loss_send_attempts", default: 0, null: false, comment: "Failed attempts to deliver the pending badge-loss notification; reset to 0 when a loss is newly recorded"
     t.integer "warning_send_attempts", default: 0, null: false, comment: "Failed attempts to deliver the pending badge-warning notification; reset to 0 when a warning is newly recorded"
+    t.datetime "last_link_check_at", comment: "Timestamp of most recent automated broken-link check"
+    t.text "pending_broken_link_notifications", default: "", null: false, comment: "JSON payload for a broken-link warning awaiting delivery"
+    t.integer "broken_link_notification_send_attempts", default: 0, null: false, comment: "Failed attempts to deliver the pending broken-link warning"
     t.index ["achieved_gold_at"], name: "index_projects_on_achieved_gold_at"
     t.index ["achieved_passing_at"], name: "index_projects_on_achieved_passing_at"
     t.index ["achieved_silver_at"], name: "index_projects_on_achieved_silver_at"
@@ -926,8 +926,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_01_230000) do
     t.string "password_digest"
     t.string "secret_token"
     t.string "validation_code"
-    t.text "email"
-    t.text "original_email"
     t.datetime "created_at", precision: nil, null: false
     t.datetime "updated_at", precision: nil, null: false
     t.string "role", comment: "'admin' for administrators; blank/nil for normal users"
@@ -949,6 +947,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_01_230000) do
     t.datetime "activation_email_sent_at"
     t.boolean "notification_emails", default: true, null: false
     t.boolean "important_notifications", default: true, null: false
+    t.text "email"
+    t.text "original_email"
     t.index ["created_at"], name: "index_users_on_created_at_local", where: "((provider)::text = 'local'::text)"
     t.index ["email"], name: "email_local_unique", unique: true, where: "((provider)::text = 'local'::text)"
     t.index ["email"], name: "index_users_on_email"
