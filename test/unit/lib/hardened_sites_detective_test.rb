@@ -160,6 +160,41 @@ class HardenedSitesDetectiveTest < ActiveSupport::TestCase
 
     assert_equal CriterionStatus::MET, result[:hardened_site_status][:value]
     assert_equal 3, result[:hardened_site_status][:confidence]
+    explanation = result[:hardened_site_status][:explanation]
+    assert_includes explanation, "<#{homepage_url}>"
+    assert_includes explanation, "<#{repo_url}>"
+
+    # Autofill must satisfy Gold's evidence rule, not just select Met.
+    @project.hardened_site_status = CriterionStatus::UNKNOWN
+    @project.hardened_site_justification = nil
+    Chief.new(@project, proc { Octokit::Client.new }).apply_changes(@project, result)
+
+    assert_equal :criterion_passing,
+                 @project.get_criterion_result(Criteria['2'][:hardened_site])
+  end
+
+  test 'successful autofill includes a shared site URL once in another locale' do
+    url = 'https://secure.example.com/'
+    headers = {
+      'content-security-policy' => "default-src 'self'; frame-ancestors 'none'",
+      'strict-transport-security' => 'max-age=31536000',
+      'x-content-type-options' => 'nosniff'
+    }
+    @evidence.instance_variable_set(:@cached_data, {
+                                      url => { meta: headers, body_raw: nil, encoding: nil }
+                                    })
+
+    I18n.with_locale(:fr) do
+      result = @detective.analyze(@evidence, { homepage_url: url, repo_url: url })
+      explanation = result[:hardened_site_status][:explanation]
+
+      assert_includes explanation, "<#{url}>"
+      assert_equal 1, explanation.scan(url).size
+      @project.hardened_site_status = result[:hardened_site_status][:value]
+      @project.hardened_site_justification = explanation
+      assert_equal :criterion_passing,
+                   @project.get_criterion_result(Criteria['2'][:hardened_site])
+    end
   end
 
   test 'analyze returns UNMET when security headers missing' do

@@ -18,10 +18,11 @@ class HardenedSitesDetective < Detective
     x-content-type-options
   ].freeze
 
-  def met_result
+  def met_result(urls)
+    explanation = I18n.t('detectives.hardened_sites.all_headers_found')
     {
       value: CriterionStatus::MET, confidence: 3,
-      explanation: I18n.t('detectives.hardened_sites.all_headers_found')
+      explanation: "#{explanation} #{urls.map { |url| "<#{url}>" }.join(', ')}"
     }
   end
 
@@ -113,7 +114,7 @@ class HardenedSitesDetective < Detective
       all_problems = problems_in_urls(evidence, urls)
       results[:hardened_site_status] =
         if all_problems.empty?
-          met_result
+          met_result(urls)
         else
           answer = unmet_missing_result
           answer[:explanation] += all_problems.join(', ')
