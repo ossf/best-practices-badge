@@ -145,7 +145,7 @@ gem 'paper_trail', '~> 17.0' # Record previous versions of project data
 gem 'pg', '~> 1.7' # PostgreSQL database, used for data storage
 gem 'pg_search', '~> 2.4' # PostgreSQL full-text search
 gem 'puma', '~> 8.0' # Faster webserver; recommended by Heroku
-gem 'rack', '~> 3.2.7' # interface between web server + web framework (Rails)
+gem 'rack', '~> 3.2.9' # interface between web server + web framework (Rails)
 gem 'rack-attack', '~> 6.8' # Implement rate limiting
 gem 'rack-cors', '~> 3.0' # Enable CORS so JavaScript clients can get JSON
 gem 'rack-headers_filter', '~> 0.0.1' # Filter out "dangerous" headers
@@ -171,7 +171,7 @@ gem 'solid_queue', '~> 1.7' # ActiveJob database backend
 # in deployment (icons no longer displayed) that does NOT occur locally.
 # WARNING!!!!
 gem 'sprockets-rails', '3.5.2' # Rails. Asset precompilation
-gem 'terser', '~> 1.1', require: false # Minify JavaScript
+gem 'terser', '~> 1.2', require: false # Minify JavaScript
 gem 'sentry-ruby' # Support Sentry real-time crash reporting
 gem 'sentry-rails' # Support Sentry real-time crash reporting
 gem 'ssrf_filter' # Ensure external URLs don't resolve to invalid IP addrs
