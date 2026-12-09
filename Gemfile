@@ -171,7 +171,7 @@ gem 'solid_queue', '~> 1.7' # ActiveJob database backend
 # in deployment (icons no longer displayed) that does NOT occur locally.
 # WARNING!!!!
 gem 'sprockets-rails', '3.5.2' # Rails. Asset precompilation
-gem 'terser', '~> 1.1', require: false # Minify JavaScript
+gem 'terser', '~> 1.2', require: false # Minify JavaScript
 gem 'sentry-ruby' # Support Sentry real-time crash reporting
 gem 'sentry-rails' # Support Sentry real-time crash reporting
 gem 'ssrf_filter' # Ensure external URLs don't resolve to invalid IP addrs
