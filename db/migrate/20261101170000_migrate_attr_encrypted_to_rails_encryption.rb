@@ -8,6 +8,12 @@
 # legacy columns before removing the new ones. Both run inside PostgreSQL's
 # migration transaction.
 # Use a migration-local model so future User callbacks cannot affect the copy.
+#
+# Once this migration is trusted, a future cleanup will drop the legacy
+# columns (encrypted_email, encrypted_email_iv, email_bidx), remove the
+# `down` path's blind_index use, and remove the blind_index gem. See the
+# Gemfile note on blind_index, which marks that gem as temporary for the
+# same reason.
 class MigrateAttrEncryptedToRailsEncryption < ActiveRecord::Migration[8.1]
   class MigrationUser < ActiveRecord::Base
     self.table_name = 'users'
