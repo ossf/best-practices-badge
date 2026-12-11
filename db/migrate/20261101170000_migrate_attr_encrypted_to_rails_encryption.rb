@@ -92,8 +92,18 @@ class MigrateAttrEncryptedToRailsEncryption < ActiveRecord::Migration[8.1]
     [key_hex('EMAIL_ENCRYPTION_KEY', '1')].pack('H*')
   end
 
+  # Match the app's fail-closed posture (config/application.rb): never
+  # encrypt with the publicly known test keys outside test and development.
+  # A missing production key must stop the migration instead of silently
+  # writing data that the real key can no longer decrypt.
   def key_hex(name, test_digit)
-    Rails.env.test? ? (test_digit * 64) : ENV.fetch(name, test_digit * 64)
+    return test_digit * 64 if Rails.env.test?
+
+    hex = ENV[name]
+    return hex if hex.present?
+    raise StandardError, "#{name} must be set in production" if Rails.env.production?
+
+    test_digit * 64
   end
 
   def legacy_attributes(email)

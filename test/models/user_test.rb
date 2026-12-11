@@ -165,6 +165,18 @@ class UserTest < ActiveSupport::TestCase
     assert_equal [user.id], User.rekey_all(old_key, old_salt)
   end
 
+  test 'rekey returns false and changes nothing for rows with no new-format address' do
+    user = users(:test_user)
+    old_key = ['ea' * 32].pack('H*')
+    old_salt = ['fb' * 32].pack('H*')
+    # Simulate a row the migration has not copied yet: legacy columns only.
+    user.write_attribute(:email, nil)
+    user.write_attribute(:original_email, nil)
+
+    assert_not user.rekey(old_key, old_salt)
+    assert_nil user.email
+  end
+
   test 'associated projects should be destroyed' do
     @user.save!
     @user.projects.create!(

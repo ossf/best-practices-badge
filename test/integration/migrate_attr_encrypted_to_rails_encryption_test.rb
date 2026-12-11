@@ -10,6 +10,7 @@ require Rails.root.join(
   '20261101170000_migrate_attr_encrypted_to_rails_encryption.rb'
 )
 
+# rubocop:disable-next Metrics/ClassLength
 class MigrateAttrEncryptedToRailsEncryptionTest < ActiveSupport::TestCase
   test 'properly decrypts attr_encrypted email and re-encrypts with Rails encryption' do
     migration = MigrateAttrEncryptedToRailsEncryption.new
@@ -108,6 +109,54 @@ class MigrateAttrEncryptedToRailsEncryptionTest < ActiveSupport::TestCase
         users(:test_user).encrypted_email, users(:test_user).encrypted_email_iv, ['f' * 64].pack('H*')
       )
     end
+  end
+
+  # key_hex (fail-closed): the production branch must never fall back to the
+  # publicly known test keys. Normal test runs are Rails.env.test?, which
+  # returns early, so drive the other branches by stubbing the env predicates.
+  test 'key_hex raises in production when an email key env var is missing' do
+    migration = MigrateAttrEncryptedToRailsEncryption.new
+    saved = ENV.delete('EMAIL_ENCRYPTION_KEY')
+    env = Rails.env
+    env.stub(:test?, false) do
+      env.stub(:production?, true) do
+        error =
+          assert_raises(StandardError) do
+            migration.send(:key_hex, 'EMAIL_ENCRYPTION_KEY', '1')
+          end
+        assert_match(/EMAIL_ENCRYPTION_KEY must be set/, error.message)
+      end
+    end
+  ensure
+    ENV['EMAIL_ENCRYPTION_KEY'] = saved if saved
+  end
+
+  test 'key_hex uses the env var when set, even in production' do
+    migration = MigrateAttrEncryptedToRailsEncryption.new
+    fake_key = 'a' * User::DIGITS_OF_EMAIL_ENCRYPTION_KEY
+    saved = ENV.fetch('EMAIL_ENCRYPTION_KEY', nil)
+    ENV['EMAIL_ENCRYPTION_KEY'] = fake_key
+    env = Rails.env
+    env.stub(:test?, false) do
+      env.stub(:production?, true) do
+        assert_equal fake_key, migration.send(:key_hex, 'EMAIL_ENCRYPTION_KEY', '1')
+      end
+    end
+  ensure
+    ENV['EMAIL_ENCRYPTION_KEY'] = saved
+  end
+
+  test 'key_hex keeps the development fallback when a key env var is missing' do
+    migration = MigrateAttrEncryptedToRailsEncryption.new
+    saved = ENV.delete('EMAIL_ENCRYPTION_KEY')
+    env = Rails.env
+    env.stub(:test?, false) do
+      env.stub(:production?, false) do
+        assert_equal '1' * 64, migration.send(:key_hex, 'EMAIL_ENCRYPTION_KEY', '1')
+      end
+    end
+  ensure
+    ENV['EMAIL_ENCRYPTION_KEY'] = saved if saved
   end
 
   private

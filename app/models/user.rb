@@ -406,11 +406,16 @@ class User < ApplicationRecord
   # This will raise an exception if the old key doesn't work.
   # @param old_key [String] the old encryption key used to decrypt the email
   # @param old_salt [String] the old key derivation salt (default: current salt)
-  # @return [void]
+  # @return [Boolean] true if the address was re-encrypted; false if there was
+  #   no new-format address to re-encrypt (e.g. a row the migration has not
+  #   copied yet), so callers can tell "done" from "not applicable"
   # @raise [OpenSSL::Cipher::CipherError] if the old key is incorrect
+  # This is an action that re-encrypts and reports whether it did; a
+  # trailing "?" would wrongly suggest it has no side effects.
+  # rubocop:disable-next Naming/PredicateMethod
   def rekey(old_key, old_salt = ActiveRecord::Encryption.config.key_derivation_salt)
     ct = ciphertext_for(:original_email)
-    return if ct.blank?
+    return false if ct.blank?
 
     old_provider = build_key_provider(old_key, old_salt)
     old_email_address = ActiveRecord::Encryption.encryptor.decrypt(
@@ -421,6 +426,7 @@ class User < ApplicationRecord
     end
     clear_attribute_changes(%i[email original_email])
     self.email = old_email_address
+    true
   end
 
   # Rekeys and saves every user's email address. A user whose address
@@ -432,8 +438,12 @@ class User < ApplicationRecord
   def self.rekey_all(old_key, old_salt)
     failed_ids = []
     find_each do |user|
-      user.rekey(old_key, old_salt)
-      user.save! if user.email.present?
+      # rekey returns false for rows the migration has not copied yet (no
+      # new-format address). Those are not "rekeyed", so don't claim so;
+      # they are simply left untouched and are not failures either.
+      next unless user.rekey(old_key, old_salt)
+
+      user.save!
       Rails.logger.info "Rekeyed email address of user id #{user.id}"
     rescue OpenSSL::Cipher::CipherError, ActiveRecord::Encryption::Errors::Decryption
       next if user.email_if_decryptable != 'CANNOT_DECRYPT'
