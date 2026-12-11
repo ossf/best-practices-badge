@@ -76,9 +76,14 @@ gem 'activerecord', '~> 8.1.1' # Rails. ORM and query system.
 # gem 'activestorage' # Not used. Attaches cloud files to ActiveRecord.
 gem 'activesupport', '~> 8.1.1' # Rails. Underlying library.
 # gem 'activetext' # Not used. Text editor that fails to support markdown.
-gem 'attr_encrypted', '~> 4' # Simplify encrypting model attributes
+# TODO (work in progress): remove once we trust the email encryption
+# migration (db/migrate/20261101170000_migrate_attr_encrypted_to_rails_encryption).
+# This gem is kept only so that migration's rollback can rebuild the blind
+# index. A future cleanup will drop it together with the legacy email
+# columns it supports (encrypted_email, encrypted_email_iv, email_bidx) and
+# the migration's `down` path; see that migration's header for the plan.
+gem 'blind_index', '~> 2.8.1', require: false
 gem 'bcrypt', '~> 3.1.18' # Security - for salted hashed interacted passwords
-gem 'blind_index', '~> 2.8.1' # Index encrypted data (email addresses)
 gem 'bootstrap-sass', '~> 3.4' # Use bootstrap v3
 gem 'bootstrap-social-rails', '~> 4.12' # Pretty social media buttons
 gem 'bootstrap_form', '~> 2.7' # DO NOT update unless updating bootstrap
