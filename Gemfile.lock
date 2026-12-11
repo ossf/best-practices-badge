@@ -5,6 +5,21 @@ GIT
   specs:
     redcarpet (3.6.1)
 
+GIT
+  remote: https://github.com/teamcapybara/capybara.git
+  revision: 0a1a87bbcee0b1380e3aa547cabc062e35946fdb
+  ref: 0a1a87bbcee0b1380e3aa547cabc062e35946fdb
+  specs:
+    capybara (3.40.0)
+      addressable
+      matrix
+      mini_mime (>= 0.1.3)
+      nokogiri (~> 1.11)
+      rack (>= 1.6.0)
+      rack-test (>= 0.6.3)
+      regexp_parser (>= 1.5, < 3.0)
+      xpath (~> 3.2)
+
 GEM
   remote: https://rubygems.org/
   specs:
@@ -122,15 +137,6 @@ GEM
       thor (~> 1.0)
     byebug (13.0.0)
       reline (>= 0.6.0)
-    capybara (3.40.0)
-      addressable
-      matrix
-      mini_mime (>= 0.1.3)
-      nokogiri (~> 1.11)
-      rack (>= 1.6.0)
-      rack-test (>= 0.6.3)
-      regexp_parser (>= 1.5, < 3.0)
-      xpath (~> 3.2)
     capybara-slow_finder_errors (0.1.5)
       capybara (~> 3.0)
     cgi (0.5.2)
@@ -635,6 +641,7 @@ DEPENDENCIES
   bullet
   bundler
   bundler-audit
+  capybara!
   capybara-slow_finder_errors
   chartkick (~> 5.3)
   commonmarker (~> 2.10.1)
@@ -735,7 +742,7 @@ CHECKSUMS
   bullet (8.3.1) sha256=e38418cc49c9cf3fae2a2a0f04ec152fec4b57f12752b6e678f54bf847baab53
   bundler-audit (0.9.3) sha256=81c8766c71e47d0d28a0f98c7eed028539f21a6ea3cd8f685eb6f42333c9b4e9
   byebug (13.0.0) sha256=d2263efe751941ca520fa29744b71972d39cbc41839496706f5d9b22e92ae05d
-  capybara (3.40.0) sha256=42dba720578ea1ca65fd7a41d163dd368502c191804558f6e0f71b391054aeef
+  capybara (3.40.0)
   capybara-slow_finder_errors (0.1.5) sha256=1b0a0a3a392baafb588aab0097948c03bc72306b74e5081e0fc47268b010350c
   cgi (0.5.2) sha256=61ca30298171190fd4fa0d8018e57ada456eae9b7a2b78526debf7f0a0e6f8bb
   chartkick (5.3.1) sha256=cf8aac931a9b51552c0b9dd964d6b00cdc3fc19a8658605ba86591fddb2ccfb8
