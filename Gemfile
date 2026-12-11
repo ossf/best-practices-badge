@@ -251,6 +251,16 @@ group :development do
 end
 
 group :test do
+  # Chrome 158+ validates the origin passed to the CDP command
+  # Storage.clearDataForOrigin and rejects '*', which breaks capybara
+  # 3.40.0's session reset, so every system test errors with
+  # "invalid argument: * is not a valid URL". Pin the upstream fix
+  # (https://github.com/teamcapybara/capybara/issues/2865) until a
+  # capybara release includes it; then drop this pin and use the
+  # released version instead.
+  gem 'capybara',
+      git: 'https://github.com/teamcapybara/capybara.git',
+      ref: '0a1a87bbcee0b1380e3aa547cabc062e35946fdb'
   gem 'capybara-slow_finder_errors', require: false # ID slow Capybara finders
   # Pin minitest < 6.0 until minitest-reporters supports it.
   # Minitest 6.0 introduced breaking changes that cause minitest-reporters 1.7.1

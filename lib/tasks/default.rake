@@ -183,12 +183,18 @@ end
 # Do a quick check of Ruby syntax, takes only ~2 sec in most cases
 desc 'Check for ruby syntax problems on **.rb files modified last 7 days'
 task ruby_syntax: :no_rails do
-  # Exclude temporary files beginning with comma and files under temp/.
+  # Temporary files and directories are prefixed with a comma (AGENTS.md
+  # convention). '.rubocop.yml' has the rubocop equivalent; keep them in sync.
+  #   -name ",*"     exclude comma-prefixed files (any depth)
+  #   -path "*/,*"   exclude files under a comma-prefixed directory, top-level
+  #                  (',*/') or nested ('app/,tmp/'). It matches an adjacent
+  #                  "/,", so a path that merely contains a comma inside one
+  #                  component (e.g. "app/foo,bar/") is not excluded.
   # The `ruby -c` command only checks one file, so re-invoke for each file.
   # Do checks in parallel to speed results.
   puts 'Checking ruby syntax in files modified in the last 7 days...'
-  sh 'find . -name "*.rb" ! -name ",*" ! -path "./temp/*" -mtime -7 -print0 | ' \
-     'xargs -0 -L 1 -P $(nproc) ruby -c > /dev/null'
+  sh 'find . -name "*.rb" ! -name ",*" ! -path "*/,*" ! -path "./temp/*" ' \
+     '-mtime -7 -print0 | xargs -0 -L 1 -P $(nproc) ruby -c > /dev/null'
 end
 
 desc 'Run Rubocop'
@@ -362,8 +368,11 @@ end
 desc 'Run markdownlint (mdl) - check for markdown problems on **.md files'
 task markdownlint: :no_rails do
   # The default configuration is in .mdlrc + style config/markdown_style.rb
-  # Exclude temporary files beginning with comma
-  sh 'find . -name "*.md" ! -name ",*" ! -path "./tmp/*" ! -path "./temp/*" ! -path "*/.*" -print0 | xargs -0 bundle exec mdl'
+  # Exclude comma-prefixed files and directories (see ruby_syntax for why
+  # both patterns are needed)
+  sh 'find . -name "*.md" ! -name ",*" ! -path "*/,*" ' \
+     '! -path "./tmp/*" ! -path "./temp/*" ! -path "*/.*" ' \
+     '-print0 | xargs -0 bundle exec mdl'
 end
 
 # The tool is called mdl, so let "rake mdl" work too. No body, so it
@@ -488,7 +497,10 @@ task yaml_syntax_check: :no_rails do
   # it's processed by ERB (even though the filename doesn't admit it).
   puts 'Checking YAML syntax...'
 
+  # Exclude comma-prefixed files and directories (see ruby_syntax for why
+  # both patterns are needed)
   find_cmd = "find . -name '*.yml' ! -name 'projects.yml' ! -name ',*' " \
+             "! -path '*/,*' " \
              "! -path './railroader/*' ! -path './vendor/*' ! -path './tmp/*' " \
              '-exec bundle exec yaml-lint {} + 2>&1'
 
