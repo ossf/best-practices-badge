@@ -22,13 +22,28 @@ class LinkChecker
   # Trailing punctuation commonly adjacent to URLs in prose or markdown.
   TRAILING_PUNCTUATION = /[.,;:!?]+\z/
 
+  # Visual cue for the automated broken-link markers: LINK + COLLISION.
+  # Two single-code-point emoji-presentation glyphs, chosen for wide font and
+  # screen-reader support. English words accompany it for accessibility.
+  BROKEN_LINK_EMOJI = '🔗💥'
+
   # Prefix added when a criterion is marked Unmet due to a broken link.
+  # Captures: [1]=url, [2]=detected date.
   BROKEN_LINK_PREFIX_REGEX =
-    %r{\A// Broken link: <(https?://[^>]+)>\.\s*}
+    %r{\A// #{BROKEN_LINK_EMOJI} Broken link \(FAILED\): <(https?://[^>]+)>, detected (\d{4}-\d{2}-\d{2})\.\s*}
 
   # Suffix appended during the grace period when a broken link is first seen.
+  # Captures: [1]=url, [2]=detected date, [3]=deadline. Callers rely on
+  # [1] and [2] in that order; keep them in place.
+  # Extended (/x) form so the pattern fits the line-length limit: literal
+  # spaces are escaped (\ ) because /x ignores, rather than matches,
+  # whitespace in the pattern.
   BROKEN_LINK_GRACE_REGEX =
-    %r{\s*\(// Broken link <(https?://[^>]+)> detected on (\d{4}-\d{2}-\d{2})\)\z}
+    %r{
+      \s*\(\/\/\ #{BROKEN_LINK_EMOJI}\ Broken\ link\ \(grace\):
+      \ <(https?://[^>]+)>,\ detected\ (\d{4}-\d{2}-\d{2}),
+      \ fix\ by\ (\d{4}-\d{2}-\d{2})\)\z
+    }x
 
   # Characters not permitted in a valid URI string.
   INVALID_URI_CHARS = %r{[^-A-Za-z0-9_.~!*'\(\);:@&=+$,/?#\[\]%]}
@@ -61,7 +76,7 @@ class LinkChecker
       scan_urls(cleaned_text)
     end
 
-    # Extract URLs even if the text starts with a '// Broken link:' prefix.
+    # Extract URLs even if the text starts with a failing broken-link prefix.
     def extract_urls_including_flagged(text)
       return [] if text.blank?
 
@@ -93,7 +108,7 @@ class LinkChecker
       nil
     end
 
-    # Return the URL stored in a failing '// Broken link:' prefix.
+    # Return the URL stored in a failing broken-link prefix.
     def broken_prefix_url(text)
       match = BROKEN_LINK_PREFIX_REGEX.match(text.to_s)
       match && match[1]
@@ -106,19 +121,29 @@ class LinkChecker
     end
 
     # Format a justification with the grace-period warning suffix.
-    def format_grace_warning(text, broken_url, date_str)
+    # @param text [String] justification text, with any prior markers stripped
+    # @param broken_url [String] the URL that failed its check
+    # @param date_str [String] ISO date the broken link was detected
+    # @param grace_days [Integer] length of the grace period; the deadline
+    #   is the detected date plus this many days
+    # @return [String] text with the grace-period marker appended
+    def format_grace_warning(text, broken_url, date_str, grace_days)
       base = strip_broken_link_markers(text)
-      "#{base} (// Broken link <#{broken_url}> detected on #{date_str})".strip
+      deadline = (Date.iso8601(date_str) + grace_days).iso8601
+      "#{base} (// #{BROKEN_LINK_EMOJI} Broken link (grace): " \
+      "<#{broken_url}>, detected #{date_str}, fix by #{deadline})".strip
     end
 
-    # Format a justification with the failing '// Broken link:' prefix.
-    def format_broken_prefix(text, broken_url)
+    # Format a justification with the failing broken-link prefix.
+    # @param text [String] justification text, with any prior markers stripped
+    # @param broken_url [String] the URL that failed its check
+    # @param date_str [String] ISO date the broken link was detected
+    # @return [String] text with the failure marker prefixed
+    def format_broken_prefix(text, broken_url, date_str)
       base = strip_broken_link_markers(text)
-      if base.present?
-        "// Broken link: <#{broken_url}>. #{base}"
-      else
-        "// Broken link: <#{broken_url}>."
-      end
+      prefix = "// #{BROKEN_LINK_EMOJI} Broken link (FAILED): " \
+               "<#{broken_url}>, detected #{date_str}"
+      base.present? ? "#{prefix}. #{base}" : "#{prefix}."
     end
 
     private

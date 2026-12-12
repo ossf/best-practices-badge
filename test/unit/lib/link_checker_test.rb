@@ -36,10 +36,12 @@ class LinkCheckerTest < ActiveSupport::TestCase
 
   test 'extract_urls_including_flagged and marker helpers' do
     flagged = LinkChecker.format_broken_prefix(
-      'See https://www.example.org/doc.', 'https://www.example.org/doc'
+      'See https://www.example.org/doc.', 'https://www.example.org/doc', '2026-10-01'
     )
     assert_equal(
-      '// Broken link: <https://www.example.org/doc>. See https://www.example.org/doc.',
+      '// 🔗💥 Broken link (FAILED): ' \
+      '<https://www.example.org/doc>, detected 2026-10-01. ' \
+      'See https://www.example.org/doc.',
       flagged
     )
     assert_equal(
@@ -52,19 +54,25 @@ class LinkCheckerTest < ActiveSupport::TestCase
     )
 
     grace_text = LinkChecker.format_grace_warning(
-      'See https://www.example.org/doc.', 'https://www.example.org/doc', '2026-10-01'
+      'See https://www.example.org/doc.', 'https://www.example.org/doc',
+      '2026-10-01', 14
     )
     assert_equal Date.iso8601('2026-10-01'), LinkChecker.grace_detected_date(grace_text)
-    assert_nil LinkChecker.grace_detected_date(
-      'See https://www.example.org/doc. (// Broken link <https://www.example.org/doc> detected on 2026-99-99)'
-    )
     assert_equal(
       'See https://www.example.org/doc.',
       LinkChecker.strip_broken_link_markers(grace_text)
     )
+    # The grace marker names the deadline: detected date plus grace_days.
+    assert_includes grace_text, 'fix by 2026-10-15)'
+    # A grace marker with an invalid date parses to nil, not an exception.
+    assert_nil LinkChecker.grace_detected_date(
+      'See https://www.example.org/doc. (// 🔗💥 Broken link (grace): ' \
+      '<https://www.example.org/doc>, detected 2026-99-99, fix by 2026-10-15)'
+    )
     assert_equal(
-      '// Broken link: <https://www.example.org/doc>.',
-      LinkChecker.format_broken_prefix('', 'https://www.example.org/doc')
+      '// 🔗💥 Broken link (FAILED): ' \
+      '<https://www.example.org/doc>, detected 2026-10-01.',
+      LinkChecker.format_broken_prefix('', 'https://www.example.org/doc', '2026-10-01')
     )
   end
 

@@ -127,8 +127,11 @@ class BrokenLinkDetective < Detective
 
     if grace_period_expired_for?(justification, broken_url)
       @results[status_key] = { value: fail_status, confidence: 5 }
+      # Carry the grace marker's date when one exists; otherwise record today.
+      detected_str =
+        (LinkChecker.grace_detected_date(justification) || today).iso8601
       @results[just_key] = {
-        value: LinkChecker.format_broken_prefix(justification, broken_url),
+        value: LinkChecker.format_broken_prefix(justification, broken_url, detected_str),
         confidence: 5
       }
     else
@@ -169,7 +172,7 @@ class BrokenLinkDetective < Detective
     detected_date = today.iso8601
     @results[just_key] = {
       value: LinkChecker.format_grace_warning(
-        justification, broken_url, detected_date
+        justification, broken_url, detected_date, @grace_days
       ),
       confidence: 5
     }

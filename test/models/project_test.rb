@@ -801,7 +801,8 @@ class ProjectTest < ActiveSupport::TestCase
     assert_equal 'passing', @project_passing.badge_level
     assert_includes(
       @project_passing.contribution_justification,
-      "(// Broken link <#{broken_url}> detected on 2026-10-01)"
+      "(// 🔗💥 Broken link (grace): <#{broken_url}>, " \
+      'detected 2026-10-01, fix by 2026-10-15)'
     )
 
     # After 14 days, the grace period expires and the criterion is marked Unmet
@@ -813,19 +814,22 @@ class ProjectTest < ActiveSupport::TestCase
     @project_passing.reload
     assert_equal CriterionStatus::UNMET, @project_passing.contribution_status
     assert_equal 'in_progress', @project_passing.badge_level
+    # The hard-fail marker keeps the grace marker's detected date.
     assert @project_passing.contribution_justification.start_with?(
-      "// Broken link: <#{broken_url}>."
+      '// 🔗💥 Broken link (FAILED): ' \
+      "<#{broken_url}>, detected 2026-10-01."
     )
   end
 
   test 'skipped link checks preserve existing markers' do
     broken_url = 'https://www.example.org/still-broken'
     grace_warning = LinkChecker.format_grace_warning(
-      "See #{broken_url}", broken_url, '2026-10-01'
+      "See #{broken_url}", broken_url, '2026-10-01', 14
     )
     @project_passing.update!(
       homepage_url: broken_url,
-      homepage_url_justification: LinkChecker.format_broken_prefix('', broken_url),
+      homepage_url_justification:
+        LinkChecker.format_broken_prefix('', broken_url, '2026-10-01'),
       contribution_status: CriterionStatus::MET,
       contribution_justification: grace_warning
     )
@@ -839,7 +843,7 @@ class ProjectTest < ActiveSupport::TestCase
     assert_empty result[:recovered]
     @project_passing.reload
     assert_equal(
-      LinkChecker.format_broken_prefix('', broken_url),
+      LinkChecker.format_broken_prefix('', broken_url, '2026-10-01'),
       @project_passing.homepage_url_justification
     )
     assert_equal grace_warning, @project_passing.contribution_justification
@@ -852,7 +856,7 @@ class ProjectTest < ActiveSupport::TestCase
     new_url = 'https://www.example.org/new-link'
     stub_request(:get, new_url).to_return(status: 404)
     warning = LinkChecker.format_grace_warning(
-      "See #{new_url}", old_url, '2026-10-10'
+      "See #{new_url}", old_url, '2026-10-10', 14
     )
     @project_passing.update!(
       contribution_status: CriterionStatus::MET,
@@ -869,7 +873,7 @@ class ProjectTest < ActiveSupport::TestCase
     assert_equal CriterionStatus::MET, @project_passing.reload.contribution_status
     assert_equal(
       LinkChecker.format_grace_warning(
-        "See #{new_url}", new_url, '2026-10-15'
+        "See #{new_url}", new_url, '2026-10-15', 14
       ),
       @project_passing.contribution_justification
     )
@@ -884,7 +888,9 @@ class ProjectTest < ActiveSupport::TestCase
     stub_request(:get, new_url).to_return(status: 404)
     @project_passing.update!(
       contribution_status: CriterionStatus::MET,
-      contribution_justification: "// Broken link: <#{old_url}>. See #{new_url}"
+      contribution_justification:
+        '// 🔗💥 Broken link (FAILED): ' \
+        "<#{old_url}>, detected 2026-10-10. See #{new_url}"
     )
 
     result = @project_passing.check_and_handle_broken_links!(
@@ -895,7 +901,7 @@ class ProjectTest < ActiveSupport::TestCase
 
     assert_equal({ contribution: new_url }, result[:newly_detected])
     assert_equal(
-      LinkChecker.format_grace_warning("See #{new_url}", new_url, '2026-10-15'),
+      LinkChecker.format_grace_warning("See #{new_url}", new_url, '2026-10-15', 14),
       @project_passing.reload.contribution_justification
     )
   end
@@ -907,7 +913,7 @@ class ProjectTest < ActiveSupport::TestCase
     @project_passing.update!(
       contribution_status: CriterionStatus::MET,
       contribution_justification: LinkChecker.format_grace_warning(
-        "See #{bad_url}", bad_url, '2099-01-01'
+        "See #{bad_url}", bad_url, '2099-01-01', 14
       )
     )
 
@@ -919,7 +925,7 @@ class ProjectTest < ActiveSupport::TestCase
 
     assert_equal({ contribution: bad_url }, result[:newly_detected])
     assert_equal(
-      LinkChecker.format_grace_warning("See #{bad_url}", bad_url, '2026-10-15'),
+      LinkChecker.format_grace_warning("See #{bad_url}", bad_url, '2026-10-15', 14),
       @project_passing.reload.contribution_justification
     )
   end
@@ -935,7 +941,7 @@ class ProjectTest < ActiveSupport::TestCase
     )
     project.update_columns(
       contribution_justification: LinkChecker.format_grace_warning(
-        "See #{broken_url}", broken_url, Time.now.utc.to_date.iso8601
+        "See #{broken_url}", broken_url, Time.now.utc.to_date.iso8601, 14
       ),
       pending_broken_link_notifications: notification,
       broken_link_notification_send_attempts: 0
@@ -995,7 +1001,7 @@ class ProjectTest < ActiveSupport::TestCase
     project.user.update_column(:important_notifications, true)
     project.update_columns(
       contribution_justification: LinkChecker.format_grace_warning(
-        "See #{broken_url}", broken_url, Time.now.utc.to_date.iso8601
+        "See #{broken_url}", broken_url, Time.now.utc.to_date.iso8601, 14
       ),
       pending_broken_link_notifications: notification,
       broken_link_notification_send_attempts: 0
@@ -1017,10 +1023,10 @@ class ProjectTest < ActiveSupport::TestCase
     )
     project.update_columns(
       contribution_justification: LinkChecker.format_grace_warning(
-        "See #{broken_url}", broken_url, Time.now.utc.to_date.iso8601
+        "See #{broken_url}", broken_url, Time.now.utc.to_date.iso8601, 14
       ),
       sites_https_justification: LinkChecker.format_grace_warning(
-        "See #{active_url}", active_url, Time.now.utc.to_date.iso8601
+        "See #{active_url}", active_url, Time.now.utc.to_date.iso8601, 14
       ),
       pending_broken_link_notifications: mixed_notification,
       broken_link_notification_send_attempts: 0
@@ -1042,7 +1048,7 @@ class ProjectTest < ActiveSupport::TestCase
     expired_date = (Time.now.utc.to_date - 14).iso8601
     project.update_columns(
       contribution_justification: LinkChecker.format_grace_warning(
-        "See #{broken_url}", broken_url, expired_date
+        "See #{broken_url}", broken_url, expired_date, 14
       ),
       pending_broken_link_notifications: notification,
       broken_link_notification_send_attempts: 0
@@ -1108,8 +1114,8 @@ class ProjectTest < ActiveSupport::TestCase
     links = { 'homepage_url' => homepage, 'repo_public' => repository }
     project.update_columns(
       homepage_url: homepage, repo_url: repository,
-      homepage_url_justification: LinkChecker.format_grace_warning('', homepage, date),
-      repo_public_justification: LinkChecker.format_grace_warning('', repository, date),
+      homepage_url_justification: LinkChecker.format_grace_warning('', homepage, date, 14),
+      repo_public_justification: LinkChecker.format_grace_warning('', repository, date, 14),
       pending_broken_link_notifications: JSON.generate('links' => links, 'grace_days' => 14)
     )
     stub_request(:get, homepage).to_return(status: 404)
@@ -1133,7 +1139,7 @@ class ProjectTest < ActiveSupport::TestCase
     project.user.update_column(:important_notifications, true)
     project.update_columns(
       contribution_justification: LinkChecker.format_grace_warning(
-        "See #{broken_url}", broken_url, detected_date
+        "See #{broken_url}", broken_url, detected_date, 14
       ),
       pending_broken_link_notifications: notification,
       broken_link_notification_send_attempts: 0
@@ -1162,7 +1168,7 @@ class ProjectTest < ActiveSupport::TestCase
     project.user.update_column(:important_notifications, true)
     project.update_columns(
       contribution_justification: LinkChecker.format_grace_warning(
-        "See #{broken_url}", broken_url, Time.now.utc.to_date.iso8601
+        "See #{broken_url}", broken_url, Time.now.utc.to_date.iso8601, 14
       ),
       pending_broken_link_notifications: notification,
       broken_link_notification_send_attempts: 0
@@ -1191,10 +1197,10 @@ class ProjectTest < ActiveSupport::TestCase
     project.user.update_column(:important_notifications, true)
     project.update_columns(
       contribution_justification: LinkChecker.format_grace_warning(
-        "See #{first_url}", first_url, Time.now.utc.to_date.iso8601
+        "See #{first_url}", first_url, Time.now.utc.to_date.iso8601, 14
       ),
       sites_https_justification: LinkChecker.format_grace_warning(
-        "See #{second_url}", second_url, Time.now.utc.to_date.iso8601
+        "See #{second_url}", second_url, Time.now.utc.to_date.iso8601, 14
       ),
       pending_broken_link_notifications: notification,
       broken_link_notification_send_attempts: 0
@@ -1235,7 +1241,7 @@ class ProjectTest < ActiveSupport::TestCase
     ).first
     broken_url = 'https://www.example.org/skipped-batch-link'
     warning = LinkChecker.format_grace_warning(
-      "See #{broken_url}", broken_url, Time.now.utc.to_date.iso8601
+      "See #{broken_url}", broken_url, Time.now.utc.to_date.iso8601, 14
     )
     project.update_columns(
       contribution_justification: warning,

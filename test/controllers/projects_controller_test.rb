@@ -1404,7 +1404,8 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     stub_link_check_dns
     broken_url = 'https://www.example.org/broken'
     warning = LinkChecker.format_grace_warning(
-      "See #{broken_url}", broken_url, Date.current.iso8601
+      "See #{broken_url}", broken_url, Date.current.iso8601,
+      Project::BROKEN_LINK_GRACE_DAYS
     )
     stub_request(:get, broken_url).to_return(status: 404)
     project = Project.find(@project.id)

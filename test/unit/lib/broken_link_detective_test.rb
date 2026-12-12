@@ -36,7 +36,9 @@ class BrokenLinkDetectiveTest < ActiveSupport::TestCase
 
     assert_nil results[:contribution_status]
     assert_equal(
-      "See #{bad_url} for details. (// Broken link <#{bad_url}> detected on 2026-10-10)",
+      "See #{bad_url} for details. " \
+      "(// 🔗💥 Broken link (grace): <#{bad_url}>, " \
+      'detected 2026-10-10, fix by 2026-10-24)',
       results[:contribution_justification][:value]
     )
     assert_nil results[:interact_status]
@@ -79,7 +81,8 @@ class BrokenLinkDetectiveTest < ActiveSupport::TestCase
     current = {
       contribution_status: CriterionStatus::MET,
       contribution_justification:
-        "// Broken link: <https://www.example.org/old>. See #{fixed_url}"
+        '// 🔗💥 Broken link (FAILED): ' \
+        "<https://www.example.org/old>, detected 2026-10-01. See #{fixed_url}"
     }
 
     results = BrokenLinkDetective.new.analyze(@evidence, current)
@@ -95,14 +98,18 @@ class BrokenLinkDetectiveTest < ActiveSupport::TestCase
     current = {
       contribution_status: CriterionStatus::UNMET,
       contribution_justification:
-        "// Broken link: <#{still_bad_url}>. See #{still_bad_url}"
+        '// 🔗💥 Broken link (FAILED): ' \
+        "<#{still_bad_url}>, detected 2026-10-15. See #{still_bad_url}"
     }
 
-    results = BrokenLinkDetective.new.analyze(@evidence, current)
+    results = BrokenLinkDetective.new(
+      nil, current_date: Date.iso8601('2026-10-15')
+    ).analyze(@evidence, current)
 
     assert_equal CriterionStatus::UNMET, results[:contribution_status][:value]
     assert_equal(
-      "// Broken link: <#{still_bad_url}>. See #{still_bad_url}",
+      '// 🔗💥 Broken link (FAILED): ' \
+      "<#{still_bad_url}>, detected 2026-10-15. See #{still_bad_url}",
       results[:contribution_justification][:value]
     )
   end
@@ -110,10 +117,12 @@ class BrokenLinkDetectiveTest < ActiveSupport::TestCase
   test 'preserves existing markers when a URL check is skipped' do
     broken_url = 'https://www.example.org/still-broken'
     flagged_justification =
-      "// Broken link: <#{broken_url}>. See #{broken_url}"
+      '// 🔗💥 Broken link (FAILED): ' \
+      "<#{broken_url}>, detected 2026-10-01. See #{broken_url}"
     current = {
       homepage_url: broken_url,
-      homepage_url_justification: LinkChecker.format_broken_prefix('', broken_url),
+      homepage_url_justification:
+        LinkChecker.format_broken_prefix('', broken_url, '2026-10-01'),
       contribution_status: CriterionStatus::UNMET,
       contribution_justification: flagged_justification
     }
@@ -134,9 +143,9 @@ class BrokenLinkDetectiveTest < ActiveSupport::TestCase
     stub_request(:get, bad_home).to_return(status: 404)
     stub_request(:get, good_doc).to_return(status: 200)
 
-    grace_home = LinkChecker.format_grace_warning('', bad_home, '2026-10-10')
+    grace_home = LinkChecker.format_grace_warning('', bad_home, '2026-10-10', 14)
     grace_sites = LinkChecker.format_grace_warning(
-      "Docs at #{good_doc}", bad_home, '2026-10-10'
+      "Docs at #{good_doc}", bad_home, '2026-10-10', 14
     )
     current = {
       homepage_url: bad_home,
@@ -182,10 +191,10 @@ class BrokenLinkDetectiveTest < ActiveSupport::TestCase
     current = {
       homepage_url: new_url,
       homepage_url_justification:
-        LinkChecker.format_grace_warning('', old_url, '2026-10-10'),
+        LinkChecker.format_grace_warning('', old_url, '2026-10-10', 14),
       contribution_status: CriterionStatus::MET,
       contribution_justification: LinkChecker.format_grace_warning(
-        "See #{new_url}", old_url, '2026-10-10'
+        "See #{new_url}", old_url, '2026-10-10', 14
       )
     }
 
@@ -195,13 +204,13 @@ class BrokenLinkDetectiveTest < ActiveSupport::TestCase
 
     assert_nil results[:homepage_url_status]
     assert_equal(
-      LinkChecker.format_grace_warning('', new_url, '2026-10-15'),
+      LinkChecker.format_grace_warning('', new_url, '2026-10-15', 14),
       results[:homepage_url_justification][:value]
     )
     assert_nil results[:contribution_status]
     assert_equal(
       LinkChecker.format_grace_warning(
-        "See #{new_url}", new_url, '2026-10-15'
+        "See #{new_url}", new_url, '2026-10-15', 14
       ),
       results[:contribution_justification][:value]
     )
@@ -213,7 +222,9 @@ class BrokenLinkDetectiveTest < ActiveSupport::TestCase
     stub_request(:get, new_url).to_return(status: 404)
     current = {
       contribution_status: CriterionStatus::MET,
-      contribution_justification: "// Broken link: <#{old_url}>. See #{new_url}"
+      contribution_justification:
+        '// 🔗💥 Broken link (FAILED): ' \
+        "<#{old_url}>, detected 2026-10-10. See #{new_url}"
     }
 
     results = BrokenLinkDetective.new(
@@ -222,7 +233,7 @@ class BrokenLinkDetectiveTest < ActiveSupport::TestCase
 
     assert_nil results[:contribution_status]
     assert_equal(
-      LinkChecker.format_grace_warning("See #{new_url}", new_url, '2026-10-15'),
+      LinkChecker.format_grace_warning("See #{new_url}", new_url, '2026-10-15', 14),
       results[:contribution_justification][:value]
     )
   end
@@ -233,7 +244,7 @@ class BrokenLinkDetectiveTest < ActiveSupport::TestCase
     current = {
       contribution_status: CriterionStatus::MET,
       contribution_justification: LinkChecker.format_grace_warning(
-        "See #{bad_url}", bad_url, '2099-01-01'
+        "See #{bad_url}", bad_url, '2099-01-01', 14
       )
     }
 
@@ -243,7 +254,7 @@ class BrokenLinkDetectiveTest < ActiveSupport::TestCase
 
     assert_nil results[:contribution_status]
     assert_equal(
-      LinkChecker.format_grace_warning("See #{bad_url}", bad_url, '2026-10-15'),
+      LinkChecker.format_grace_warning("See #{bad_url}", bad_url, '2026-10-15', 14),
       results[:contribution_justification][:value]
     )
   end

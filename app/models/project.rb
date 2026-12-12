@@ -1981,10 +1981,12 @@ class Project < ApplicationRecord
     :criterion_passing
   end
 
+  # Match against the same regex LinkChecker uses to write the marker, so
+  # this stays in sync if the format changes.
   def broken_link_comment?(justification)
     return false if justification.blank?
 
-    justification.start_with?('// Broken link:')
+    LinkChecker::BROKEN_LINK_PREFIX_REGEX.match?(justification)
   end
 
   def check_base_links_with_grace(checker, grace_days, current_time, state)
@@ -2062,11 +2064,15 @@ class Project < ApplicationRecord
        (detected_date.nil? || detected_date > current_time.to_date ||
         LinkChecker.grace_warning_url(current_just) != broken_url)
       date_str = current_time.to_date.iso8601
-      self[just_key] = LinkChecker.format_grace_warning(current_just, broken_url, date_str)
+      self[just_key] =
+        LinkChecker.format_grace_warning(current_just, broken_url, date_str, grace_days)
       state[:newly_detected][field_name] = broken_url
     elsif grace_period_expired?(current_just, grace_days, current_time.to_date)
       status_keys.each { |key| self[key] = fail_status }
-      self[just_key] = LinkChecker.format_broken_prefix(current_just, broken_url)
+      # Fall back to today when there is no grace marker to carry a date
+      # (e.g., grace_days <= 0 or a freshly expired URL).
+      detected_str = (detected_date || current_time.to_date).iso8601
+      self[just_key] = LinkChecker.format_broken_prefix(current_just, broken_url, detected_str)
       state[:expired][field_name] = broken_url
     end
   end

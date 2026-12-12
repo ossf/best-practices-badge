@@ -98,7 +98,8 @@ class CriterionFieldValidatorTest < ActiveSupport::TestCase
     oversized_marker =
       LinkChecker.format_broken_prefix(
         'Valid text',
-        "https://example.org/#{'a' * (Project::MAX_TEXT_LENGTH * 3)}"
+        "https://example.org/#{'a' * (Project::MAX_TEXT_LENGTH * 3)}",
+        '2026-10-01'
       )
     assert_nil CriterionFieldValidator.validate_justification(oversized_marker)
     assert_not CriterionFieldValidator.justification_within_max_length?(
