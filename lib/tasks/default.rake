@@ -1782,6 +1782,10 @@ task daily: :environment do
   puts "Purged #{User.purge_unactivated_accounts} never-activated account(s)."
   puts "Purged #{LoginSession.purge_stale} stale login session(s)."
   puts "Purged #{PendingResubmission.purge_stale} stale pending resubmission(s)."
+  # Check links so broken links are detected and the grace period advances.
+  # Owner warning emails are sent separately by the daily 'reminders' task,
+  # which calls Project.send_broken_link_notifications.
+  Rake::Task['check_broken_links'].invoke
   day_for_monthly = (ENV['BADGEAPP_DAY_FOR_MONTHLY'] || '5').to_i
   Rake::Task['monthly'].invoke if Time.now.utc.day == day_for_monthly
 end
