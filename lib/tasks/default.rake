@@ -1771,21 +1771,6 @@ task 'test:coverage_gaps' => :environment do
   raise StandardError, 'Has untested production code statements.' if gaps_found
 end
 
-# This is the task to run every day, e.g., to record statistics
-# Configure your system (e.g., Heroku) to run this daily.  If you're using
-# Heroku, see: https://devcenter.heroku.com/articles/scheduler
-desc 'Run daily tasks used in any tier, e.g., record daily statistics'
-task daily: :environment do
-  ProjectStat.create!
-  puts 'Purging never-activated local accounts older than ' \
-       "#{User::UNACTIVATED_ACCOUNT_LIFETIME.inspect}."
-  puts "Purged #{User.purge_unactivated_accounts} never-activated account(s)."
-  puts "Purged #{LoginSession.purge_stale} stale login session(s)."
-  puts "Purged #{PendingResubmission.purge_stale} stale pending resubmission(s)."
-  day_for_monthly = (ENV['BADGEAPP_DAY_FOR_MONTHLY'] || '5').to_i
-  Rake::Task['monthly'].invoke if Time.now.utc.day == day_for_monthly
-end
-
 # List purgeable users (never-activated local accounts older than
 # UNACTIVATED_ACCOUNT_LIFETIME that have no project or additional rights)
 # to stdout as CSV, one per line: name, email, created_at.
@@ -1892,6 +1877,8 @@ task reminders: :environment do
   p Project.send_loss_notifications
   puts 'Sending badge-warning notifications. Emails sent:'
   p Project.send_warning_notifications
+  puts 'Sending broken-link notifications. Emails sent:'
+  p Project.send_broken_link_notifications
   true
 end
 # rubocop:enable Style/Send
@@ -1946,6 +1933,20 @@ desc 'Send badge-warning notifications (rate-limited); also runs via reminders.'
 task badge_warning_notifications: :environment do
   puts 'Sending badge-warning notifications. Emails sent:'
   p Project.send_warning_notifications
+  true
+end
+
+desc 'Send pending broken-link notifications (rate-limited); also runs via reminders.'
+task broken_link_notifications: :environment do
+  puts 'Sending broken-link notifications. Emails sent:'
+  p Project.send_broken_link_notifications
+  true
+end
+
+desc 'Check project links and handle broken links with grace period.'
+task check_broken_links: :environment do
+  puts 'Checking project links. List of project ids with broken links:'
+  p Project.check_projects_links
   true
 end
 

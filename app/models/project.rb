@@ -178,11 +178,14 @@ class Project < ApplicationRecord
   BOOKKEEPING_FIELDS = (
     %w[
       lock_version
+      last_link_check_at
       last_reminder_at disabled_reminders
       unreported_badge_loss unreported_baseline_badge_loss
       unreported_badge_warning unreported_baseline_badge_warning
       last_loss_sent_at last_warning_sent_at
       loss_send_attempts warning_send_attempts
+      pending_broken_link_notifications
+      broken_link_notification_send_attempts
       badge_warning_effective_date
     ] + Sections::LEVEL_SAVED_FLAGS.values.map(&:to_s)
   ).to_set.freeze
@@ -427,7 +430,14 @@ class Project < ApplicationRecord
         validates criterion.name.status, inclusion: IN_STATUS_CHOICE_WITHOUT_NA
       end
       validates criterion.name.justification,
-                length: MAXIMUM_IS_MAX_TEXT_LENGTH,
+                length: {
+                  maximum: MAX_TEXT_LENGTH,
+                  if: lambda { |project|
+                    project.justification_exceeds_max_length?(
+                      criterion.name.justification
+                    )
+                  }
+                },
                 text: true
     end
   end
@@ -482,6 +492,8 @@ class Project < ApplicationRecord
 
     text =~ %r{https?://[^/. ]+\.[^ ]}
   end
+
+  delegate :extract_urls, to: :LinkChecker
 
   # Returns symbol indicating the status of a particular criterion in this project.
   # Return values:
@@ -1636,7 +1648,8 @@ class Project < ApplicationRecord
           :suppressed
         end
       sent += 1 if outcome == :sent
-      still_pending ||= record_outcome(project, kind, series, outcome, now)
+      # Record every series even when an earlier notification remains pending.
+      still_pending = record_outcome(project, kind, series, outcome, now) || still_pending
     end
     [sent, still_pending]
   end
@@ -1668,12 +1681,11 @@ class Project < ApplicationRecord
         project.badge_level
       end
     # The level is back, so there is no loss left to report.
-    unless Sections.badge_level_lost?(old_level, new_level)
-      return :not_relevant
-    end
+    return :not_relevant unless Sections.badge_level_lost?(old_level, new_level)
 
-    ReportMailer.email_owner_with_user(project, user, old_level, new_level,
-                                       true, badge_suffix).deliver_now
+    ReportMailer.email_owner_with_user(
+      project, user, old_level, new_level, true, badge_suffix
+    ).deliver_now!
     :sent
   end
   private_class_method :send_loss_email
@@ -1781,6 +1793,228 @@ class Project < ApplicationRecord
 
   WHAT_IS_ENOUGH = %i[criterion_passing criterion_barely].freeze
 
+  # Grace period (in days) for broken links. A criterion is marked failing
+  # only when a check finds the link still broken at least this many days
+  # after detection. Checks are not guaranteed to run daily: the period is
+  # measured between checks, and any check that finds the link reachable
+  # resets it (see recover_link_if_flagged).
+  BROKEN_LINK_GRACE_DAYS =
+    (ENV['BADGEAPP_BROKEN_LINK_GRACE_DAYS'] || 14).to_i
+
+  # Maximum number of projects to check for broken links in a single batch run.
+  MAX_LINK_CHECKS = (ENV['BADGEAPP_MAX_LINK_CHECKS'] || 50).to_i
+
+  LINK_CHECK_MAX_DURATION = 30
+
+  # Bounds for the synchronous link check that runs after a form save.
+  # Saves must stay fast, so each request gets a short timeout and the
+  # whole check is bounded; the background batch does the thorough pass.
+  LINK_CHECK_SAVE_TIMEOUT = 3
+  LINK_CHECK_SAVE_MAX_DURATION = 10
+
+  # Criteria that summarize other criteria; their results follow from the
+  # individual criteria, so link checking skips them.
+  PREREQUISITE_CRITERIA = %i[achieve_passing achieve_silver].freeze
+
+  # Maximum number of broken-link warning emails to send in one batch run.
+  MAX_BROKEN_LINK_NOTIFICATIONS =
+    (ENV['BADGEAPP_MAX_BROKEN_LINK_NOTIFICATIONS'] || 10).to_i
+
+  BROKEN_LINK_NOTIFICATION_BATCH_SIZE = 100
+  BROKEN_LINK_NOTIFICATION_MAX_DURATION = 10
+
+  BROKEN_LINK_NOTIFICATION_PROJECT_FIELDS =
+    'id, user_id, name, pending_broken_link_notifications, ' \
+    'broken_link_notification_send_attempts'
+
+  BROKEN_LINK_NOTIFICATION_KIND = {
+    flag: :pending_broken_link_notifications
+  }.freeze
+
+  # Return a hash mapping field/criterion symbol to an array of broken URLs
+  # found in homepage_url, repo_url, and all criterion justifications.
+  # rubocop:disable-next Metrics/MethodLength, Metrics/AbcSize
+  def broken_links(checker = LinkChecker.new)
+    broken = {}
+    if homepage_url.present? && checker.url_status(homepage_url) == :broken
+      broken[:homepage_url] = [homepage_url]
+    end
+    if repo_url.present? && checker.url_status(repo_url) == :broken
+      broken[:repo_url] = [repo_url]
+    end
+    Criteria.all.each do |criterion_name|
+      next if PREREQUISITE_CRITERIA.include?(criterion_name)
+
+      justification = self[criterion_name.justification]
+      urls = LinkChecker.extract_urls_including_flagged(justification)
+      bad_urls = urls.select { |url| checker.url_status(url) == :broken }
+      broken[criterion_name] = bad_urls if bad_urls.present?
+    end
+    broken
+  end
+
+  # Check all links on this project, applying a grace period before marking
+  # criteria as failing, and notifying the owner when links break or expire.
+  # @param scope [Set<Symbol>, nil] restrict checking to these units (the
+  #   :homepage_url field, or criterion names); nil checks everything
+  # rubocop:disable-next Metrics/MethodLength, Metrics/AbcSize
+  def check_and_handle_broken_links!(
+    checker: LinkChecker.new,
+    grace_days: BROKEN_LINK_GRACE_DAYS,
+    current_time: Time.now.utc,
+    scope: nil
+  )
+    state = new_link_check_state
+    check_base_links_with_grace(checker, grace_days, current_time, state, scope)
+    check_criteria_links_with_grace(checker, grace_days, current_time, state, scope)
+    persist_broken_link_changes!(state, grace_days, current_time)
+    state
+  end
+
+  # Map fields whose values a save changed to the link-check units (the
+  # homepage URL field, or a criterion name) whose results the change
+  # could affect. Saving a project *DOES NOT* re-verify every URL
+  # worldwide; ONLY the fields the user edited carry new information.
+  # We do this to limit the number of URLs to check, so that it doesn't
+  # take too long before the save fully completes and the user can
+  # do something else.
+  #
+  # Callers must pass fields whose values actually changed (e.g.,
+  # Project#saved_changes keys), not every field the form submitted:
+  # the edit form submits every field on every save, so passing request
+  # keys would re-check every URL each time.
+  # @param changed_fields [Array<Symbol>, nil] fields whose values save changed
+  # @return [Set<Symbol>] units to re-check; empty when no URL changed
+  def self.link_check_units_for(changed_fields)
+    return Set.new if changed_fields.blank?
+
+    units = changed_fields.flat_map { |field| units_for_changed_field(field) }
+    # Prerequisite criteria summarize other criteria and are never
+    # link-checked (see check_criteria_links_with_grace).
+    units.to_set - PREREQUISITE_CRITERIA.to_set
+  end
+
+  # Link-check units (a base URL field, or a criterion name) that one
+  # changed field can affect.
+  def self.units_for_changed_field(field)
+    case field.to_s
+    when 'homepage_url'
+      # The sites_https criterion checks the homepage URL as well.
+      %i[homepage_url sites_https]
+    when 'repo_url'
+      # repo_url is checked through the repo_public criterion.
+      %i[repo_public]
+    else
+      criterion = criterion_names_by_justification[field.to_sym]
+      criterion ? [criterion] : []
+    end
+  end
+
+  # Criterion names keyed by their justification field, e.g.
+  # :contribution_justification => :contribution. Criteria are static
+  # after boot, so the map is computed once.
+  # Criteria.all returns criterion name symbols; SymbolRefinements (used
+  # above this file) provides #justification, e.g. :contribution =>
+  # :contribution_justification.
+  def self.criterion_names_by_justification
+    @criterion_names_by_justification ||= Criteria.all.index_by(&:justification)
+  end
+  private_class_method :units_for_changed_field, :criterion_names_by_justification
+
+  # Check only the links affected by fields the user just edited, and
+  # annotate the results. Call this AFTER the user's edits are saved: a
+  # slow or failed check must never be able to lose them, and the
+  # background batch re-checks everything periodically.
+  # @param changed_fields [Array<Symbol>] fields whose values the save changed
+  # @param checker [LinkChecker, nil] injectable for testing
+  # @return [Hash] state hash with :newly_detected, :expired, :recovered
+  # rubocop:disable-next Metrics/MethodLength
+  def check_links_after_save!(changed_fields, checker: nil)
+    scope = self.class.link_check_units_for(changed_fields)
+    state = new_link_check_state
+    return state if scope.empty?
+
+    checker ||= LinkChecker.new(
+      retries: 0,
+      timeout: LINK_CHECK_SAVE_TIMEOUT,
+      max_total_duration: LINK_CHECK_SAVE_MAX_DURATION,
+      cache: LinkChecker.shared_status_cache(urls_for_link_check(scope))
+    )
+    current_time = Time.now.utc
+    check_base_links_with_grace(
+      checker, BROKEN_LINK_GRACE_DAYS, current_time, state, scope
+    )
+    check_criteria_links_with_grace(
+      checker, BROKEN_LINK_GRACE_DAYS, current_time, state, scope
+    )
+    # Do not stamp last_link_check_at when nothing changed: that column
+    # orders the background batch, which checks the whole project, and a
+    # scoped check that found nothing should not make us look freshly
+    # checked to it.
+    return state if state[:newly_detected].empty? && state[:expired].empty? &&
+                    state[:recovered].empty?
+
+    persist_broken_link_changes!(state, BROKEN_LINK_GRACE_DAYS, current_time)
+    state
+  end
+
+  # Queue a form-detected warning for the regular retryable notification worker.
+  # @param broken_links [Hash] criterion or URL field names mapped to broken URLs
+  # @param grace_days [Integer] length of the owner-facing grace period
+  # @return [Boolean, nil] whether the bookkeeping was written, or nil if empty
+  def queue_new_broken_link_notification(
+    broken_links, grace_days: BROKEN_LINK_GRACE_DAYS
+  )
+    return if broken_links.blank?
+
+    self.class.transaction do
+      reload_broken_link_notification_fields
+      queue_broken_link_notifications({ newly_detected: broken_links }, grace_days)
+      self.class.write_bookkeeping_columns(
+        self,
+        pending_broken_link_notifications: pending_broken_link_notifications,
+        broken_link_notification_send_attempts: broken_link_notification_send_attempts
+      )
+    end
+  end
+
+  # Periodically check links across projects and notify owners / admins.
+  # rubocop:disable-next Metrics/MethodLength, Metrics/AbcSize
+  def self.check_projects_links(
+    limit: MAX_LINK_CHECKS,
+    grace_days: BROKEN_LINK_GRACE_DAYS,
+    checker: nil
+  )
+    affected = []
+    link_cache = {}
+    projects = Project.reorder(
+      Arel.sql(
+        'last_link_check_at ASC NULLS FIRST, tiered_percentage DESC, ' \
+        'updated_at ASC, id ASC'
+      )
+    ).limit(limit)
+    projects.each do |project|
+      link_cache.delete_if { |_url, status| status == :skipped }
+      project_checker =
+        checker || LinkChecker.new(
+          max_total_duration: LINK_CHECK_MAX_DURATION, cache: link_cache
+        )
+      result = project.check_and_handle_broken_links!(
+        checker: project_checker, grace_days: grace_days
+      )
+      next if result[:newly_detected].empty? && result[:expired].empty?
+
+      affected << { project: project, result: result }
+    end
+    ReportMailer.report_broken_links_summary(affected).deliver_now if affected.any?
+    affected.map { |entry| entry[:project].id }
+  end
+
+  def justification_exceeds_max_length?(just_key)
+    val = self[just_key]
+    val && !CriterionFieldValidator.justification_within_max_length?(val)
+  end
+
   private
 
   # Clear the cached unfiltered index count (see INDEX_COUNT_CACHE_KEY).
@@ -1829,8 +2063,9 @@ class Project < ApplicationRecord
   # This method is mirrored in assets/project-form.js as getMetResult
   # If you change this method, change getMetResult accordingly.
   def get_met_result(criterion, justification)
-    return :criterion_url_required if criterion.met_url_required? &&
-                                      !contains_url?(justification)
+    return :criterion_url_required if
+      (criterion.met_url_required? && !contains_url?(justification)) ||
+      broken_link_comment?(justification)
     return :criterion_justification_required if
       criterion.met_justification_required? &&
       !justification_good?(justification)
@@ -1841,11 +2076,416 @@ class Project < ApplicationRecord
   # This method is mirrored in assets/project-form.js as getNAResult
   # If you change this method, change getNAResult accordingly.
   def get_na_result(criterion, justification)
+    return :criterion_url_required if broken_link_comment?(justification)
     return :criterion_justification_required if
       criterion.na_justification_required? &&
       !justification_good?(justification)
 
     :criterion_passing
+  end
+
+  # Match against the same regex LinkChecker uses to write the marker, so
+  # this stays in sync if the format changes.
+  def broken_link_comment?(justification)
+    return false if justification.blank?
+
+    LinkChecker::BROKEN_LINK_PREFIX_REGEX.match?(justification)
+  end
+
+  def check_base_links_with_grace(checker, grace_days, current_time, state, scope = nil)
+    return if scope && !scope.include?(:homepage_url)
+    return if homepage_url.blank?
+
+    handle_single_link_check(
+      checker, :homepage_url, [homepage_url],
+      %i[homepage_url_status], :homepage_url_justification,
+      'Unmet', grace_days, current_time, state
+    )
+  end
+
+  # rubocop:disable-next Metrics/MethodLength, Metrics/AbcSize
+  def check_criteria_links_with_grace(checker, grace_days, current_time, state, scope = nil)
+    seen = Set.new
+    Criteria.each_value do |level_criteria|
+      level_criteria.each_value do |criterion|
+        name = criterion.name
+        next if PREREQUISITE_CRITERIA.include?(name) || seen.include?(name)
+        next if scope && !scope.include?(name)
+
+        seen.add(name)
+        just_key = name.justification
+        urls = urls_for_criterion(name, self[just_key])
+        next if urls.empty?
+
+        fail_status = criterion.suggested? ? CriterionStatus::UNKNOWN : CriterionStatus::UNMET
+        handle_single_link_check(
+          checker, name, urls, [name.status], just_key,
+          fail_status, grace_days, current_time, state
+        )
+      end
+    end
+  end
+
+  def urls_for_criterion(criterion_name, justification)
+    base_urls =
+      case criterion_name
+      when :sites_https
+        [homepage_url].compact_blank
+      when :repo_public
+        [repo_url].compact_blank
+      else
+        []
+      end
+    (base_urls + LinkChecker.extract_urls_including_flagged(justification)).uniq
+  end
+
+  # Collect every URL the scoped check would examine, so the shared status
+  # cache can be pre-seeded in one round trip.
+  def urls_for_link_check(scope)
+    base_urls = []
+    base_urls << homepage_url if scope.include?(:homepage_url) && homepage_url.present?
+    base_urls << repo_url if scope.include?(:repo_public) && repo_url.present?
+    (base_urls + criterion_urls_in_scope(scope)).uniq
+  end
+
+  # URLs from the justifications of the criteria in the given scope.
+  def criterion_urls_in_scope(scope)
+    Criteria.all.select { |name| scope.include?(name) }.flat_map do |name|
+      urls_for_criterion(name, self[name.justification])
+    end
+  end
+
+  # State hash tracking what a link check changed: URLs newly detected,
+  # criteria whose grace period expired, and fields that recovered.
+  def new_link_check_state
+    { newly_detected: {}, expired: {}, recovered: [] }
+  end
+
+  # rubocop:disable-next Metrics/MethodLength, Metrics/AbcSize, Metrics/ParameterLists
+  def handle_single_link_check(
+    checker,
+    field_name,
+    urls,
+    status_keys,
+    just_key,
+    fail_status,
+    grace_days,
+    current_time,
+    state
+  )
+    current_just = self[just_key].to_s
+    statuses = urls.map { |url| checker.url_status(url) }
+    broken_url = urls.zip(statuses).find { |_url, status| status == :broken }&.first
+    return if broken_url.nil? && statuses.include?(:skipped)
+
+    if broken_url.nil?
+      recover_link_if_flagged(field_name, just_key, current_just, state)
+      return
+    end
+    return if LinkChecker.broken_prefix_url(current_just) == broken_url
+
+    # A future detected date in the user-editable marker restarts the grace
+    # period rather than holding it open.
+    detected_date = LinkChecker.grace_detected_date(current_just)
+    if grace_days.positive? &&
+       (detected_date.nil? || detected_date > current_time.to_date ||
+        LinkChecker.grace_warning_url(current_just) != broken_url)
+      date_str = current_time.to_date.iso8601
+      self[just_key] =
+        LinkChecker.format_grace_warning(current_just, broken_url, date_str, grace_days)
+      state[:newly_detected][field_name] = broken_url
+    elsif grace_period_expired?(current_just, grace_days, current_time.to_date)
+      status_keys.each { |key| self[key] = fail_status }
+      # Fall back to today when there is no grace marker to carry a date
+      # (e.g., grace_days <= 0 or a freshly expired URL).
+      detected_str = (detected_date || current_time.to_date).iso8601
+      self[just_key] = LinkChecker.format_broken_prefix(current_just, broken_url, detected_str)
+      state[:expired][field_name] = broken_url
+    end
+  end
+
+  def recover_link_if_flagged(field_name, just_key, current_just, state)
+    return if LinkChecker.grace_detected_date(current_just).nil? &&
+              !broken_link_comment?(current_just)
+
+    self[just_key] = LinkChecker.strip_broken_link_markers(current_just)
+    state[:recovered] << field_name
+  end
+
+  def grace_period_expired?(justification, grace_days, today)
+    return true if grace_days <= 0
+
+    detected_date = LinkChecker.grace_detected_date(justification)
+    return false if detected_date.nil?
+
+    (today - detected_date).to_i >= grace_days
+  end
+
+  # rubocop:disable-next Metrics/MethodLength, Metrics/AbcSize
+  def persist_broken_link_changes!(state, grace_days, current_time)
+    self.last_link_check_at = current_time
+    if state[:expired].any?
+      old_metal_level = badge_level
+      old_baseline_level = baseline_badge_level
+      self.class.transaction do
+        reload_broken_link_notification_fields if state[:newly_detected].any?
+        queue_broken_link_notifications(state, grace_days)
+        update_badge_percentages
+        self.class.__send__(
+          :record_pending_losses, self, old_metal_level, old_baseline_level
+        )
+        save!
+      end
+      self.class.__send__(:purge_project_cdn_data, self)
+      notify_if_levels_changed(old_metal_level, old_baseline_level)
+    elsif state[:newly_detected].any? || state[:recovered].any?
+      self.class.transaction do
+        reload_broken_link_notification_fields if state[:newly_detected].any?
+        queue_broken_link_notifications(state, grace_days)
+        PaperTrail.request(enabled: false) do
+          save!(touch: false)
+        end
+      end
+      self.class.__send__(:purge_project_cdn_data, self)
+    else
+      self.class.write_bookkeeping_columns(
+        self, last_link_check_at: current_time
+      )
+    end
+  end
+
+  def reload_broken_link_notification_fields
+    pending_value, attempts_value = self.class.where(id: id).lock.pick(
+      :pending_broken_link_notifications,
+      :broken_link_notification_send_attempts
+    )
+    self.pending_broken_link_notifications = pending_value
+    self.broken_link_notification_send_attempts = attempts_value
+  end
+
+  def queue_broken_link_notifications(state, grace_days)
+    return if state[:newly_detected].empty?
+
+    pending = JSON.parse(pending_broken_link_notifications.presence || '{}')
+    links = pending.fetch('links', {}).merge(
+      state[:newly_detected].transform_keys(&:to_s)
+    )
+    self.pending_broken_link_notifications = JSON.generate(
+      'links' => links, 'grace_days' => grace_days
+    )
+    self.broken_link_notification_send_attempts = 0
+  end
+
+  # Returns projects with a pending broken-link warning.
+  # @return [ActiveRecord::Relation]
+  def self.projects_with_pending_broken_link_notifications
+    Project
+      .select(BROKEN_LINK_NOTIFICATION_PROJECT_FIELDS)
+      .where.not(pending_broken_link_notifications: '')
+  end
+  private_class_method :projects_with_pending_broken_link_notifications
+
+  # Send current pending broken-link warnings in bounded database batches.
+  # @return [Integer] number of emails sent
+  # rubocop:disable-next Metrics/MethodLength
+  public_class_method def self.send_broken_link_notifications(checker: nil)
+    emails_sent = 0
+    projects_with_pending_broken_link_notifications.find_each(
+      batch_size: BROKEN_LINK_NOTIFICATION_BATCH_SIZE
+    ) do |project|
+      break if emails_sent >= MAX_BROKEN_LINK_NOTIFICATIONS
+
+      project_checker =
+        checker || LinkChecker.new(
+          max_total_duration: BROKEN_LINK_NOTIFICATION_MAX_DURATION
+        )
+      outcome = send_one_broken_link_notification(project, project_checker)
+      emails_sent += 1 if outcome == :sent
+    end
+    emails_sent
+  end
+
+  # rubocop:disable-next Metrics/MethodLength, Metrics/AbcSize
+  def self.send_one_broken_link_notification(project, checker)
+    user = User.select(LOSS_NOTIFY_USER_FIELDS).find_by(id: project.user_id)
+    return unless user&.important_notifications? && user.deliverable_email?
+
+    expected_payload = project.pending_broken_link_notifications
+    expected_attempts = project.broken_link_notification_send_attempts
+    notification = JSON.parse(expected_payload)
+    current = current_broken_link_notification(project, notification, checker)
+    return if current == :skipped
+
+    if current[:links].empty?
+      update_broken_link_notification(
+        project, expected_payload, expected_attempts,
+        pending_broken_link_notifications: '',
+        broken_link_notification_send_attempts: 0
+      )
+      return
+    end
+
+    if current[:links] != notification['links']
+      filtered_payload = JSON.generate(
+        notification.merge('links' => current[:links])
+      )
+      return unless update_broken_link_notification(
+        project, expected_payload, expected_attempts,
+        pending_broken_link_notifications: filtered_payload
+      )
+
+      expected_payload = filtered_payload
+    end
+
+    ReportMailer.email_broken_links_owner(
+      project, current[:links], current[:grace_days]
+    ).deliver_now!
+    update_broken_link_notification(
+      project, expected_payload, expected_attempts,
+      pending_broken_link_notifications: '',
+      broken_link_notification_send_attempts: 0
+    )
+    :sent
+  rescue StandardError => e
+    outcome = classify_send_error(e, project, BROKEN_LINK_NOTIFICATION_KIND)
+    record_broken_link_notification_failure(
+      project, outcome, expected_payload, expected_attempts
+    )
+  end
+  private_class_method :send_one_broken_link_notification
+
+  # rubocop:disable-next Metrics/MethodLength, Metrics/AbcSize
+  def self.current_broken_link_notification(project, notification, checker)
+    links = notification['links']
+    grace_days = Integer(notification['grace_days'])
+    fields =
+      links.keys.index_with { |field| broken_link_notification_fields(field) }
+    project_fields = fields.values.compact.flat_map do |field|
+      [field[:justification], *field[:base_urls]]
+    end.uniq
+    project_state =
+      if project_fields.empty?
+        {}
+      else
+        Project.where(id: project.id).select(*project_fields).first
+      end
+
+    current_links = {}
+    remaining_days = []
+    links.each do |field, url|
+      field_data = fields[field]
+      next unless field_data && project_state
+
+      justification = project_state[field_data[:justification]].to_s
+      current_urls =
+        field_data[:base_urls].filter_map do |url_field|
+          project_state[url_field]
+        end
+      current_urls.concat(LinkChecker.extract_urls_including_flagged(justification))
+      next if current_urls.exclude?(url)
+
+      marker = LinkChecker::BROKEN_LINK_GRACE_REGEX.match(justification)
+      next unless marker && marker[1] == url
+
+      detected_date = LinkChecker.grace_detected_date(justification)
+      next unless detected_date
+
+      days_left = grace_days - (Time.now.utc.to_date - detected_date).to_i
+      next unless days_left.positive?
+
+      status = checker.url_status(url)
+      return :skipped if status == :skipped
+      next unless status == :broken
+
+      current_links[field] = url
+      remaining_days << days_left
+    end
+    { links: current_links, grace_days: remaining_days.min }
+  end
+  private_class_method :current_broken_link_notification
+
+  # rubocop:disable-next Metrics/MethodLength
+  def self.broken_link_notification_fields(field)
+    if field == 'homepage_url'
+      return {
+        justification: :homepage_url_justification, base_urls: [:homepage_url]
+      }
+    end
+
+    criterion = Criteria.all.find { |name| name.to_s == field }
+    return unless criterion
+
+    base_urls =
+      case criterion
+      when :sites_https then [:homepage_url]
+      when :repo_public then [:repo_url]
+      else []
+      end
+    { justification: criterion.justification, base_urls: base_urls }
+  end
+  private_class_method :broken_link_notification_fields
+
+  # rubocop:disable-next Metrics/MethodLength
+  def self.update_broken_link_notification(
+    project, expected_payload, expected_attempts, columns
+  )
+    unknown = columns.keys.map(&:to_s) - column_names
+    raise ArgumentError, "Not projects columns: #{unknown}" if unknown.any?
+
+    assignments = columns.keys.map { |column| "#{column} = ?" }.join(', ')
+    sql = sanitize_sql_array(
+      [
+        "UPDATE projects SET #{assignments} " \
+        'WHERE id = ? AND pending_broken_link_notifications = ? ' \
+        'AND broken_link_notification_send_attempts = ?',
+        *columns.values, project.id, expected_payload, expected_attempts
+      ]
+    )
+    with_connection { |conn| conn.update(sql) == 1 }
+  end
+  private_class_method :update_broken_link_notification
+
+  # rubocop:disable-next Metrics/MethodLength
+  def self.record_broken_link_notification_failure(
+    project, outcome, expected_payload, expected_attempts
+  )
+    attempts = project.broken_link_notification_send_attempts + 1
+    if outcome == :transient_failure &&
+       attempts < MAX_NOTIFICATION_ATTEMPTS
+      update_broken_link_notification(
+        project, expected_payload, expected_attempts,
+        broken_link_notification_send_attempts: attempts
+      )
+      return
+    end
+
+    return unless update_broken_link_notification(
+      project, expected_payload, expected_attempts,
+      pending_broken_link_notifications: '',
+      broken_link_notification_send_attempts: attempts
+    )
+
+    message =
+      'Abandoning pending_broken_link_notifications for project ' \
+      "#{project.id} after #{attempts} attempt(s): #{outcome}."
+    Rails.logger.error(message)
+    Sentry.capture_message(message)
+  end
+  private_class_method :record_broken_link_notification_failure
+
+  def notify_if_levels_changed(old_metal_level, old_baseline_level)
+    notify_single_series_change(
+      old_metal_level, badge_level
+    )
+    notify_single_series_change(
+      old_baseline_level, baseline_badge_level
+    )
+  end
+
+  def notify_single_series_change(old_level, new_level)
+    return if new_level == old_level
+
+    ReportMailer.project_status_change(self, old_level, new_level).deliver_now
   end
 
   # This method is mirrored in assets/project-form.js as getUnmetResult

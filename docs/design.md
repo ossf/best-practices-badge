@@ -478,6 +478,19 @@ since this could possibly allow for a number of duplicate users to be
 created and the possibility of two users from the same domain having
 emails which differ only in case is exceedingly rare.
 
+A third allowed dependency is the broken-link batch's project ordering.
+Project.check_projects_links sorts projects with a raw PostgreSQL
+ORDER BY that uses NULLS FIRST ("last_link_check_at ASC NULLS FIRST,
+tiered_percentage DESC, updated_at ASC, id ASC"), and the composite
+index created by migration 20261212000000_add_link_check_order_index
+matches that ordering exactly, so the batch fetches its projects with
+an index scan instead of sorting the whole table.  Indexes can declare
+per-column directions and NULLS FIRST/LAST placement, but portable
+index definitions cannot express those (SQLite, for example, accepts
+only per-column ASC/DESC in CREATE INDEX), so a portable version of
+either the query or the index would lose the ordering benefit.  We
+therefore keep both PostgreSQL specific.
+
 Using these PostgreSQL-specific capabilities makes the software much
 smaller.  Limiting these dependencies, and otherwise strongly preferring
 portable constructs, makes it easier to port to a different RDBMS
