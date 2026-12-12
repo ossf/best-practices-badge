@@ -1771,26 +1771,6 @@ task 'test:coverage_gaps' => :environment do
   raise StandardError, 'Has untested production code statements.' if gaps_found
 end
 
-# This is the task to run every day, e.g., to record statistics
-# Configure your system (e.g., Heroku) to run this daily.  If you're using
-# Heroku, see: https://devcenter.heroku.com/articles/scheduler
-desc 'Run daily tasks used in any tier, e.g., record daily statistics'
-task daily: :environment do
-  ProjectStat.create!
-  puts 'Purging never-activated local accounts older than ' \
-       "#{User::UNACTIVATED_ACCOUNT_LIFETIME.inspect}."
-  puts "Purged #{User.purge_unactivated_accounts} never-activated account(s)."
-  puts "Purged #{LoginSession.purge_stale} stale login session(s)."
-  puts "Purged #{PendingResubmission.purge_stale} stale pending resubmission(s)."
-  day_for_monthly = (ENV['BADGEAPP_DAY_FOR_MONTHLY'] || '5').to_i
-  Rake::Task['monthly'].invoke if Time.now.utc.day == day_for_monthly
-  # Check links so broken links are detected and the grace period advances.
-  # Run last: it is slow, and a failure here must not skip the tasks above.
-  # Owner warning emails are sent separately by the daily 'reminders' task,
-  # which calls Project.send_broken_link_notifications.
-  Rake::Task['check_broken_links'].invoke
-end
-
 # List purgeable users (never-activated local accounts older than
 # UNACTIVATED_ACCOUNT_LIFETIME that have no project or additional rights)
 # to stdout as CSV, one per line: name, email, created_at.
