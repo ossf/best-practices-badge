@@ -1793,8 +1793,11 @@ class Project < ApplicationRecord
 
   WHAT_IS_ENOUGH = %i[criterion_passing criterion_barely].freeze
 
-  # Minimum number of days after a broken link is detected before marking
-  # the criterion as failing (grace period).
+  # Grace period (in days) for broken links. A criterion is marked failing
+  # only when a check finds the link still broken at least this many days
+  # after detection. Checks are not guaranteed to run daily: the period is
+  # measured between checks, and any check that finds the link reachable
+  # resets it (see recover_link_if_flagged).
   BROKEN_LINK_GRACE_DAYS =
     (ENV['BADGEAPP_BROKEN_LINK_GRACE_DAYS'] || 14).to_i
 
