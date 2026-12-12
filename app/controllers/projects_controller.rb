@@ -928,6 +928,14 @@ class ProjectsController < ApplicationController
   # file `config/locales/en.yml` key `repo_url_limits`.
   REPO_URL_CHANGE_DELAY = 180
 
+  # Regex matching a github.com repository URL, capturing "owner" and "name".
+  # Deliberately strict and fully anchored: we only use this to decide
+  # whether to ask the GitHub API about a possible repo move. Any URL
+  # format we don't recognize here simply falls back to the normal
+  # REPO_URL_CHANGE_DELAY rules (see github_confirms_repo_move?).
+  GITHUB_REPO_URL_REGEX =
+    %r{\Ahttps?://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?\z}
+
   # Maximum number of GitHub repositories to fetch from a user.
   # We have had past reports of problems when 80 repos are available, so
   # set this to a lower number.
@@ -1302,7 +1310,7 @@ class ProjectsController < ApplicationController
   # Otherwise, whether or not it's allowed depends on various factors.
   # Prevents subtle attacks where projects switch URLs to claim reputation
   # of other projects. Allows changes in special cases (admin users, scheme
-  # changes only, or after delay period).
+  # changes only, GitHub-confirmed repo moves, or after delay period).
   # @return [Boolean] True if repo URL change is allowed, false otherwise
   def repo_url_unchanged_or_change_allowed?
     return true unless @project.repo_url?
@@ -1311,7 +1319,55 @@ class ProjectsController < ApplicationController
 
     return true if basically_same?(project_params[:repo_url], @project.repo_url)
 
+    # Trust GitHub itself: if GitHub reports that both the old and the new
+    # path are the same repo, then the maintainer renamed or transferred
+    # it, so this cannot be pointing at someone else's project. See
+    # github_confirms_repo_move? for why this fails closed.
+    return true if github_confirms_repo_move?(@project.repo_url,
+                                              project_params[:repo_url])
+
     repo_url_delay_expired?
+  end
+
+  # Extracts the "owner/name" path from a github.com repository URL.
+  # @param url [String, nil] the URL to parse
+  # @return [String, nil] the "owner/name" path, or nil for anything we
+  #   don't recognize as a plain github.com repository URL
+  def github_repo_path(url)
+    return unless url.is_a?(String)
+
+    match = GITHUB_REPO_URL_REGEX.match(url)
+    match && format('%<owner>s/%<name>s', owner: match[1], name: match[2])
+  end
+
+  # Asks GitHub whether the repository moved. When a maintainer renames or
+  # transfers a repo, GitHub keeps a permanent redirect, so the API returns
+  # the same repo object (same permanent numeric id) for both the old and
+  # the new path. If GitHub reports the same id for both, we treat that as
+  # authoritative proof that the repo moved, and allow the change without
+  # waiting out REPO_URL_CHANGE_DELAY.
+  #
+  # This fails closed: non-github.com URLs, missing repos, and any API or
+  # network error all return false, so the normal delay rules still apply.
+  # An attacker cannot exploit this to point a project at someone else's
+  # repo: GitHub assigns a permanent id to each repo and never redirects an
+  # old path to a different repo, so identical ids mean it's the same repo.
+  # @param old_url [String] the project's current repo_url
+  # @param new_url [String] the proposed repo_url
+  # @return [Boolean] true only if GitHub confirms both URLs are one repo
+  def github_confirms_repo_move?(old_url, new_url)
+    old_path = github_repo_path(old_url)
+    new_path = github_repo_path(new_url)
+    return false if old_path.nil? || new_path.nil?
+
+    github = client_factory.call
+    old_repo = github.repository(old_path)
+    new_repo = github.repository(new_path)
+    old_repo[:id].present? && old_repo[:id] == new_repo[:id]
+  rescue Octokit::Error => e
+    # Fail closed: if we can't confirm the move, the delay rules apply.
+    Rails.logger.info "GitHub repo-move check failed for #{old_url}: #{e.class}"
+    false
   end
 
   # Validates if a string represents a positive integer.

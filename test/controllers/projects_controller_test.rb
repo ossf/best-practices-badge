@@ -1548,6 +1548,72 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert_equal @project_two.repo_url, new_repo_url
   end
 
+  # Stub the GitHub API response for one repo path, so tests can control
+  # what the repo-move check in github_confirms_repo_move? sees.
+  # The id field is GitHub's permanent repo id, which survives renames.
+  def stub_github_repo_api(path, id:, status: 200)
+    stub_request(:get, "https://api.github.com/repos/#{path}").to_return(
+      status: status,
+      body: { id: id, full_name: path }.to_json,
+      headers: { 'Content-Type' => 'application/json' }
+    )
+  end
+
+  # Set repo_url_updated_at so the REPO_URL_CHANGE_DELAY has definitely not
+  # expired, which forces the GitHub-confirmed-move path to decide.
+  def set_recent_repo_url_update!
+    @project_two.update_column(:repo_url_updated_at, 1.day.ago)
+  end
+
+  test 'allows repo_url change within delay when GitHub confirms the repo moved' do
+    log_in_as(@user2, password: 'password1')
+    set_recent_repo_url_update! # Delay has NOT expired
+    # GitHub reports the same permanent repo id for the old and the new
+    # path, i.e., the maintainer renamed or transferred the same repo.
+    stub_github_repo_api('bestpracticestest/test-repo', id: 4242)
+    stub_github_repo_api('newowner/newname', id: 4242)
+    new_repo_url = 'https://github.com/newowner/newname'
+    patch "/en/projects/#{@project_two.id}", params: { # Invokes "update"
+      project: { repo_url: new_repo_url }
+    }
+    @project_two.reload
+    assert_equal new_repo_url, @project_two.repo_url
+  end
+
+  test 'should not change repo_url within delay when GitHub says different repos' do
+    log_in_as(@user2, password: 'password1')
+    set_recent_repo_url_update! # Delay has NOT expired
+    # Same repo *name*, but GitHub reports different permanent ids, so this
+    # is a different repo; the stolen-valor delay must still block it.
+    stub_github_repo_api('bestpracticestest/test-repo', id: 4242)
+    stub_github_repo_api('bestpracticestest/other-repo', id: 4343)
+    new_repo_url = 'https://github.com/bestpracticestest/other-repo'
+    patch "/en/projects/#{@project_two.id}", params: { # Invokes "update"
+      project: { repo_url: new_repo_url }
+    }
+    assert_not_empty flash
+    @project_two.reload
+    assert_equal 'https://github.com/bestpracticestest/test-repo',
+                 @project_two.repo_url
+  end
+
+  test 'should not change repo_url within delay when GitHub check errors' do
+    log_in_as(@user2, password: 'password1')
+    set_recent_repo_url_update! # Delay has NOT expired
+    # The old repo is gone (404), so we cannot confirm a move; the error
+    # must fail closed and leave the delay in force.
+    stub_github_repo_api('bestpracticestest/test-repo', id: 4242, status: 404)
+    stub_github_repo_api('newowner/newname', id: 4242)
+    new_repo_url = 'https://github.com/newowner/newname'
+    patch "/en/projects/#{@project_two.id}", params: { # Invokes "update"
+      project: { repo_url: new_repo_url }
+    }
+    assert_not_empty flash
+    @project_two.reload
+    assert_equal 'https://github.com/bestpracticestest/test-repo',
+                 @project_two.repo_url
+  end
+
   test 'should redirect with empty query params removed' do
     get '/en/projects?q=&status=passing' # Calls controller method "index"
     assert_redirected_to '/en/projects?status=passing'

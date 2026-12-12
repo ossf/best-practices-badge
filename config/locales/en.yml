@@ -599,7 +599,9 @@ en:
       repo_url_limits: >-
         You may only change your repo_url if it is
         (1) more than 180 days since it was last changed, or
-        (2) it is only a switch between http and https.
+        (2) it is only a switch between http and https, or
+        (3) GitHub confirms that the repository moved there
+        (e.g., it was renamed or transferred).
         Please file an issue (with rationale) if you need to change it sooner.
       changed_since_html: >-
         Another user has made a change to that record since you

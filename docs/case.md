@@ -2400,7 +2400,11 @@ The underlying problem is that names/identities are hard; the `repo_url`
 We have to allow it to change sometimes (because it sometimes does), but
 it should be a rare "sticky" event.
 There are various special cases, e.g., you can always set the `repo_url`
-if it's nil, the setter is an admin, or if only the scheme is changed.
+if it's nil, the setter is an admin, if only the scheme is changed, or if
+GitHub itself confirms the repository moved (it was renamed or
+transferred): we then verify via the GitHub API that the old and new
+paths resolve to the same permanent repo id, which an attacker cannot
+forge to point at someone else's project.
 But otherwise normal users can't change the `repo_urls` in less than
 `REPO_URL_CHANGE_DELAY` days (a constant set in the projects controller).
 Allowing users to change `repo_urls`, but only
