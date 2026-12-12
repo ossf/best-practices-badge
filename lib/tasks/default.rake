@@ -1892,6 +1892,8 @@ task reminders: :environment do
   p Project.send_loss_notifications
   puts 'Sending badge-warning notifications. Emails sent:'
   p Project.send_warning_notifications
+  puts 'Sending broken-link notifications. Emails sent:'
+  p Project.send_broken_link_notifications
   true
 end
 # rubocop:enable Style/Send
@@ -1946,6 +1948,20 @@ desc 'Send badge-warning notifications (rate-limited); also runs via reminders.'
 task badge_warning_notifications: :environment do
   puts 'Sending badge-warning notifications. Emails sent:'
   p Project.send_warning_notifications
+  true
+end
+
+desc 'Send pending broken-link notifications (rate-limited); also runs via reminders.'
+task broken_link_notifications: :environment do
+  puts 'Sending broken-link notifications. Emails sent:'
+  p Project.send_broken_link_notifications
+  true
+end
+
+desc 'Check project links and handle broken links with grace period.'
+task check_broken_links: :environment do
+  puts 'Checking project links. List of project ids with broken links:'
+  p Project.check_projects_links
   true
 end
 
