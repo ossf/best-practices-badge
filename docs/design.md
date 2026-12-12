@@ -471,6 +471,13 @@ we are using the PostgreSQL specific citext character string type to
 store email addresses.  This allows us, within PostgreSQL, to store
 case sensitive emails but have a case insensitive index on them.
 
+We do this as we can foresee a case where a user's email requires case
+sensitivity to be received (Microsoft Exchange allows this).  We do not,
+however, want to allow for emails that are not case insensitive unique
+since this could possibly allow for a number of duplicate users to be
+created and the possibility of two users from the same domain having
+emails which differ only in case is exceedingly rare.
+
 A third allowed dependency is the broken-link batch's project ordering.
 Project.check_projects_links sorts projects with a raw PostgreSQL
 ORDER BY that uses NULLS FIRST ("last_link_check_at ASC NULLS FIRST,
@@ -483,13 +490,6 @@ index definitions cannot express those (SQLite, for example, accepts
 only per-column ASC/DESC in CREATE INDEX), so a portable version of
 either the query or the index would lose the ordering benefit.  We
 therefore keep both PostgreSQL specific.
-
-We do this as we can foresee a case where a user's email requires case
-sensitivity to be received (Microsoft Exchange allows this).  We do not,
-however, want to allow for emails that are not case insensitive unique
-since this could possibly allow for a number of duplicate users to be
-created and the possibility of two users from the same domain having
-emails which differ only in case is exceedingly rare.
 
 Using these PostgreSQL-specific capabilities makes the software much
 smaller.  Limiting these dependencies, and otherwise strongly preferring

@@ -1439,11 +1439,11 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     log_in_as(@project.user)
     new_name = @project.name + '_linkcheck-failed'
     # Make the link checker blow up; the user's edits, already persisted
-    # before the check runs, must survive. The homepage_url param keeps the
+    # before the check runs, must survive. Changing homepage_url keeps the
     # check in scope so the stubbed constructor is reached.
     LinkChecker.stub(:new, ->(*) { raise StandardError, 'boom' }) do
       patch "/en/projects/#{@project.id}", params: {
-        project: { name: new_name, homepage_url: @project.homepage_url }
+        project: { name: new_name, homepage_url: 'https://example.org/linkcheck' }
       }
     end
     assert_redirected_to project_section_path(assigns(:project), 'passing')

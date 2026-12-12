@@ -825,9 +825,9 @@ class ProjectsController < ApplicationController
         # percentage values (via a `before_save`), so we can depend on them
         # after saving.
         if @project.save
-          # Check the links the user just edited, after the edits are
-          # safely persisted. See check_saved_links.
-          check_saved_links(changed_fields)
+          # Check links in fields whose values actually changed, after the
+          # edits are safely persisted. See check_saved_links.
+          check_saved_links(@project.saved_changes.keys.map(&:to_sym))
           successful_update(format, old_badge_level, @criteria_level)
           # Final immediate purge after the commit, so the freshest data
           # evicts any stale copy as soon as possible. The delayed re-purge
@@ -2182,7 +2182,7 @@ class ProjectsController < ApplicationController
   # the save (not during Chief) keeps a slow or failed check from ever
   # losing the user's edits; the background batch re-checks everything
   # periodically.
-  # @param changed_fields [Array<Symbol>] Fields present in the save request
+  # @param changed_fields [Array<Symbol>] Fields whose values the save changed
   # @return [void]
   def check_saved_links(changed_fields)
     @project.check_links_after_save!(changed_fields)
