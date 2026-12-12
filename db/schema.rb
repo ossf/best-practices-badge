@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_01_230000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_12_000000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "citext"
   enable_extension "pg_catalog.plpgsql"
@@ -589,6 +589,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_01_230000) do
     t.index ["created_at"], name: "index_projects_on_created_at"
     t.index ["homepage_url"], name: "index_projects_on_homepage_url"
     t.index ["id"], name: "index_projects_on_pending_broken_link_notifications", where: "(pending_broken_link_notifications <> ''::text)"
+    t.index ["last_link_check_at", "tiered_percentage", "updated_at", "id"], name: "index_projects_on_link_check_order", order: { last_link_check_at: "NULLS FIRST", tiered_percentage: :desc }
     t.index ["last_reminder_at"], name: "index_projects_on_last_reminder_at"
     t.index ["lost_gold_at"], name: "index_projects_on_lost_gold_at"
     t.index ["lost_passing_at"], name: "index_projects_on_lost_passing_at"
@@ -947,8 +948,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_01_230000) do
     t.datetime "activation_email_sent_at"
     t.boolean "notification_emails", default: true, null: false
     t.boolean "important_notifications", default: true, null: false
-    t.text "email"
-    t.text "original_email"
+    t.text "email", comment: "Deterministically encrypted lowercase email"
+    t.text "original_email", comment: "Encrypted email preserving original case"
     t.index ["created_at"], name: "index_users_on_created_at_local", where: "((provider)::text = 'local'::text)"
     t.index ["email"], name: "email_local_unique", unique: true, where: "((provider)::text = 'local'::text)"
     t.index ["email"], name: "index_users_on_email"
