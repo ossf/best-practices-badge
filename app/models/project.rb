@@ -1871,11 +1871,19 @@ class Project < ApplicationRecord
     state
   end
 
-  # Map fields from a save request to the link-check units (the homepage
-  # URL field, or a criterion name) whose results the change could affect.
-  # Saving a project should not re-verify every URL worldwide; only the
-  # URLs the user just edited carry new information.
-  # @param changed_fields [Array<Symbol>, nil] fields present in the request
+  # Map fields whose values a save changed to the link-check units (the
+  # homepage URL field, or a criterion name) whose results the change
+  # could affect. Saving a project *DOES NOT* re-verify every URL
+  # worldwide; ONLY the fields the user edited carry new information.
+  # We do this to limit the number of URLs to check, so that it doesn't
+  # take too long before the save fully completes and the user can
+  # do something else.
+  #
+  # Callers must pass fields whose values actually changed (e.g.,
+  # Project#saved_changes keys), not every field the form submitted:
+  # the edit form submits every field on every save, so passing request
+  # keys would re-check every URL each time.
+  # @param changed_fields [Array<Symbol>, nil] fields whose values save changed
   # @return [Set<Symbol>] units to re-check; empty when no URL changed
   def self.link_check_units_for(changed_fields)
     return Set.new if changed_fields.blank?
@@ -1917,7 +1925,7 @@ class Project < ApplicationRecord
   # annotate the results. Call this AFTER the user's edits are saved: a
   # slow or failed check must never be able to lose them, and the
   # background batch re-checks everything periodically.
-  # @param changed_fields [Array<Symbol>] fields present in the save request
+  # @param changed_fields [Array<Symbol>] fields whose values the save changed
   # @param checker [LinkChecker, nil] injectable for testing
   # @return [Hash] state hash with :newly_detected, :expired, :recovered
   # rubocop:disable-next Metrics/MethodLength
