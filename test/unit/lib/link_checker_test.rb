@@ -76,6 +76,37 @@ class LinkCheckerTest < ActiveSupport::TestCase
     )
   end
 
+  test 'shared_status_cache seeds from Rails.cache and mirrors new statuses' do
+    cached_url = 'https://www.example.org/cached-status'
+    uncached_url = 'https://www.example.org/uncached-status'
+    Rails.cache.write(LinkChecker.status_cache_key(cached_url), :ok)
+
+    cache = LinkChecker.shared_status_cache([cached_url, uncached_url])
+    assert_equal :ok, cache[cached_url]
+    assert_nil cache[uncached_url]
+
+    # A seeded status avoids a network request entirely.
+    checker = LinkChecker.new(cache: cache)
+    assert checker.url_ok?(cached_url)
+    assert_not_requested :get, cached_url
+
+    # New statuses are mirrored into Rails.cache for later requests.
+    cache[uncached_url] = :broken
+    assert_equal :broken, Rails.cache.read(LinkChecker.status_cache_key(uncached_url))
+
+    # :skipped means the check never ran; it must not overwrite a real
+    # status in the shared cache.
+    cache[uncached_url] = :skipped
+    assert_equal :broken, Rails.cache.read(LinkChecker.status_cache_key(uncached_url))
+  end
+
+  test 'status_cache_key is stable and URL-safe' do
+    key = LinkChecker.status_cache_key('https://www.example.org/ünïcode?q=1#frag')
+    assert_equal key, LinkChecker.status_cache_key('https://www.example.org/ünïcode?q=1#frag')
+    assert_not_equal key, LinkChecker.status_cache_key('https://www.example.org/other')
+    assert_match(%r{\Alink-checker/status/[0-9a-f]{64}\z}, key)
+  end
+
   test 'url_ok? returns true for 200 OK and caches result' do
     url = 'https://www.example.org/working'
     stub = stub_request(:get, url).to_return(status: 200, body: 'ok')

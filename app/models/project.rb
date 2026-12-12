@@ -1803,6 +1803,16 @@ class Project < ApplicationRecord
 
   LINK_CHECK_MAX_DURATION = 30
 
+  # Bounds for the synchronous link check that runs after a form save.
+  # Saves must stay fast, so each request gets a short timeout and the
+  # whole check is bounded; the background batch does the thorough pass.
+  LINK_CHECK_SAVE_TIMEOUT = 3
+  LINK_CHECK_SAVE_MAX_DURATION = 10
+
+  # Criteria that summarize other criteria; their results follow from the
+  # individual criteria, so link checking skips them.
+  PREREQUISITE_CRITERIA = %i[achieve_passing achieve_silver].freeze
+
   # Maximum number of broken-link warning emails to send in one batch run.
   MAX_BROKEN_LINK_NOTIFICATIONS =
     (ENV['BADGEAPP_MAX_BROKEN_LINK_NOTIFICATIONS'] || 10).to_i
@@ -1830,7 +1840,7 @@ class Project < ApplicationRecord
       broken[:repo_url] = [repo_url]
     end
     Criteria.all.each do |criterion_name|
-      next if BrokenLinkDetective::PREREQUISITE_CRITERIA.include?(criterion_name)
+      next if PREREQUISITE_CRITERIA.include?(criterion_name)
 
       justification = self[criterion_name.justification]
       urls = LinkChecker.extract_urls_including_flagged(justification)
@@ -1842,16 +1852,94 @@ class Project < ApplicationRecord
 
   # Check all links on this project, applying a grace period before marking
   # criteria as failing, and notifying the owner when links break or expire.
+  # @param scope [Set<Symbol>, nil] restrict checking to these units (the
+  #   :homepage_url field, or criterion names); nil checks everything
   # rubocop:disable-next Metrics/MethodLength, Metrics/AbcSize
   def check_and_handle_broken_links!(
     checker: LinkChecker.new,
     grace_days: BROKEN_LINK_GRACE_DAYS,
-    current_time: Time.now.utc
+    current_time: Time.now.utc,
+    scope: nil
   )
-    state = { newly_detected: {}, expired: {}, recovered: [] }
-    check_base_links_with_grace(checker, grace_days, current_time, state)
-    check_criteria_links_with_grace(checker, grace_days, current_time, state)
+    state = new_link_check_state
+    check_base_links_with_grace(checker, grace_days, current_time, state, scope)
+    check_criteria_links_with_grace(checker, grace_days, current_time, state, scope)
     persist_broken_link_changes!(state, grace_days, current_time)
+    state
+  end
+
+  # Map fields from a save request to the link-check units (the homepage
+  # URL field, or a criterion name) whose results the change could affect.
+  # Saving a project should not re-verify every URL worldwide; only the
+  # URLs the user just edited carry new information.
+  # @param changed_fields [Array<Symbol>, nil] fields present in the request
+  # @return [Set<Symbol>] units to re-check; empty when no URL changed
+  def self.link_check_units_for(changed_fields)
+    return Set.new if changed_fields.blank?
+
+    changed_fields.flat_map { |field| units_for_changed_field(field) }.to_set
+  end
+
+  # Link-check units (a base URL field, or a criterion name) that one
+  # changed field can affect.
+  def self.units_for_changed_field(field)
+    case field.to_s
+    when 'homepage_url'
+      # The sites_https criterion checks the homepage URL as well.
+      %i[homepage_url sites_https]
+    when 'repo_url'
+      # repo_url is checked through the repo_public criterion.
+      %i[repo_public]
+    else
+      criterion = criterion_names_by_justification[field.to_sym]
+      criterion ? [criterion] : []
+    end
+  end
+
+  # Criterion names keyed by their justification field, e.g.
+  # :contribution_justification => :contribution. Criteria are static
+  # after boot, so the map is computed once.
+  def self.criterion_names_by_justification
+    @criterion_names_by_justification ||=
+      Criteria.all.each_value.flat_map(&:values)
+              .to_h { |c| [c.justification, c.name] }
+  end
+  private_class_method :units_for_changed_field, :criterion_names_by_justification
+
+  # Check only the links affected by fields the user just edited, and
+  # annotate the results. Call this AFTER the user's edits are saved: a
+  # slow or failed check must never be able to lose them, and the
+  # background batch re-checks everything periodically.
+  # @param changed_fields [Array<Symbol>] fields present in the save request
+  # @param checker [LinkChecker, nil] injectable for testing
+  # @return [Hash] state hash with :newly_detected, :expired, :recovered
+  # rubocop:disable-next Metrics/MethodLength
+  def check_links_after_save!(changed_fields, checker: nil)
+    scope = self.class.link_check_units_for(changed_fields)
+    state = new_link_check_state
+    return state if scope.empty?
+
+    checker ||= LinkChecker.new(
+      retries: 0,
+      timeout: LINK_CHECK_SAVE_TIMEOUT,
+      max_total_duration: LINK_CHECK_SAVE_MAX_DURATION,
+      cache: LinkChecker.shared_status_cache(urls_for_link_check(scope))
+    )
+    current_time = Time.now.utc
+    check_base_links_with_grace(
+      checker, BROKEN_LINK_GRACE_DAYS, current_time, state, scope
+    )
+    check_criteria_links_with_grace(
+      checker, BROKEN_LINK_GRACE_DAYS, current_time, state, scope
+    )
+    # Do not stamp last_link_check_at when nothing changed: that column
+    # orders the background batch, which checks the whole project, and a
+    # scoped check that found nothing should not make us look freshly
+    # checked to it.
+    return state if state[:newly_detected].empty? && state[:expired].empty? &&
+                    state[:recovered].empty?
+
+    persist_broken_link_changes!(state, BROKEN_LINK_GRACE_DAYS, current_time)
     state
   end
 
@@ -1989,7 +2077,8 @@ class Project < ApplicationRecord
     LinkChecker::BROKEN_LINK_PREFIX_REGEX.match?(justification)
   end
 
-  def check_base_links_with_grace(checker, grace_days, current_time, state)
+  def check_base_links_with_grace(checker, grace_days, current_time, state, scope = nil)
+    return if scope && !scope.include?(:homepage_url)
     return if homepage_url.blank?
 
     handle_single_link_check(
@@ -2000,12 +2089,13 @@ class Project < ApplicationRecord
   end
 
   # rubocop:disable-next Metrics/MethodLength, Metrics/AbcSize
-  def check_criteria_links_with_grace(checker, grace_days, current_time, state)
+  def check_criteria_links_with_grace(checker, grace_days, current_time, state, scope = nil)
     seen = Set.new
     Criteria.each_value do |level_criteria|
       level_criteria.each_value do |criterion|
         name = criterion.name
-        next if BrokenLinkDetective::PREREQUISITE_CRITERIA.include?(name) || seen.include?(name)
+        next if PREREQUISITE_CRITERIA.include?(name) || seen.include?(name)
+        next if scope && !scope.include?(name)
 
         seen.add(name)
         just_key = name.justification
@@ -2032,6 +2122,32 @@ class Project < ApplicationRecord
         []
       end
     (base_urls + LinkChecker.extract_urls_including_flagged(justification)).uniq
+  end
+
+  # Collect every URL the scoped check would examine, so the shared status
+  # cache can be pre-seeded in one round trip.
+  def urls_for_link_check(scope)
+    base_urls = []
+    base_urls << homepage_url if scope.include?(:homepage_url) && homepage_url.present?
+    base_urls << repo_url if scope.include?(:repo_public) && repo_url.present?
+    (base_urls + criterion_urls_in_scope(scope)).uniq
+  end
+
+  # URLs from the justifications of the criteria in the given scope.
+  def criterion_urls_in_scope(scope)
+    in_scope =
+      Criteria.all.each_value.flat_map(&:values).select do |criterion|
+        scope.include?(criterion.name)
+      end
+    in_scope.flat_map do |criterion|
+      urls_for_criterion(criterion.name, self[criterion.justification])
+    end
+  end
+
+  # State hash tracking what a link check changed: URLs newly detected,
+  # criteria whose grace period expired, and fields that recovered.
+  def new_link_check_state
+    { newly_detected: {}, expired: {}, recovered: [] }
   end
 
   # rubocop:disable-next Metrics/MethodLength, Metrics/AbcSize, Metrics/ParameterLists

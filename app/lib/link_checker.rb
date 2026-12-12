@@ -4,6 +4,7 @@
 # OpenSSF Best Practices badge contributors
 # SPDX-License-Identifier: MIT
 
+require 'digest'
 require 'ipaddr'
 require 'net/http'
 require 'timeout'
@@ -53,6 +54,32 @@ class LinkChecker
   DEFAULT_TIMEOUT = 10
   USER_AGENT = 'OpenSSF-Best-Practices-Badge-LinkChecker/1.0'
 
+  # Seconds a verified URL status stays in the shared cross-request cache.
+  # Kept short on purpose: the cached status is a latency optimization, and
+  # the background batch still does the thorough periodic pass.
+  URL_STATUS_CACHE_TTL = (ENV['BADGEAPP_LINK_STATUS_CACHE_TTL'] || (15 * 60)).to_i
+
+  # Statuses worth caching across requests: :skipped is excluded because it
+  # usually means the check never ran.
+  CACHEABLE_STATUSES = %i[ok broken].freeze
+
+  # Hash of url => :ok/:broken that mirrors cacheable writes into
+  # Rails.cache, so a user saving repeatedly does not re-verify the same
+  # URLs each time. See CACHEABLE_STATUSES for what is and isn't stored.
+  class SharedStatusCache < Hash
+    def []=(url, status)
+      super
+      # :skipped is deliberately not stored (see CACHEABLE_STATUSES);
+      # cacheable statuses are mirrored so later requests reuse them.
+      return if LinkChecker::CACHEABLE_STATUSES.exclude?(status)
+
+      Rails.cache.write(
+        LinkChecker.status_cache_key(url), status,
+        expires_in: LinkChecker::URL_STATUS_CACHE_TTL
+      )
+    end
+  end
+
   PRIVATE_IP_RANGES = [
     IPAddr.new('0.0.0.0/8'),
     IPAddr.new('10.0.0.0/8'),
@@ -67,6 +94,25 @@ class LinkChecker
   ].freeze
 
   class << self
+    # Cache key for one URL's status. Hashed so long or unusual URLs still
+    # produce safe, fixed-length cache keys.
+    def status_cache_key(url)
+      "link-checker/status/#{Digest::SHA256.hexdigest(url)}"
+    end
+
+    # Build a status cache pre-seeded from Rails.cache for the given URLs.
+    # Writes to the returned cache are mirrored into Rails.cache.
+    # @param urls [Array<String>] URLs whose cached statuses to load
+    # @return [SharedStatusCache] cache of url => :ok/:broken statuses
+    def shared_status_cache(urls)
+      cache = SharedStatusCache.new
+      urls.each do |url|
+        status = Rails.cache.read(status_cache_key(url))
+        cache[url] = status if LinkChecker::CACHEABLE_STATUSES.include?(status)
+      end
+      cache
+    end
+
     # Extract all active HTTP/HTTPS URLs from justification text.
     # Returns [] if text is blank or starts with '// ' (a comment).
     def extract_urls(text)

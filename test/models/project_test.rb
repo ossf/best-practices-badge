@@ -930,6 +930,74 @@ class ProjectTest < ActiveSupport::TestCase
     )
   end
 
+  test 'link_check_units_for maps changed fields to check units' do
+    assert_equal Set.new, Project.link_check_units_for([])
+    assert_equal Set.new, Project.link_check_units_for(nil)
+    # Saving the homepage re-checks the criterion derived from it.
+    assert_equal Set.new(%i[homepage_url sites_https]),
+                 Project.link_check_units_for([:homepage_url])
+    # repo_url is checked through the repo_public criterion.
+    assert_equal Set.new([:repo_public]),
+                 Project.link_check_units_for([:repo_url])
+    assert_equal Set.new([:contribution]),
+                 Project.link_check_units_for([:contribution_justification])
+    # String field names work too (params keys can arrive either way).
+    assert_equal Set.new([:sites_https]),
+                 Project.link_check_units_for(['sites_https_justification'])
+    # Fields without URLs map to nothing.
+    assert_equal Set.new, Project.link_check_units_for(%i[project_title user_id])
+    # Mixed changes union together.
+    assert_equal Set.new(%i[homepage_url sites_https contribution]),
+                 Project.link_check_units_for(%i[homepage_url contribution_justification])
+  end
+
+  test 'check_links_after_save! checks only the changed justification' do
+    broken_url = 'https://www.example.org/scoped-broken'
+    other_url = 'https://www.example.org/scoped-other'
+    stub_request(:get, broken_url).to_return(status: 404)
+
+    @project_passing.update!(
+      contribution_status: CriterionStatus::MET,
+      contribution_justification: "See #{broken_url} for details.",
+      interact_status: CriterionStatus::MET,
+      interact_justification: "Details at #{other_url}."
+    )
+
+    result = @project_passing.check_links_after_save!(
+      [:contribution_justification],
+      checker: LinkChecker.new(retries: 0)
+    )
+
+    assert_equal({ contribution: broken_url }, result[:newly_detected])
+    assert_includes @project_passing.reload.contribution_justification,
+                    'Broken link (grace)'
+    # The untouched criterion was not re-checked or annotated.
+    assert_not_requested :get, other_url
+    assert_equal CriterionStatus::MET, @project_passing.reload.interact_status
+  end
+
+  test 'check_links_after_save! skips fields without URLs' do
+    result = @project_passing.check_links_after_save!([:project_title])
+    assert_empty result[:newly_detected]
+    assert_empty result[:expired]
+    assert_empty result[:recovered]
+  end
+
+  test 'check_links_after_save! uses the shared status cache' do
+    url = 'https://www.example.org/cached-save-check'
+    stub_request(:get, url).to_return(status: 200)
+    Rails.cache.write(LinkChecker.status_cache_key(url), :ok)
+    @project_passing.update!(
+      contribution_status: CriterionStatus::MET,
+      contribution_justification: "See #{url} for details."
+    )
+
+    @project_passing.check_links_after_save!([:contribution_justification])
+
+    # The cached :ok status served the check, so no request was made.
+    assert_not_requested :get, url
+  end
+
   # rubocop:disable-next Metrics/BlockLength
   test 'broken-link warning delivery retries after a transient failure' do
     project = projects(:one)

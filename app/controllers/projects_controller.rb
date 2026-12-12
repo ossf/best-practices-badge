@@ -825,6 +825,9 @@ class ProjectsController < ApplicationController
         # percentage values (via a `before_save`), so we can depend on them
         # after saving.
         if @project.save
+          # Check the links the user just edited, after the edits are
+          # safely persisted. See check_saved_links.
+          check_saved_links(changed_fields)
           successful_update(format, old_badge_level, @criteria_level)
           # Final immediate purge after the commit, so the freshest data
           # evicts any stale copy as soon as possible. The delayed re-purge
@@ -2172,6 +2175,22 @@ class ProjectsController < ApplicationController
                                      track_automated: track_automated)
     classify_non_status_pass(proposals, original_values, divergent,
                              track_automated: track_automated)
+  end
+
+  # After the save persisted the user's edits, check only the URLs those
+  # edits introduced or changed, and annotate any failures. Running after
+  # the save (not during Chief) keeps a slow or failed check from ever
+  # losing the user's edits; the background batch re-checks everything
+  # periodically.
+  # @param changed_fields [Array<Symbol>] Fields present in the save request
+  # @return [void]
+  def check_saved_links(changed_fields)
+    @project.check_links_after_save!(changed_fields)
+  rescue StandardError => e
+    Rails.logger.error("Post-save link check failed: #{e.class} #{e.message}")
+    # The check mutates in-memory attributes; drop anything it did not
+    # persist so later steps see only what is actually in the database.
+    @project.reload
   end
 
   # Run Chief automation during save with override detection

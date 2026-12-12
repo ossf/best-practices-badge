@@ -1435,6 +1435,23 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert_equal '', project.reload.pending_broken_link_notifications
   end
 
+  test 'a failing post-save link check does not fail the save' do
+    log_in_as(@project.user)
+    new_name = @project.name + '_linkcheck-failed'
+    # Simulate a link checker that blows up; the user's edits, already
+    # persisted before the check runs, must survive.
+    Project.any_instance.stub(
+      :check_links_after_save!, ->(*) { raise StandardError, 'boom' }
+    ) do
+      patch "/en/projects/#{@project.id}", params: {
+        project: { name: new_name }
+      }
+    end
+    assert_redirected_to project_section_path(assigns(:project), 'passing')
+    @project.reload
+    assert_equal new_name, @project.name
+  end
+
   test 'should NOT destroy own project if rationale too short' do
     log_in_as(@project.user)
     assert_no_difference('Project.count',
