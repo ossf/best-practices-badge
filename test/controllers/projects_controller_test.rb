@@ -1438,13 +1438,12 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
   test 'a failing post-save link check does not fail the save' do
     log_in_as(@project.user)
     new_name = @project.name + '_linkcheck-failed'
-    # Simulate a link checker that blows up; the user's edits, already
-    # persisted before the check runs, must survive.
-    Project.any_instance.stub(
-      :check_links_after_save!, ->(*) { raise StandardError, 'boom' }
-    ) do
+    # Make the link checker blow up; the user's edits, already persisted
+    # before the check runs, must survive. The homepage_url param keeps the
+    # check in scope so the stubbed constructor is reached.
+    LinkChecker.stub(:new, ->(*) { raise StandardError, 'boom' }) do
       patch "/en/projects/#{@project.id}", params: {
-        project: { name: new_name }
+        project: { name: new_name, homepage_url: @project.homepage_url }
       }
     end
     assert_redirected_to project_section_path(assigns(:project), 'passing')

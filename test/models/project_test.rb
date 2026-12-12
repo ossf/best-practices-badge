@@ -946,6 +946,9 @@ class ProjectTest < ActiveSupport::TestCase
                  Project.link_check_units_for(['sites_https_justification'])
     # Fields without URLs map to nothing.
     assert_equal Set.new, Project.link_check_units_for(%i[project_title user_id])
+    # Prerequisite criteria are never link-checked.
+    assert_equal Set.new,
+                 Project.link_check_units_for([:achieve_passing_justification])
     # Mixed changes union together.
     assert_equal Set.new(%i[homepage_url sites_https contribution]),
                  Project.link_check_units_for(%i[homepage_url contribution_justification])

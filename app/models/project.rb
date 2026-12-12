@@ -1877,7 +1877,10 @@ class Project < ApplicationRecord
   def self.link_check_units_for(changed_fields)
     return Set.new if changed_fields.blank?
 
-    changed_fields.flat_map { |field| units_for_changed_field(field) }.to_set
+    units = changed_fields.flat_map { |field| units_for_changed_field(field) }
+    # Prerequisite criteria summarize other criteria and are never
+    # link-checked (see check_criteria_links_with_grace).
+    units.to_set - PREREQUISITE_CRITERIA.to_set
   end
 
   # Link-check units (a base URL field, or a criterion name) that one
@@ -1899,10 +1902,11 @@ class Project < ApplicationRecord
   # Criterion names keyed by their justification field, e.g.
   # :contribution_justification => :contribution. Criteria are static
   # after boot, so the map is computed once.
+  # Criteria.all returns criterion name symbols; SymbolRefinements (used
+  # above this file) provides #justification, e.g. :contribution =>
+  # :contribution_justification.
   def self.criterion_names_by_justification
-    @criterion_names_by_justification ||=
-      Criteria.all.each_value.flat_map(&:values)
-              .to_h { |c| [c.justification, c.name] }
+    @criterion_names_by_justification ||= Criteria.all.index_by(&:justification)
   end
   private_class_method :units_for_changed_field, :criterion_names_by_justification
 
@@ -2135,12 +2139,8 @@ class Project < ApplicationRecord
 
   # URLs from the justifications of the criteria in the given scope.
   def criterion_urls_in_scope(scope)
-    in_scope =
-      Criteria.all.each_value.flat_map(&:values).select do |criterion|
-        scope.include?(criterion.name)
-      end
-    in_scope.flat_map do |criterion|
-      urls_for_criterion(criterion.name, self[criterion.justification])
+    Criteria.all.select { |name| scope.include?(name) }.flat_map do |name|
+      urls_for_criterion(name, self[name.justification])
     end
   end
 
