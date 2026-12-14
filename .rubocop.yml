@@ -57,7 +57,24 @@ AllCops:
     - 'node_modules/**/*'
     - 'railroader/**/*'
     - '.pryrc'
+    # Temporary files and directories are prefixed with a comma (AGENTS.md
+    # convention). The 'ruby_syntax' task in lib/tasks/default.rake uses the
+    # find-based equivalent ('! -path "*/,*"'); keep the two in sync.
+    #   ',*'        comma-prefixed file at the top level
+    #   '**/,*'     comma-prefixed file at any depth
+    #   ',*/**/[^/]*'  files inside a top-level comma directory, e.g. ',downloads/'
+    #   '**/,*/**'     files inside a comma directory nested deeper, e.g. 'app/,tmp/'
+    # Two directory patterns are needed because rubocop matches with
+    # File.fnmatch (FNM_PATHNAME), where a leading '**/' must match at least
+    # one segment, so one pattern cannot cover top-level and nested at once.
+    # The top-level pattern ends in '[^/]*' rather than '*' deliberately:
+    # rubocop folds every Exclude pattern ending in '/**/*' into a single
+    # brace-expansion glob for directory pruning, and a pattern beginning
+    # with ',' corrupts it (the comma is the brace separator), which prunes
+    # the whole tree. '[^/]*' matches the same files and skips that step.
     - ',*'
+    - ',*/**/[^/]*'
+    - '**/,*/**'
 
 # This will ALWAYS be disabled. We *want* to be able disable cops.
 Style/DisableCopsWithinSourceCodeDirective:

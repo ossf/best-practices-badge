@@ -76,9 +76,14 @@ gem 'activerecord', '~> 8.1.1' # Rails. ORM and query system.
 # gem 'activestorage' # Not used. Attaches cloud files to ActiveRecord.
 gem 'activesupport', '~> 8.1.1' # Rails. Underlying library.
 # gem 'activetext' # Not used. Text editor that fails to support markdown.
-gem 'attr_encrypted', '~> 4' # Simplify encrypting model attributes
+# TODO (work in progress): remove once we trust the email encryption
+# migration (db/migrate/20261101170000_migrate_attr_encrypted_to_rails_encryption).
+# This gem is kept only so that migration's rollback can rebuild the blind
+# index. A future cleanup will drop it together with the legacy email
+# columns it supports (encrypted_email, encrypted_email_iv, email_bidx) and
+# the migration's `down` path; see that migration's header for the plan.
+gem 'blind_index', '~> 2.8.1', require: false
 gem 'bcrypt', '~> 3.1.18' # Security - for salted hashed interacted passwords
-gem 'blind_index', '~> 2.8.1' # Index encrypted data (email addresses)
 gem 'bootstrap-sass', '~> 3.4' # Use bootstrap v3
 gem 'bootstrap-social-rails', '~> 4.12' # Pretty social media buttons
 gem 'bootstrap_form', '~> 2.7' # DO NOT update unless updating bootstrap
@@ -145,7 +150,7 @@ gem 'paper_trail', '~> 17.0' # Record previous versions of project data
 gem 'pg', '~> 1.7' # PostgreSQL database, used for data storage
 gem 'pg_search', '~> 2.4' # PostgreSQL full-text search
 gem 'puma', '~> 8.0' # Faster webserver; recommended by Heroku
-gem 'rack', '~> 3.2.7' # interface between web server + web framework (Rails)
+gem 'rack', '~> 3.2.9' # interface between web server + web framework (Rails)
 gem 'rack-attack', '~> 6.8' # Implement rate limiting
 gem 'rack-cors', '~> 3.0' # Enable CORS so JavaScript clients can get JSON
 gem 'rack-headers_filter', '~> 0.0.1' # Filter out "dangerous" headers
@@ -171,7 +176,7 @@ gem 'solid_queue', '~> 1.7' # ActiveJob database backend
 # in deployment (icons no longer displayed) that does NOT occur locally.
 # WARNING!!!!
 gem 'sprockets-rails', '3.5.2' # Rails. Asset precompilation
-gem 'terser', '~> 1.1', require: false # Minify JavaScript
+gem 'terser', '~> 1.2', require: false # Minify JavaScript
 gem 'sentry-ruby' # Support Sentry real-time crash reporting
 gem 'sentry-rails' # Support Sentry real-time crash reporting
 gem 'ssrf_filter' # Ensure external URLs don't resolve to invalid IP addrs
@@ -251,6 +256,16 @@ group :development do
 end
 
 group :test do
+  # Chrome 158+ validates the origin passed to the CDP command
+  # Storage.clearDataForOrigin and rejects '*', which breaks capybara
+  # 3.40.0's session reset, so every system test errors with
+  # "invalid argument: * is not a valid URL". Pin the upstream fix
+  # (https://github.com/teamcapybara/capybara/issues/2865) until a
+  # capybara release includes it; then drop this pin and use the
+  # released version instead.
+  gem 'capybara',
+      git: 'https://github.com/teamcapybara/capybara.git',
+      ref: '0a1a87bbcee0b1380e3aa547cabc062e35946fdb'
   gem 'capybara-slow_finder_errors', require: false # ID slow Capybara finders
   # Pin minitest < 6.0 until minitest-reporters supports it.
   # Minitest 6.0 introduced breaking changes that cause minitest-reporters 1.7.1

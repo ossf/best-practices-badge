@@ -1,0 +1,81 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+#
+# growth-or-gaming: main entry point for the "real growth or gaming?"
+# analysis. See docs/growth-or-gaming-2026.md for the report this
+# supports, and run with no arguments for usage.
+#
+# Workflow:
+#   1. Load a production snapshot locally:  rake pull_production
+#   2. Export the data:                     script/growth-or-gaming dump
+#   3. Run the database analyses:           script/growth-or-gaming db
+#   4. Run GitHub checks (needs gh auth):   script/growth-or-gaming github <check>
+#
+# Each step prints summaries; results are saved to comma-prefixed
+# files (the repository's temporary-file convention) for further review.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+usage() {
+  cat <<'EOF'
+Usage: script/growth-or-gaming <command>
+
+Commands:
+  dump       Export ,projects.csv.gz, ,users.csv.gz, ,project_stats.csv.gz
+             from the development database (run rake pull_production first).
+  db         Run database-side analyses: growth trend, gaming signals,
+             justifications, baseline-1 cohort. Prints summaries.
+  github     Run GitHub API checks (requires authenticated gh CLI):
+               sample     random sample of recent passing repos
+               ages       repo age at signup distribution
+               spotcheck  substance probe of the largest portfolios
+               audit      practice audit of falsifiable "met" claims
+             Example: script/growth-or-gaming github audit --n 150
+  all        dump + db (GitHub checks need gh auth; run them separately).
+
+Report: docs/growth-or-gaming-2026.md
+EOF
+}
+
+cmd="${1:-help}"
+shift || true
+
+case "$cmd" in
+  dump)
+    exec script/growth-or-gaming-dump.sh "$@"
+    ;;
+  db)
+    exec python3 script/growth-or-gaming-db.py "$@"
+    ;;
+  github)
+    sub="${1:-help}"
+    shift || true
+    case "$sub" in
+      sample|ages|spotcheck|audit)
+        exec python3 script/growth-or-gaming-github.py "$sub" "$@"
+        ;;
+      *)
+        echo "Usage: script/growth-or-gaming github <sample|ages|spotcheck|audit>" >&2
+        exit 1
+        ;;
+    esac
+    ;;
+  all)
+    script/growth-or-gaming-dump.sh
+    python3 script/growth-or-gaming-db.py
+    echo
+    echo "For GitHub checks (needs gh auth), run, e.g.:"
+    echo "  script/growth-or-gaming github sample"
+    echo "  script/growth-or-gaming github ages"
+    echo "  script/growth-or-gaming github spotcheck"
+    echo "  script/growth-or-gaming github audit"
+    ;;
+  help|--help|-h)
+    usage
+    ;;
+  *)
+    echo "Unknown command: $cmd" >&2
+    usage >&2
+    exit 1
+    ;;
+esac

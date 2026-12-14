@@ -183,12 +183,18 @@ end
 # Do a quick check of Ruby syntax, takes only ~2 sec in most cases
 desc 'Check for ruby syntax problems on **.rb files modified last 7 days'
 task ruby_syntax: :no_rails do
-  # Exclude temporary files beginning with comma and files under temp/.
+  # Temporary files and directories are prefixed with a comma (AGENTS.md
+  # convention). '.rubocop.yml' has the rubocop equivalent; keep them in sync.
+  #   -name ",*"     exclude comma-prefixed files (any depth)
+  #   -path "*/,*"   exclude files under a comma-prefixed directory, top-level
+  #                  (',*/') or nested ('app/,tmp/'). It matches an adjacent
+  #                  "/,", so a path that merely contains a comma inside one
+  #                  component (e.g. "app/foo,bar/") is not excluded.
   # The `ruby -c` command only checks one file, so re-invoke for each file.
   # Do checks in parallel to speed results.
   puts 'Checking ruby syntax in files modified in the last 7 days...'
-  sh 'find . -name "*.rb" ! -name ",*" ! -path "./temp/*" -mtime -7 -print0 | ' \
-     'xargs -0 -L 1 -P $(nproc) ruby -c > /dev/null'
+  sh 'find . -name "*.rb" ! -name ",*" ! -path "*/,*" ! -path "./temp/*" ' \
+     '-mtime -7 -print0 | xargs -0 -L 1 -P $(nproc) ruby -c > /dev/null'
 end
 
 desc 'Run Rubocop'
@@ -362,8 +368,11 @@ end
 desc 'Run markdownlint (mdl) - check for markdown problems on **.md files'
 task markdownlint: :no_rails do
   # The default configuration is in .mdlrc + style config/markdown_style.rb
-  # Exclude temporary files beginning with comma
-  sh 'find . -name "*.md" ! -name ",*" ! -path "./tmp/*" ! -path "./temp/*" ! -path "*/.*" -print0 | xargs -0 bundle exec mdl'
+  # Exclude comma-prefixed files and directories (see ruby_syntax for why
+  # both patterns are needed)
+  sh 'find . -name "*.md" ! -name ",*" ! -path "*/,*" ' \
+     '! -path "./tmp/*" ! -path "./temp/*" ! -path "*/.*" ' \
+     '-print0 | xargs -0 bundle exec mdl'
 end
 
 # The tool is called mdl, so let "rake mdl" work too. No body, so it
@@ -488,7 +497,10 @@ task yaml_syntax_check: :no_rails do
   # it's processed by ERB (even though the filename doesn't admit it).
   puts 'Checking YAML syntax...'
 
+  # Exclude comma-prefixed files and directories (see ruby_syntax for why
+  # both patterns are needed)
   find_cmd = "find . -name '*.yml' ! -name 'projects.yml' ! -name ',*' " \
+             "! -path '*/,*' " \
              "! -path './railroader/*' ! -path './vendor/*' ! -path './tmp/*' " \
              '-exec bundle exec yaml-lint {} + 2>&1'
 
@@ -1591,20 +1603,40 @@ end
 # Rekeys all stored user email addresses after an EMAIL_ENCRYPTION_KEY rotation.
 # See docs/secrets-policy.md for the full rotation procedure (including
 # how to use BADGEAPP_DENY_LOGIN to quiesce the database first).
-# Safe to re-run if interrupted; users that fail to rekey are skipped.
+# Safe to re-run if interrupted. Fails if any user could not be rekeyed,
+# so the old keys are not removed while some addresses still need them.
 desc 'Rekey (change keys) of email addresses'
 task rekey: :environment do
   old_key = [ENV.fetch('EMAIL_ENCRYPTION_KEY_OLD', nil)].pack('H*')
-  User.find_each do |u|
-    # rubocop:disable-next Style/RedundantBegin
-    begin
-      u.rekey(old_key) # Raises exception if there's a CipherError.
-      Rails.logger.info "Rekeyed email address of user id #{u.id}"
-      u.save! if u.email.present?
-    rescue OpenSSL::Cipher::CipherError
-      Rails.logger.info "Cannot rekey user #{u.id}"
+  old_salt_hex = ENV.fetch('EMAIL_BLIND_INDEX_KEY_OLD', nil).presence
+  old_salt =
+    if old_salt_hex
+      [old_salt_hex].pack('H*')
+    else
+      ActiveRecord::Encryption.config.key_derivation_salt
     end
-  end
+  failed_ids = User.rekey_all(old_key, old_salt)
+  next if failed_ids.empty?
+
+  abort(
+    "Could not rekey #{failed_ids.size} user(s): #{failed_ids.join(', ')}. " \
+    'Keep EMAIL_ENCRYPTION_KEY_OLD and EMAIL_BLIND_INDEX_KEY_OLD set.'
+  )
+end
+
+# Copies legacy-format email addresses into the Active Record Encryption
+# columns. The migration does this for every existing user; run this once
+# after that deploy completes, to copy users the previous release created
+# while the migration was running. Safe to re-run: users that already have
+# a new-format email address are skipped.
+desc 'Copy legacy-format email addresses into the new encrypted columns'
+task copy_legacy_emails: :environment do
+  require Rails.root.join(
+    'db', 'migrate',
+    '20261101170000_migrate_attr_encrypted_to_rails_encryption.rb'
+  )
+  copied = MigrateAttrEncryptedToRailsEncryption.new.copy_legacy_emails
+  puts "Copied #{copied} legacy-format email address(es)."
 end
 
 # "test:run" belongs to Rails, so this can only run once Rails has
@@ -1991,7 +2023,7 @@ def real_search_email(email)
   # to prevent swapping the email & name fields when calling search_user.
   raise ArgumentError unless /.+@.+/.match?(email)
 
-  results = User.where(email: email).select('id, name, encrypted_email, encrypted_email_iv').pluck(
+  results = User.where(email: email).select('id, name, email, original_email').pluck(
     :id, :name
   )
   puts results
@@ -2014,7 +2046,7 @@ end
 def real_search_name(name)
   name_downcase = name.downcase
   results = User.where('lower(name) LIKE ?', "%#{name_downcase}%")
-                .select('id, name, encrypted_email, encrypted_email_iv')
+                .select('id, name, email, original_email')
                 .pluck(:id, :name)
   puts results
 end

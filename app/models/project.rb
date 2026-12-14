@@ -971,7 +971,7 @@ class Project < ApplicationRecord
     old_baseline_level,
     new_baseline_level
   )
-    user = User.select('id, name, encrypted_email, encrypted_email_iv')
+    user = User.select('id, name, email, original_email')
                .find(project.user_id)
     email = user.email_if_decryptable
     prefix = "Project #{project.id} \"#{project.name}\" | " \
@@ -1091,7 +1091,7 @@ class Project < ApplicationRecord
   # Columns selected when loading a user for loss/warning notification sending.
   # Tight list; the loop loads at most MAX_BADGE_*_NOTIFICATIONS users.
   LOSS_NOTIFY_USER_FIELDS =
-    'id, important_notifications, encrypted_email, encrypted_email_iv, ' \
+    'id, important_notifications, email, original_email, ' \
     'preferred_locale'
 
   # Maximum number of reminders to send by email at one time.
@@ -1143,7 +1143,7 @@ class Project < ApplicationRecord
     #   not_recently_reminded = last_reminder_at IS NULL OR
     #     more than 60 days ago. Notice that if recently_reminded is null
     #     (no reminders have been sent), only the other criteria matter.
-    #   valid_email = users.encrypted_email (joined) is not null
+    #   valid_email = users.email (joined) is not null
     #   owner_accepts_emails = users.notification_emails is true
     # Prioritize. Sort by the last_reminder_at datetime
     #   (use updated_at if last_reminder_at is null), oldest first.
@@ -1172,7 +1172,7 @@ class Project < ApplicationRecord
     # If not, alternatives include creating a calculated field
     # (e.g., one that does the coalescing).
     Project
-      .select('projects.*, users.encrypted_email as user_encrypted_email')
+      .select('projects.*, users.email as user_encrypted_email')
       .where(
         'badge_percentage_0 < 100 AND ' \
         '(badge_percentage_baseline_1 IS NULL OR ' \
@@ -1188,7 +1188,7 @@ class Project < ApplicationRecord
              LAST_SENT_REMINDER.days.ago)
       .joins(:user).references(:user) # Need this to check email address
       .where('user_id IS NOT NULL') # Safety check
-      .where('users.encrypted_email IS NOT NULL')
+      .where('users.email IS NOT NULL')
       .where(users: { notification_emails: true })
       .reorder(Arel.sql('COALESCE(last_reminder_at, projects.updated_at)'))
       .first(MAX_REMINDERS)
@@ -1765,7 +1765,7 @@ class Project < ApplicationRecord
   #   in the past 14 days, ordered by reminder date ascending
   def self.recently_reminded
     Project
-      .select('projects.*, users.encrypted_email as user_encrypted_email')
+      .select('projects.*, users.email as user_encrypted_email')
       .joins(:user).references(:user) # Need this to check email address
       .where('last_reminder_at IS NOT NULL')
       .where(last_reminder_at: 14.days.ago..)
