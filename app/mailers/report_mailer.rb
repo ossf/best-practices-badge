@@ -13,7 +13,7 @@
 # When sending emails we use I18n.with_locale do..end.
 # If the destination is user.email, use:
 # ... I18n.with_locale(user.preferred_locale.to_sym) do
-# If the destination is REPORT_EMAIL_DESTINATION, use:
+# If the destination is REPORT_LOG_EMAIL, use:
 # ... I18n.with_locale(I18n.default_locale) do
 # That's because it's possible that the current user is an administrator
 # or script, in which case the current I18n.locale is not necessarily
@@ -30,20 +30,28 @@ class ReportMailer < ApplicationMailer
   include SessionsHelper
   include UnsubscribeHelper
 
-  # Configuration constant for report email destination.
+  # Destinations for internal reports, read once at startup from the
+  # environment. If a variable is unset or blank, its constant is nil and
+  # we don't send that report. We don't hardcode an address: the old
+  # hardcoded list silently stopped archiving for years.
+  # BADGEAPP_REPORT_LOG_EMAIL receives the log reports (status changes,
+  # project deletions, and reminder summaries).
+  REPORT_LOG_EMAIL = ENV['BADGEAPP_REPORT_LOG_EMAIL'].presence&.freeze
+  # REPORT_MONTHLY_EMAIL receives the monthly announcement.
+  REPORT_MONTHLY_EMAIL = ENV['REPORT_MONTHLY_EMAIL'].presence&.freeze
 
-  REPORT_EMAIL_DESTINATION = 'cii-badge-log@lists.coreinfrastructure.org'
-
-  # Report to Linux Foundation that a project's status has changed.
+  # Report to the log list that a project's status has changed.
   # @param project [Project] The project whose badge status has changed
   # @param old_badge_status [String] The previous badge level (e.g., 'in_progress', 'passing')
   # @param new_badge_status [String] The new badge level after the change
   def project_status_change(project, old_badge_status, new_badge_status)
+    return if REPORT_LOG_EMAIL.blank?
+
+    @report_destination = REPORT_LOG_EMAIL
     @project = project
     @old_badge_status = old_badge_status
     @new_badge_status = new_badge_status
     @project_info_url = project_url(@project, locale: nil)
-    @report_destination = REPORT_EMAIL_DESTINATION
     set_standard_headers
     I18n.with_locale(I18n.default_locale) do
       mail(
@@ -186,7 +194,7 @@ class ReportMailer < ApplicationMailer
     I18n.with_locale(user.preferred_locale.to_sym) do
       mail(
         to: @email_destination,
-        # bcc: REPORT_EMAIL_DESTINATION, # This would bcc individual reminders
+        # bcc: REPORT_LOG_EMAIL, # This would bcc individual reminders
         subject: t('report_mailer.subject_reminder').strip
       )
     end
@@ -196,9 +204,9 @@ class ReportMailer < ApplicationMailer
   # to internationalize this.
   # @param projects [Array<Project>] List of projects that were sent reminders
   def report_reminder_summary(projects)
-    @report_destination = REPORT_EMAIL_DESTINATION
-    return if projects.nil?
+    return if REPORT_LOG_EMAIL.blank? || projects.blank?
 
+    @report_destination = REPORT_LOG_EMAIL
     @projects = projects
     set_standard_headers
     I18n.with_locale(I18n.default_locale) do
@@ -219,9 +227,9 @@ class ReportMailer < ApplicationMailer
     last_stat_in_prev_month,
     last_stat_in_prev_prev_month
   )
-    @report_destination = ENV.fetch('REPORT_MONTHLY_EMAIL', nil)
-    return if @report_destination.blank?
+    return if REPORT_MONTHLY_EMAIL.blank?
 
+    @report_destination = REPORT_MONTHLY_EMAIL
     @projects = projects
     @month_display = month_display
     @last_stat_in_prev_month = last_stat_in_prev_month
@@ -266,7 +274,9 @@ class ReportMailer < ApplicationMailer
   # @param user [User] The user who deleted the project
   # @param deletion_rationale [String] User-provided reason for deletion
   def report_project_deleted(project, user, deletion_rationale)
-    @report_destination = REPORT_EMAIL_DESTINATION
+    return if REPORT_LOG_EMAIL.blank?
+
+    @report_destination = REPORT_LOG_EMAIL
     @project = project
     @user = user
     @deletion_rationale = deletion_rationale
