@@ -89,8 +89,8 @@ The application is configured by various environment variables:
 * BADGEAPP_FROM: Email address to send email from.
 * BADGEAPP_REPORT_LOG_EMAIL: Email address (normally a mailing list)
   that receives internal log reports: badge status changes, project
-  deletions, and reminder summaries. If unset or blank, we don't send
-  these reports. If it's a list, make sure the BADGEAPP_FROM address can
+  deletions, reminder summaries, and broken-link summaries. If unset or
+  blank, we don't send these reports. If it's a list, make sure the BADGEAPP_FROM address can
   post without confirmation or moderation, since the app can't currently
   receive email. We read this once at startup; restart to change it
   (Heroku restarts automatically when you change config).

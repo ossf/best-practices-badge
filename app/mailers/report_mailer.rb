@@ -35,7 +35,7 @@ class ReportMailer < ApplicationMailer
   # we don't send that report. We don't hardcode an address: the old
   # hardcoded list silently stopped archiving for years.
   # BADGEAPP_REPORT_LOG_EMAIL receives the log reports (status changes,
-  # project deletions, and reminder summaries).
+  # project deletions, reminder summaries, and broken-link summaries).
   REPORT_LOG_EMAIL = ENV['BADGEAPP_REPORT_LOG_EMAIL'].presence&.freeze
   # REPORT_MONTHLY_EMAIL receives the monthly announcement.
   REPORT_MONTHLY_EMAIL = ENV['REPORT_MONTHLY_EMAIL'].presence&.freeze
@@ -327,9 +327,9 @@ class ReportMailer < ApplicationMailer
 
   # Report summary of broken links detected/expired across projects.
   def report_broken_links_summary(affected_entries)
-    @report_destination = REPORT_EMAIL_DESTINATION
-    return if affected_entries.blank?
+    return if REPORT_LOG_EMAIL.blank? || affected_entries.blank?
 
+    @report_destination = REPORT_LOG_EMAIL
     @affected_entries = affected_entries
     set_standard_headers
     I18n.with_locale(I18n.default_locale) do

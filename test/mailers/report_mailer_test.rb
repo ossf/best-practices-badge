@@ -39,15 +39,26 @@ class ReportMailerTest < ActionMailer::TestCase
     silence_warnings { ReportMailer.const_set(name, original) }
   end
 
+  # Every report that goes to REPORT_LOG_EMAIL. Add new log reports here
+  # so the tests below check both their destination and that they're
+  # suppressed when there's no destination.
+  def log_reports
+    broken = { newly_detected: { 'homepage_url' => 'https://example.org/gone' }, expired: {} }
+    [
+      ReportMailer.project_status_change(@perfect_project, 'in_progress', 'passing'),
+      ReportMailer.report_reminder_summary([@perfect_project]),
+      ReportMailer.report_project_deleted(
+        @perfect_project, users(:test_user), 'No longer maintained here.'
+      ),
+      ReportMailer.report_broken_links_summary(
+        [{ project: @perfect_project, result: broken }]
+      )
+    ]
+  end
+
   test 'Log reports go to REPORT_LOG_EMAIL' do
     with_report_mailer_const(:REPORT_LOG_EMAIL, 'log-list@example.org') do
-      [
-        ReportMailer.project_status_change(@perfect_project, 'in_progress', 'passing'),
-        ReportMailer.report_reminder_summary([@perfect_project]),
-        ReportMailer.report_project_deleted(
-          @perfect_project, users(:test_user), 'No longer maintained here.'
-        )
-      ].each do |mail|
+      log_reports.each do |mail|
         assert_equal ['log-list@example.org'], mail.deliver_now.to
       end
     end
@@ -58,15 +69,7 @@ class ReportMailerTest < ActionMailer::TestCase
   test 'Log reports are not sent when REPORT_LOG_EMAIL is blank' do
     [nil, '', '  '].each do |value|
       with_report_mailer_const(:REPORT_LOG_EMAIL, value) do
-        assert_no_emails do
-          ReportMailer.project_status_change(
-            @perfect_project, 'in_progress', 'passing'
-          ).deliver_now
-          ReportMailer.report_reminder_summary([@perfect_project]).deliver_now
-          ReportMailer.report_project_deleted(
-            @perfect_project, users(:test_user), 'No longer maintained here.'
-          ).deliver_now
-        end
+        assert_no_emails { log_reports.each(&:deliver_now) }
       end
     end
   end
