@@ -18,6 +18,11 @@ require 'simplecov'
 # *MUST* state VERY EARLY that we're in the test environment.
 ENV['RAILS_ENV'] ||= 'test'
 
+# Log report emails aren't sent unless BADGEAPP_REPORT_LOG_EMAIL is set.
+# Set it (before Rails loads) so tests exercise those emails;
+# RFC 2606 reserves example.org.
+ENV['BADGEAPP_REPORT_LOG_EMAIL'] ||= 'badge-log@example.org'
+
 # Begin measuring coverage, using the configuration `.simplecov` just applied.
 SimpleCov.start
 

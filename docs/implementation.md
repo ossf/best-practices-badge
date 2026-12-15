@@ -87,6 +87,16 @@ The application is configured by various environment variables:
 * BADGEAPP_DAY_FOR_MONTHLY: Day of the month to monthly activities, e.g.,
   send out monthly reminders.  Default 5.  Set to 0 to disable monthly acts.
 * BADGEAPP_FROM: Email address to send email from.
+* BADGEAPP_REPORT_LOG_EMAIL: Email address (normally a mailing list)
+  that receives internal log reports: badge status changes, project
+  deletions, and reminder summaries. If unset or blank, we don't send
+  these reports. If it's a list, make sure the BADGEAPP_FROM address can
+  post without confirmation or moderation, since the app can't currently
+  receive email. We read this once at startup; restart to change it
+  (Heroku restarts automatically when you change config).
+* REPORT_MONTHLY_EMAIL: Email address that receives the monthly
+  announcement of projects that earned badges. If unset or blank,
+  we don't send it. We read this once at startup.
 * FASTLY_CLIENT_IP_REQUIRED: If present, download the Fastly list of
   client IPs, and only let those IPs make requests.  Enabling this
   counters cloud piercing.  This isn't on by default, but the environment
