@@ -27,6 +27,57 @@ class ReportMailerTest < ActionMailer::TestCase
     assert_predicate email.subject, :present?
   end
 
+  # Run the block with ReportMailer constant +name+ temporarily set to
+  # +value+, restoring it afterward. The destinations are constants read
+  # once at load time, so changing ENV in a test wouldn't affect them.
+  # This is safe because tests run in parallel processes, not threads.
+  def with_report_mailer_const(name, value)
+    original = ReportMailer.const_get(name)
+    silence_warnings { ReportMailer.const_set(name, value) }
+    yield
+  ensure
+    silence_warnings { ReportMailer.const_set(name, original) }
+  end
+
+  test 'Log reports go to REPORT_LOG_EMAIL' do
+    with_report_mailer_const(:REPORT_LOG_EMAIL, 'log-list@example.org') do
+      [
+        ReportMailer.project_status_change(@perfect_project, 'in_progress', 'passing'),
+        ReportMailer.report_reminder_summary([@perfect_project]),
+        ReportMailer.report_project_deleted(
+          @perfect_project, users(:test_user), 'No longer maintained here.'
+        )
+      ].each do |mail|
+        assert_equal ['log-list@example.org'], mail.deliver_now.to
+      end
+    end
+  end
+
+  # Negative test: with no destination we must send nothing,
+  # not fail and not fall back to some other address.
+  test 'Log reports are not sent when REPORT_LOG_EMAIL is blank' do
+    [nil, '', '  '].each do |value|
+      with_report_mailer_const(:REPORT_LOG_EMAIL, value) do
+        assert_no_emails do
+          ReportMailer.project_status_change(
+            @perfect_project, 'in_progress', 'passing'
+          ).deliver_now
+          ReportMailer.report_reminder_summary([@perfect_project]).deliver_now
+          ReportMailer.report_project_deleted(
+            @perfect_project, users(:test_user), 'No longer maintained here.'
+          ).deliver_now
+        end
+      end
+    end
+  end
+
+  test 'Reminder summary is not sent when there are no projects' do
+    assert_no_emails do
+      ReportMailer.report_reminder_summary([]).deliver_now
+      ReportMailer.report_reminder_summary(nil).deliver_now
+    end
+  end
+
   test 'email_owner gained metal badge uses /badge suffix' do
     email = ReportMailer.email_owner(
       @perfect_project, 'in_progress', 'passing', false, 'badge'
@@ -123,10 +174,21 @@ class ReportMailerTest < ActionMailer::TestCase
     assert_equal before, ActionMailer::Base.deliveries.count
   end
 
+  test 'Monthly announcement is not sent when REPORT_MONTHLY_EMAIL is blank' do
+    [nil, '', '  '].each do |value|
+      with_report_mailer_const(:REPORT_MONTHLY_EMAIL, value) do
+        assert_no_emails do
+          ReportMailer.report_monthly_announcement(
+            [[], [], []], '2015-02', project_stats(:one), project_stats(:two)
+          ).deliver_now
+        end
+      end
+    end
+  end
+
   test 'Does the monthly announcement run?' do
     # This is a quick sanity test, not an in-depth test.
     # Use 'example.org' per RFC 2606
-    ENV['REPORT_MONTHLY_EMAIL'] = 'mytest@example.org'
     awesome_projects = [
       [
         projects(:perfect_passing), projects(:perfect_silver),
@@ -134,13 +196,13 @@ class ReportMailerTest < ActionMailer::TestCase
       ], [projects(:perfect_silver), projects(:perfect)],
       [projects(:perfect)]
     ]
-    email = ReportMailer
-            .report_monthly_announcement(
-              awesome_projects, '2015-02',
-              project_stats(:one), project_stats(:two)
-            )
-            .deliver_now
-    ENV['REPORT_MONTHLY_EMAIL'] = nil # Erase environment variable
+    email =
+      with_report_mailer_const(:REPORT_MONTHLY_EMAIL, 'mytest@example.org') do
+        ReportMailer.report_monthly_announcement(
+          awesome_projects, '2015-02',
+          project_stats(:one), project_stats(:two)
+        ).deliver_now
+      end
     assert_not ActionMailer::Base.deliveries.empty?
     # We don't want to modify the test when we reconfigure things.
     # So instead of insisting on specific values, we'll just
