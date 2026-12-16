@@ -825,6 +825,9 @@ class ProjectsController < ApplicationController
         # percentage values (via a `before_save`), so we can depend on them
         # after saving.
         if @project.save
+          # Check links in fields whose values actually changed, after the
+          # edits are safely persisted. See check_saved_links.
+          check_saved_links(@project.saved_changes.keys.map(&:to_sym))
           successful_update(format, old_badge_level, @criteria_level)
           # Final immediate purge after the commit, so the freshest data
           # evicts any stale copy as soon as possible. The delayed re-purge
@@ -1656,6 +1659,7 @@ class ProjectsController < ApplicationController
   # rubocop:disable Metrics/CyclomaticComplexity, Metrics/PerceivedComplexity
   # TODO: Break this into smaller pieces
   def successful_update(format, old_badge_level, criteria_level)
+    notify_owner_of_new_broken_links
     finalize_pending_resubmission
     # Use Sections::DEFAULT_SECTION instead of hardcoded 'passing'
     section = criteria_level || Sections::DEFAULT_SECTION
@@ -1696,6 +1700,30 @@ class ProjectsController < ApplicationController
   end
   # rubocop:enable Metrics/AbcSize, Metrics/MethodLength
   # rubocop:enable Metrics/CyclomaticComplexity, Metrics/PerceivedComplexity
+
+  def notify_owner_of_new_broken_links
+    broken_links =
+      @project.saved_changes.each_with_object({}) do |(field, values), links|
+        next unless field.end_with?('_justification')
+
+        current_marker = new_broken_link_marker(*values)
+        next unless current_marker
+
+        links[field.delete_suffix('_justification').to_sym] = current_marker[1]
+      end
+    return if broken_links.empty?
+
+    @project.queue_new_broken_link_notification(broken_links)
+  end
+
+  def new_broken_link_marker(previous, current)
+    previous_marker = LinkChecker::BROKEN_LINK_GRACE_REGEX.match(previous.to_s)
+    current_marker = LinkChecker::BROKEN_LINK_GRACE_REGEX.match(current.to_s)
+    return if previous_marker && current_marker &&
+              previous_marker[1..2] == current_marker[1..2]
+
+    current_marker
+  end
 
   # Determines the current working level based on criteria level or badge level.
   # For baseline levels, returns the project's actual achieved baseline badge level
@@ -2147,6 +2175,22 @@ class ProjectsController < ApplicationController
                                      track_automated: track_automated)
     classify_non_status_pass(proposals, original_values, divergent,
                              track_automated: track_automated)
+  end
+
+  # After the save persisted the user's edits, check only the URLs those
+  # edits introduced or changed, and annotate any failures. Running after
+  # the save (not during Chief) keeps a slow or failed check from ever
+  # losing the user's edits; the background batch re-checks everything
+  # periodically.
+  # @param changed_fields [Array<Symbol>] Fields whose values the save changed
+  # @return [void]
+  def check_saved_links(changed_fields)
+    @project.check_links_after_save!(changed_fields)
+  rescue StandardError => e
+    Rails.logger.error("Post-save link check failed: #{e.class} #{e.message}")
+    # The check mutates in-memory attributes; drop anything it did not
+    # persist so later steps see only what is actually in the database.
+    @project.reload
   end
 
   # Run Chief automation during save with override detection

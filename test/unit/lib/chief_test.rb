@@ -213,6 +213,20 @@ class ChiefTest < ActiveSupport::TestCase
     assert_includes result, HowAccessRepoFilesDetective
   end
 
+  test 'link checking is not a detective and unrelated producers stay out' do
+    chief = Chief.new(@sample_project, proc { Octokit::Client.new })
+    result = chief.filter_needed_detectives(Set.new([:contribution_status]))
+
+    assert_not_includes result, HardenedSitesDetective
+    assert_not_includes result, BuildDetective
+    # Link checking deliberately does not run through Chief: it runs after
+    # saves (Project#check_links_after_save!) and in the background batch
+    # (Project.check_projects_links), each scoped and bounded differently.
+    # This guards against re-adding a link-checking detective file, which
+    # Chief discovers automatically from app/lib/*_detective.rb.
+    assert_not_includes Chief::ALL_DETECTIVES.map(&:name), 'BrokenLinkDetective'
+  end
+
   test 'topological_sort_detectives returns same size array' do
     chief = Chief.new(@sample_project, proc { Octokit::Client.new })
     detectives = [FlossLicenseDetective, NameFromUrlDetective]

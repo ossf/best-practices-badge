@@ -35,7 +35,7 @@ class ReportMailer < ApplicationMailer
   # we don't send that report. We don't hardcode an address: the old
   # hardcoded list silently stopped archiving for years.
   # BADGEAPP_REPORT_LOG_EMAIL receives the log reports (status changes,
-  # project deletions, and reminder summaries).
+  # project deletions, reminder summaries, and broken-link summaries).
   REPORT_LOG_EMAIL = ENV['BADGEAPP_REPORT_LOG_EMAIL'].presence&.freeze
   # REPORT_MONTHLY_EMAIL receives the monthly announcement.
   REPORT_MONTHLY_EMAIL = ENV['REPORT_MONTHLY_EMAIL'].presence&.freeze
@@ -288,6 +288,54 @@ class ReportMailer < ApplicationMailer
           'report_mailer.subject_project_deleted',
           project_id: project.id, project_name: project.name
         ).strip
+      )
+    end
+  end
+
+  # Notify project owner that broken links were detected on their badge entry
+  # and that they have a grace period to fix them before criteria fail.
+  # rubocop:disable-next Metrics/AbcSize, Metrics/CyclomaticComplexity
+  def email_broken_links_owner(
+    project,
+    broken_links,
+    grace_days = Project::BROKEN_LINK_GRACE_DAYS
+  )
+    return if project.nil? || project.id.nil? || project.user_id.nil?
+    return if broken_links.blank?
+
+    @project = project
+    user = User.find_by(id: project.user_id)
+    return unless user&.important_notifications? && user.deliverable_email?
+
+    @broken_links = broken_links
+    @grace_days = grace_days
+    @project_info_url =
+      project_url(@project, locale: user.preferred_locale.to_sym)
+    @email_destination = user.email
+    set_standard_headers
+    I18n.with_locale(user.preferred_locale.to_sym) do
+      mail(
+        to: @email_destination,
+        subject: t(
+          'report_mailer.subject_broken_links',
+          project_name: project.name,
+          default: "Broken links detected in #{project.name} badge entry"
+        ).strip
+      )
+    end
+  end
+
+  # Report summary of broken links detected/expired across projects.
+  def report_broken_links_summary(affected_entries)
+    return if REPORT_LOG_EMAIL.blank? || affected_entries.blank?
+
+    @report_destination = REPORT_LOG_EMAIL
+    @affected_entries = affected_entries
+    set_standard_headers
+    I18n.with_locale(I18n.default_locale) do
+      mail(
+        to: @report_destination,
+        subject: 'Summary of broken links detected in project badge entries'
       )
     end
   end

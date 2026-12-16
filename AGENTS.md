@@ -286,6 +286,9 @@ Key environment variables for development:
 - Email encryption keys must be exactly 64 hex digits (256 bits)
 - Use `rails db:reset` carefully - will destroy all local data
 - PostgreSQL full-text search requires specific indices
+- The broken-link batch ordering (Project.check_projects_links) and its
+  matching composite index are PostgreSQL-specific (NULLS FIRST ordering,
+  no portable equivalent). See docs/design.md, "PostgreSQL Dependencies"
 
 ### Testing Issues
 

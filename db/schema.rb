@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_01_170000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_12_000000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "citext"
   enable_extension "pg_catalog.plpgsql"
@@ -576,6 +576,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_01_170000) do
     t.date "badge_warning_effective_date", comment: "Date when pending criteria changes take effect (i.e., when the badge will be lost)"
     t.integer "loss_send_attempts", default: 0, null: false, comment: "Failed attempts to deliver the pending badge-loss notification; reset to 0 when a loss is newly recorded"
     t.integer "warning_send_attempts", default: 0, null: false, comment: "Failed attempts to deliver the pending badge-warning notification; reset to 0 when a warning is newly recorded"
+    t.datetime "last_link_check_at", comment: "Timestamp of most recent automated broken-link check"
+    t.text "pending_broken_link_notifications", default: "", null: false, comment: "JSON payload for a broken-link warning awaiting delivery"
+    t.integer "broken_link_notification_send_attempts", default: 0, null: false, comment: "Failed attempts to deliver the pending broken-link warning"
     t.index ["achieved_gold_at"], name: "index_projects_on_achieved_gold_at"
     t.index ["achieved_passing_at"], name: "index_projects_on_achieved_passing_at"
     t.index ["achieved_silver_at"], name: "index_projects_on_achieved_silver_at"
@@ -585,6 +588,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_01_170000) do
     t.index ["baseline_tiered_percentage"], name: "index_projects_on_baseline_tiered_percentage"
     t.index ["created_at"], name: "index_projects_on_created_at"
     t.index ["homepage_url"], name: "index_projects_on_homepage_url"
+    t.index ["id"], name: "index_projects_on_pending_broken_link_notifications", where: "(pending_broken_link_notifications <> ''::text)"
+    t.index ["last_link_check_at", "tiered_percentage", "updated_at", "id"], name: "index_projects_on_link_check_order", order: { last_link_check_at: "NULLS FIRST", tiered_percentage: :desc }
     t.index ["last_reminder_at"], name: "index_projects_on_last_reminder_at"
     t.index ["lost_gold_at"], name: "index_projects_on_lost_gold_at"
     t.index ["lost_passing_at"], name: "index_projects_on_lost_passing_at"
@@ -943,8 +948,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_01_170000) do
     t.datetime "activation_email_sent_at"
     t.boolean "notification_emails", default: true, null: false
     t.boolean "important_notifications", default: true, null: false
-    t.text "email"
-    t.text "original_email"
+    t.text "email", comment: "Deterministically encrypted lowercase email"
+    t.text "original_email", comment: "Encrypted email preserving original case"
     t.index ["created_at"], name: "index_users_on_created_at_local", where: "((provider)::text = 'local'::text)"
     t.index ["email"], name: "email_local_unique", unique: true, where: "((provider)::text = 'local'::text)"
     t.index ["email"], name: "index_users_on_email"
