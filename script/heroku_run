@@ -27,7 +27,9 @@ if [ "$#" -eq 0 ]; then
   exec heroku ps:exec --app "$app"
 fi
 
-# Run non-interactive command, hiding irrelevant info where we can
+# Run non-interactive command, hiding irrelevant info where we can.
+# End with "exit" so the remote shell (and thus ps:exec) ends instead of
+# waiting forever for more input.
 cmd="$(printf '%q ' "$@")"
-{ echo 'stty -echo'; echo 'PS1='; echo "env $kv $cmd; echo Errorcode: \$?"; } | \
+{ echo 'stty -echo'; echo 'PS1='; echo "env $kv $cmd; echo Errorcode: \$?"; echo exit; } | \
   heroku ps:exec --app "$app" | sed '1,2d;$d'
