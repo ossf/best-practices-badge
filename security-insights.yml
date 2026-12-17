@@ -1,0 +1,211 @@
+# Copyright the Linux Foundation and the OpenSSF Best Practices badge contributors
+# SPDX-License-Identifier: MIT
+
+# Security Insights file for the OpenSSF Best Practices Badge.
+#
+# This file follows the Security Insights specification
+# (https://security-insights.openssf.org/), schema version 2.2.0. Security
+# Insights is a machine-readable way for a project to report its security
+# practices, contacts, and policies. It fills the gap between a plain-text
+# SECURITY.md and an SBOM.
+#
+# Treat the contents as a snapshot: they describe the project as of the dates
+# in the header, not necessarily its current state.
+
+header:
+  schema-version: 2.2.0
+  last-updated: '2026-12-17'
+  last-reviewed: '2026-12-17'
+  url: https://raw.githubusercontent.com/ossf/best-practices-badge/main/security-insights.yml
+  comment: |
+    This is a single-repository Security Insights file: it carries both a
+    project section and a repository section. The badge project lives in one
+    repository (ossf/best-practices-badge), so there is no parent/child split.
+
+project:
+  name: OpenSSF Best Practices Badge
+  homepage: https://www.bestpractices.dev
+  steward:
+    uri: https://openssf.org
+    comment: |
+      The OpenSSF (Open Source Security Foundation) provides sustained
+      support for the project's development as free and open-source
+      software.
+  documentation:
+    code-of-conduct: https://github.com/ossf/best-practices-badge/blob/main/CODE_OF_CONDUCT.md
+  administrators:
+    - name: David A. Wheeler
+      affiliation: The Linux Foundation
+      social: https://github.com/david-a-wheeler
+      primary: true
+    - name: 'Christopher "CRob" Robinson'
+      affiliation: The Linux Foundation
+      social: https://github.com/SecurityCRob
+      primary: false
+    - name: Tony Hansen
+      affiliation: AT&T
+      social: https://github.com/TonyLHansen
+      primary: false
+    - name: Toine Siebelink
+      affiliation: Ericsson
+      social: https://github.com/toine-at-est
+      primary: false
+  repositories:
+    - name: best-practices-badge
+      url: https://github.com/ossf/best-practices-badge
+      comment: |
+        The main repository for the project. It holds the Rails web application,
+        the badge criteria, the tests, and the documentation.
+  vulnerability-reporting:
+    reports-accepted: true
+    bug-bounty-available: false
+    policy: https://github.com/ossf/best-practices-badge/blob/main/SECURITY.md
+    comment: |
+      We prefer that vulnerability reports go through GitHub's private
+      vulnerability reporting. Open the repository's Security tab and use
+      "Report a vulnerability". SECURITY.md describes this method and the
+      fallback options, which ask reporters to use transport-layer email
+      encryption. We credit reporters who want credit and we welcome patches.
+
+repository:
+  url: https://github.com/ossf/best-practices-badge
+  status: active
+  bug-fixes-only: false
+  accepts-change-request: true
+  accepts-automated-change-request: true
+  no-third-party-packages: false
+  core-team:
+    - name: David A. Wheeler
+      affiliation: The Linux Foundation
+      social: https://github.com/david-a-wheeler
+      primary: true
+    - name: 'Christopher "CRob" Robinson'
+      affiliation: The Linux Foundation
+      social: https://github.com/SecurityCRob
+      primary: false
+    - name: Tony Hansen
+      affiliation: AT&T
+      social: https://github.com/TonyLHansen
+      primary: false
+    - name: Toine Siebelink
+      affiliation: Ericsson
+      social: https://github.com/toine-at-est
+      primary: false
+  documentation:
+    contributing-guide: https://github.com/ossf/best-practices-badge/blob/main/CONTRIBUTING.md
+    review-policy: https://github.com/ossf/best-practices-badge/blob/main/CONTRIBUTING.md#two-person-review
+    dependency-management-policy: https://github.com/ossf/best-practices-badge/blob/main/CONTRIBUTING.md#reuse-supply-chain
+    governance: https://github.com/ossf/best-practices-badge/blob/main/docs/governance.md
+    security-policy: https://github.com/ossf/best-practices-badge/blob/main/SECURITY.md
+  license:
+    expression: MIT
+    url: https://github.com/ossf/best-practices-badge/blob/main/LICENSE
+  security:
+    assessments:
+      self:
+        name: Security assurance case
+        evidence: https://github.com/ossf/best-practices-badge/blob/main/docs/assurance-case.md
+        comment: |
+          The project maintains a security assurance case. It records ongoing
+          threat and attack modeling, the security requirements, and the
+          reasoning for why the maintainers believe the system is adequately
+          secure. It is updated as the system changes.
+    tools:
+      - name: Brakeman
+        type: SAST
+        rulesets:
+          - default
+        integration:
+          adhoc: true
+          ci: true
+          release: false
+        results:
+          ci:
+            name: Brakeman SAST scan results
+            predicate-uri: https://intoto.SAST
+            location: https://github.com/ossf/best-practices-badge/actions/workflows/brakeman.yml
+        comment: |
+          Brakeman is static analysis for the Rails application. It runs in
+          continuous integration and gates the main branch. Accepted findings
+          are recorded in config/brakeman.ignore.
+      - name: CodeQL
+        type: SAST
+        rulesets:
+          - default
+        integration:
+          adhoc: true
+          ci: true
+          release: false
+        results:
+          ci:
+            name: CodeQL SAST scan results
+            predicate-uri: https://intoto.SAST
+            location: https://github.com/ossf/best-practices-badge/actions/workflows/codeql.yml
+        comment: |
+          GitHub CodeQL analyzes the Ruby, JavaScript/TypeScript, and GitHub
+          Actions code. It runs in continuous integration.
+      - name: bundler-audit
+        type: SCA
+        rulesets:
+          - default
+        integration:
+          adhoc: true
+          ci: true
+          release: false
+        results:
+          ci:
+            name: bundler-audit SCA scan results
+            predicate-uri: https://intoto.SCA
+            location: https://github.com/ossf/best-practices-badge/actions/workflows/bundle_audit.yml
+        comment: |
+          bundler-audit checks Gemfile.lock against the Ruby advisory database
+          for gems with known vulnerabilities. It runs in continuous
+          integration.
+      - name: Dependabot
+        type: SCA
+        rulesets:
+          - default
+        integration:
+          adhoc: true
+          ci: false
+          release: false
+        results: {}
+        comment: |
+          GitHub Dependabot watches dependencies for known vulnerabilities and
+          proposes updates as pull requests.
+      - name: license_finder
+        type: other
+        rulesets:
+          - default
+        integration:
+          adhoc: true
+          ci: true
+          # We don't "release" in the usual sense. A commit to production
+          # immediately deploys to production, but the production site
+          # builds from source so there's never a pre-release build.
+          release: false
+        results:
+          ci:
+            name: license_finder results
+            predicate-uri: https://intoto.other
+            location: https://github.com/ossf/best-practices-badge/actions/workflows/license_finder.yml
+        comment: |
+          license_finder checks the licenses of reused components. Approved
+          licenses are recorded in docs/dependency_decisions.yml. It runs in
+          continuous integration and gates the main branch.
+      - name: OpenSSF Scorecard
+        type: other
+        rulesets:
+          - default
+        integration:
+          adhoc: true
+          ci: true
+          release: false
+        results:
+          ci:
+            name: OpenSSF Scorecard results
+            predicate-uri: https://intoto.other
+            location: https://github.com/ossf/best-practices-badge/actions/workflows/scorecard.yml
+        comment: |
+          OpenSSF Scorecard assesses the repository's supply-chain security
+          practices. It runs in continuous integration.
