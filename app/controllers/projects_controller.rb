@@ -1302,7 +1302,7 @@ class ProjectsController < ApplicationController
   # Otherwise, whether or not it's allowed depends on various factors.
   # Prevents subtle attacks where projects switch URLs to claim reputation
   # of other projects. Allows changes in special cases (admin users, scheme
-  # changes only, or after delay period).
+  # changes only, GitHub-confirmed repo moves, or after delay period).
   # @return [Boolean] True if repo URL change is allowed, false otherwise
   def repo_url_unchanged_or_change_allowed?
     return true unless @project.repo_url?
@@ -1311,7 +1311,31 @@ class ProjectsController < ApplicationController
 
     return true if basically_same?(project_params[:repo_url], @project.repo_url)
 
-    repo_url_delay_expired?
+    # Check the delay first, so we don't ask GitHub unless we need to.
+    repo_url_delay_expired? ||
+      github_confirms_repo_move?(@project.repo_url, project_params[:repo_url])
+  end
+
+  # Asks GitHub if two URLs lead to the same repository right now. If so,
+  # the repository was renamed or transferred, because GitHub redirects its
+  # old URL, so this can't be a switch to someone else's project.
+  # We compare GitHub's permanent repository ids, not just check for a
+  # redirect, because someone else can later take over the old URL.
+  # If we can't tell (e.g., GitHub is down), the answer is false.
+  # @param old_url [String] the project's current repo_url
+  # @param new_url [String] the proposed repo_url
+  # @return [Boolean] true only if GitHub confirms both URLs are one repo
+  def github_confirms_repo_move?(old_url, new_url)
+    # GitHub's API doesn't accept the ".git" that some repo_urls end with.
+    paths = [old_url, new_url].map { |url| get_github_path(url)&.delete_suffix('.git') }
+    return false unless paths.all?
+
+    github = client_factory.call
+    old_id, new_id = paths.map { |path| github.repository(path)[:id] }
+    old_id.present? && old_id == new_id
+  rescue Octokit::Error, Faraday::Error => e # Faraday: network errors
+    Rails.logger.info "GitHub repo-move check failed for #{old_url}: #{e.class}"
+    false
   end
 
   # Validates if a string represents a positive integer.
