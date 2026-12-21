@@ -464,11 +464,10 @@ class ApplicationController < ActionController::Base
   # Deliberately does NOT try to stash or preserve the submitted data the
   # way redirect_to_login_stashing does for an ordinary forced logout: a
   # genuine cross-site-forged request raises this identical exception (an
-  # attacker can't know the real secret either), and
-  # stash_pending_resubmission only requires being logged out, so a
-  # handler that stashed a CSRF-failed submission would just as readily
-  # hand a forged request back to its victim as a click-to-resume page on
-  # their next login. See docs/login-session-simplify.md Part 1.
+  # attacker can't know the real secret either), and it could carry the
+  # victim's just-expired session, which is all stash_pending_resubmission
+  # requires. Stashing it would put the attacker's values in the victim's
+  # own form at their next login. See docs/login-session-simplify.md Part 1.
   # @return [void]
   def handle_invalid_authenticity_token
     setup_authentication_state
@@ -711,6 +710,9 @@ class ApplicationController < ActionController::Base
     login_session = LoginSession.find_by_session_id(session[:login_session_id])
 
     if login_session && (login_session.idle_expired? || login_session.absolutely_expired?)
+      # The only user this request may stash a submission for; see
+      # docs/login-session-bind-stash.md.
+      @expired_session_user_id = login_session.user_id
       login_session.destroy
       login_session = nil
       reset_session
@@ -895,6 +897,10 @@ class ApplicationController < ActionController::Base
   # view to echo back as literal hidden field names; that page is gone,
   # see docs/login-session-simplify.md Part 2, and so is the reason to
   # prefix.)
+  #
+  # Only a request whose own session just expired may stash, and only for
+  # that same user. This is a security requirement: see
+  # docs/login-session-bind-stash.md.
   # @param resubmit_path [String] path to resubmit the stashed fields to
   # @param model [ActiveRecord::Base, nil] the EXISTING record being
   #   edited, freshly loaded and not yet touched by this request's own
@@ -910,10 +916,11 @@ class ApplicationController < ActionController::Base
   #   nowhere for that data to go.
   # @param permitted_params [ActionController::Parameters] params to stash
   # @return [String, nil] the stashed row's raw random token, or nil if
-  #   there was no record to diff against or nothing actually changed
+  #   this request's session didn't just expire, there was no record to
+  #   diff against, or nothing actually changed
   # rubocop:disable-next Metrics/MethodLength
   def stash_pending_resubmission(resubmit_path, model, permitted_params)
-    return if model.nil?
+    return if model.nil? || @expired_session_user_id.nil?
 
     fields = permitted_params.to_h
     dropped = SENSITIVE_STASH_KEYS.any? { |key| fields[key].present? }
@@ -928,6 +935,7 @@ class ApplicationController < ActionController::Base
     return if changed.empty?
 
     pending = PendingResubmission.stash_for(
+      user_id: @expired_session_user_id,
       resubmit_path: resubmit_path,
       resubmit_method: request.request_method,
       params_json: changed.to_json,
@@ -977,12 +985,13 @@ class ApplicationController < ActionController::Base
   #
   # A blank param is the overwhelmingly common case (an ordinary successful
   # save never resubmits a stash), so this is a cheap early return.
+  # scalar_param, because a crafted array would crash the HMAC.
   # @return [void]
   def finalize_pending_resubmission
-    token = params[:pending_resubmission_token]
+    token = scalar_param(:pending_resubmission_token)
     return if token.blank?
 
-    PendingResubmission.find_by_token(token)&.destroy
+    PendingResubmission.find_by_token(token, user_id: @session_user_id)&.destroy
     session.delete(:pending_resubmission_token) if session[:pending_resubmission_token] == token
   end
 
@@ -1011,7 +1020,7 @@ class ApplicationController < ActionController::Base
     token = session[:pending_resubmission_token]
     return if token.blank?
 
-    pending = PendingResubmission.find_by_token(token)
+    pending = PendingResubmission.find_by_token(token, user_id: @session_user_id)
     return if pending.nil? || pending.resubmit_path != own_resubmit_path
 
     model.assign_attributes(stashed_attributes_for(model, pending))

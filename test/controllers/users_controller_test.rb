@@ -240,10 +240,11 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
   # plain GET (to preserve return_to), and a GET request's query string can
   # populate params[:user] the same as a PATCH body would
   # (?user[name]=x). Without an explicit request.patch? check, that would
-  # let anyone anonymously create a PendingResubmission row for free from
-  # a mere link click, exactly what this design otherwise avoids
-  # (docs/login-session-implementation.md section 15).
+  # let a link click create a PendingResubmission row, exactly what this
+  # design otherwise avoids (docs/login-session-implementation.md section
+  # 15).
   test 'GET edit with a user query param does not stash anything' do
+    log_in_then_expire_session(@user, password: 'password1')
     assert_no_difference 'PendingResubmission.count' do
       get "/en/users/#{@user.id}/edit", params: {
         user: { name: 'Attacker Controlled Text' }
@@ -293,6 +294,7 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
     # return_to (rather than the old flash-and-redirect-with-no-return_to).
     # Name must actually differ: stash_pending_resubmission only stashes a
     # real diff now, not a resubmitted-but-unchanged value.
+    log_in_then_expire_session(@user, password: 'password1')
     assert_difference 'PendingResubmission.count', 1 do
       patch "/en/users/#{@user.id}", params: {
         user: { name: "#{@user.name}_changed", email: @user.email }
@@ -306,6 +308,7 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
   end
 
   test 'update when not logged in stashes fields but drops email' do
+    log_in_then_expire_session(@user, password: 'password1')
     new_name = @user.name + '_stashed'
     patch "/en/users/#{@user.id}", params: {
       user: { name: new_name, email: @user.email }

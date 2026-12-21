@@ -975,10 +975,11 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
   # plain GET (to preserve return_to), and a GET request's query string
   # can populate params[:project] the same as a PATCH body would
   # (?project[name]=x). Without an explicit request.patch? check, that
-  # would let anyone anonymously create a PendingResubmission row for
-  # free from a mere link click, exactly what this design otherwise
-  # avoids (docs/login-session-implementation.md section 15).
+  # would let a link click create a PendingResubmission row, exactly what
+  # this design otherwise avoids (docs/login-session-implementation.md
+  # section 15).
   test 'GET edit with a project query param does not stash anything' do
+    log_in_then_expire_session(@user)
     assert_no_difference 'PendingResubmission.count' do
       get "/en/projects/#{@project.id}/passing/edit", params: {
         project: { name: 'Attacker Controlled Text' }
@@ -988,7 +989,7 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
 
   # Negative test
   test 'should fail to update project if not logged in' do
-    # NOTE: no log_in_as
+    log_in_then_expire_session(@user)
     old_name = @project.name
     new_name = old_name + '_updated'
     # Run patch (the point of the test), which invokes the 'update' method.
@@ -3054,6 +3055,23 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert_equal CriterionStatus::UNMET, @project.contribution_status
     divergent = controller.instance_variable_get(:@divergent_fields) || {}
     assert_not divergent.key?(:contribution_status)
+  end
+
+  # An owner must be able to tell a link's proposals from their own answers.
+  test 'a link can propose only highlighted changes, and never the URLs' do
+    @project.update_columns(passing_saved: true, # skip first-edit automation
+                            static_analysis_status: CriterionStatus::UNMET)
+    log_in_as(@user)
+    planted = 'https://example.com/planted'
+    get "/en/projects/#{@project.id}/passing/edit", params: {
+      description: planted, static_analysis_status: 'Met',
+      repo_url: planted, homepage_url: planted, overrides: '*'
+    }
+    assert_select '.highlight-overridden #project_description', text: planted
+    assert_select '.highlight-overridden ' \
+                  "input[name='project[static_analysis_status]'][value=Met][checked]"
+    assert_select '#project_repo_url[value=?]', @project.repo_url
+    assert_select '#project_homepage_url[value=?]', @project.homepage_url
   end
 
   test 'apply_query_string_automation: overrides=* forces real-value field as orange' do

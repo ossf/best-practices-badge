@@ -91,29 +91,29 @@ class LoginSessionTest < ActiveSupport::TestCase
     assert_empty LoginSession.where(user_id: @user.id)
   end
 
-  test 'purge_stale deletes idle-expired rows but keeps rows just inside the window' do
+  test 'purge_stale deletes idle-expired rows only after the grace period' do
+    idle_cutoff = (SessionsHelper::SESSION_TTL + LoginSession::PURGE_GRACE).ago.utc
     fresh = LoginSession.create_for(
       @user, ip_address: '127.0.0.1', user_agent: 'fresh'
     )
-    fresh.update_columns(last_used_at: SessionsHelper::SESSION_TTL.ago.utc + 1.minute)
+    fresh.update_columns(last_used_at: idle_cutoff + 1.minute)
 
     stale = LoginSession.create_for(
       @user, ip_address: '127.0.0.1', user_agent: 'stale'
     )
-    stale.update_columns(last_used_at: SessionsHelper::SESSION_TTL.ago.utc - 1.minute)
+    stale.update_columns(last_used_at: idle_cutoff - 1.minute)
 
     assert_equal 1, LoginSession.purge_stale
     assert LoginSession.exists?(fresh.id)
     assert_not LoginSession.exists?(stale.id)
   end
 
-  test 'purge_stale deletes absolutely-expired rows even if recently used' do
+  test 'purge_stale deletes absolutely-expired rows after the grace period even if recently used' do
+    absolute_cutoff = (SessionsHelper::ABSOLUTE_SESSION_AGE + LoginSession::PURGE_GRACE).ago.utc
     fresh = LoginSession.create_for(
       @user, ip_address: '127.0.0.1', user_agent: 'fresh'
     )
-    fresh.update_columns(
-      created_at: SessionsHelper::ABSOLUTE_SESSION_AGE.ago.utc + 1.minute
-    )
+    fresh.update_columns(created_at: absolute_cutoff + 1.minute)
 
     stale = LoginSession.create_for(
       @user, ip_address: '127.0.0.1', user_agent: 'stale'
@@ -121,9 +121,7 @@ class LoginSessionTest < ActiveSupport::TestCase
     # last_used_at stays at its just-created, recent value (not
     # idle-expired), to isolate the absolute-cap branch of purge_stale's
     # OR condition specifically, rather than the idle branch tested above.
-    stale.update_columns(
-      created_at: SessionsHelper::ABSOLUTE_SESSION_AGE.ago.utc - 1.minute
-    )
+    stale.update_columns(created_at: absolute_cutoff - 1.minute)
 
     assert_equal 1, LoginSession.purge_stale
     assert LoginSession.exists?(fresh.id)

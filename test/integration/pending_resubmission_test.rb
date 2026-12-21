@@ -42,6 +42,9 @@ class PendingResubmissionTest < ActionDispatch::IntegrationTest
     @edit_path = "/en/projects/#{@project.id}/passing/edit"
     @user_path = "/en/users/#{@user.id}"
     @user_edit_path = "#{@user_path}/edit"
+    # Only a request whose session just expired may stash
+    # (docs/login-session-bind-stash.md).
+    log_in_then_expire_session(@user)
   end
 
   test 'local login carries the stash through and resubmitting it saves and consumes it' do
@@ -142,7 +145,7 @@ class PendingResubmissionTest < ActionDispatch::IntegrationTest
     patch @edit_path, params: {
       project: { name: new_name, static_analysis_status: 'Met', maintained_status: 'Met' }
     }
-    pending = PendingResubmission.find_by_token(pending_resubmission_token_from_redirect)
+    pending = PendingResubmission.find_by_token(pending_resubmission_token_from_redirect, user_id: @user.id)
     assert_equal({ 'name' => new_name }, JSON.parse(pending.params_json))
 
     log_in_with_token(pending_resubmission_token_from_redirect)
@@ -169,7 +172,7 @@ class PendingResubmissionTest < ActionDispatch::IntegrationTest
     assert_equal 3, @project.static_analysis_status # fixture: 'Met'
 
     patch @edit_path, params: { project: { static_analysis_status: 'Unmet' } }
-    pending = PendingResubmission.find_by_token(pending_resubmission_token_from_redirect)
+    pending = PendingResubmission.find_by_token(pending_resubmission_token_from_redirect, user_id: @user.id)
     # Stored as the integer 1 (CriterionStatus::UNMET), not the string
     # 'Unmet': overlay_pending_resubmission! feeds this straight to
     # assign_attributes, which needs the column's own type, not a string
@@ -232,6 +235,9 @@ class PendingResubmissionTest < ActionDispatch::IntegrationTest
     # give it a real one first rather than relying on the mock's fallback
     # to disambiguate.
     github_user.update!(uid: 'github-test-uid')
+    # Let github_user edit this, and own the stash.
+    AdditionalRight.create!(project: @project, user: github_user)
+    PendingResubmission.last.update!(user_id: github_user.id)
     OmniAuth.config.test_mode = true
     OmniAuth.config.add_mock(
       :github,
@@ -261,6 +267,8 @@ class PendingResubmissionTest < ActionDispatch::IntegrationTest
     assert_response :redirect
     follow_redirect!
     assert_redirected_to @edit_path
+    follow_redirect!
+    assert_select "input[name='project[name]'][value='via github']"
   ensure
     OmniAuth.config.test_mode = false
     OmniAuth.config.mock_auth[:github] = nil
@@ -427,6 +435,64 @@ class PendingResubmissionTest < ActionDispatch::IntegrationTest
     }
     assert_response :redirect
     assert_nil session[:pending_resubmission_token]
+  end
+
+  test "a visitor who was never logged in can't plant values in an owner's form" do
+    # CSRF checking is on to show that it isn't what stops this: anyone
+    # can get their own valid token from the login page.
+    reset! # discard setup's session cookie
+    assert_no_difference 'PendingResubmission.count' do
+      with_forgery_protection do
+        get '/en/login'
+        patch @edit_path, params: {
+          project: { repo_url: 'https://example.com/planted' },
+          authenticity_token: css_select('meta[name=csrf-token]').first['content']
+        }
+      end
+    end
+    assert_equal @edit_path, query_param_from_redirect('return_to')
+    assert_nil pending_resubmission_token_from_redirect
+  end
+
+  test 'a real Save after idling out passes CSRF checking and is recovered' do
+    # The CSRF check must pass using the old session before that session is
+    # found to be expired.
+    log_in_as(@user, remember_me: '0')
+    with_forgery_protection do
+      get @edit_path
+      form = css_select('form').find { |f| f.at_css("[name='project[repo_url]']") }
+      expire_current_session
+      patch @edit_path, params: {
+        project: { name: 'typed by owner' },
+        authenticity_token: form.at_css('[name=authenticity_token]')['value']
+      }
+    end
+    token = pending_resubmission_token_from_redirect
+    assert_not_nil token
+
+    log_in_with_token(token)
+    follow_redirect!
+    assert_select "input[name='project[name]'][value='typed by owner']"
+  end
+
+  test 'a stash made by one user is never shown to or consumed by another' do
+    # An attacker with their own account stashes values, then sends the
+    # project's owner a login link carrying the resulting token.
+    log_in_then_expire_session(users(:test_user_melissa), password: 'password1')
+    patch @edit_path, params: { project: { name: 'planted by another user' } }
+    token = pending_resubmission_token_from_redirect
+    assert_not_nil token
+
+    log_in_with_token(token) # the owner, @user, logs in via that link
+    follow_redirect!
+    assert_response :success
+    assert_not_includes @response.body, 'planted by another user'
+
+    # Nor can the owner's own successful save destroy the attacker's row.
+    patch @edit_path, params: {
+      project: { name: @project.name }, pending_resubmission_token: token
+    }
+    assert PendingResubmission.exists?(hashed_random_id: PendingResubmission.digest(token))
   end
 
   private

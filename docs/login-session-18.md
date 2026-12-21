@@ -557,6 +557,12 @@ renders a plain form requiring an explicit click, and whatever it
 resubmits to still runs its own normal authorization check
 (`can_edit_else_redirect` or equivalent) when that happens.
 
+**Later update:** that "Resume" page was removed
+(login-session-simplify.md Part 2), so this reasoning stopped holding;
+anyone could stash values and have them filled into an owner's own form.
+[login-session-bind-stash.md](login-session-bind-stash.md) closes this
+by binding each stash to the user whose session expired.
+
 ### Implementation notes
 
 - `app/controllers/application_controller.rb`:
