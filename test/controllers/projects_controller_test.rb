@@ -296,7 +296,7 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_includes @response.body, 'Badge series'
     # Exactly one form (unified), one set of radio buttons
-    assert_select 'form', count: 1
+    assert_select 'form:not(.button_to)', count: 1 # besides Logout's
     assert_select 'input[type=radio][name=starting_section][value=passing]',
                   count: 1
     assert_select 'input[type=radio][name=starting_section][value=baseline-1]',
@@ -308,7 +308,7 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     get '/en/projects/new'
     assert_response :success
     assert_select 'select#github_repo_selector', count: 0
-    assert_select 'form', count: 1
+    assert_select 'form:not(.button_to)', count: 1 # besides Logout's
   end
 
   test 'github user with stale token sees reconnect link' do

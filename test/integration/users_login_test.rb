@@ -62,7 +62,7 @@ class UsersLoginTest < ActionDispatch::IntegrationTest
     follow_redirect!
     # Parentheses necessary to avoid Rubocop Lint/AmbiguousOperator error
     assert_select(+'a[href=?]', login_path(locale: :en))
-    assert_select(+'a[href=?]', logout_path(locale: :en), count: 0)
+    assert_select(+'form[action=?]', logout_path(locale: :en), count: 0)
     assert_select(+'a[href=?]', user_path(@user, locale: :en), count: 0)
   end
 

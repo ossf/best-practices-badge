@@ -30,6 +30,28 @@ class LoginTest < ApplicationSystemTestCase
   #   end
   # end
 
+  # The site must work without JavaScript. A narrow screen also tests
+  # opening the hamburger menu. CSRF checking is on because Logout needs it.
+  test 'Logout works on a narrow screen without JavaScript' do
+    Capybara.using_session('no-js') do
+      page.current_window.resize_to(500, 1400)
+      page.driver.browser.execute_cdp('Emulation.setScriptExecutionDisabled', value: true)
+      with_forgery_protection do
+        visit login_path(locale: :en)
+        fill_in 'Email', with: @user.email
+        fill_in 'Password', with: 'password'
+        click_button 'Log in using custom account'
+        find('.navbar-toggle').click
+        find('.dropdown-toggle', text: 'Account').hover
+        click_on 'Logout'
+        assert_text 'Logged out!'
+      end
+      assert_empty @user.login_sessions
+    ensure
+      page.driver.quit
+    end
+  end
+
   # Test this with larger integration, to increase confidence that
   # we really do reject correct local usernames with wrong passwords
   test 'Cannot login with local username and wrong password' do

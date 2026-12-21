@@ -31,16 +31,15 @@ module SessionsHelper
   SESSION_KEYS_SURVIVING_RESET = %i[forwarding_url].freeze
 
   # Matches paths that must not be used as post-login redirect destinations.
-  # Covers /login and /signup (would create redirect loops) and /signout
-  # (GET /signout destroys the session, so redirecting there would immediately
-  # log the user back out). Each keyword may be optionally preceded by a
+  # Covers /login and /signup (would create redirect loops).
+  # Each keyword may be optionally preceded by a
   # locale prefix /LL or /LL-RR (BCP 47: 2 lowercase letters + optional
   # hyphen + 2 uppercase letters). The keyword must be followed by '/', '?',
   # or end of string — so /en/login, /en/login/, /en/login?x are all blocked,
   # but /en/loginpage is not.
   INVALID_RETURN_TO_PATH_REGEX = %r{
     \A(?:/[a-z]{2}(?:-[A-Z]{2})?)?
-    /(?:login|signup|signout)(?:[/?]|\z)
+    /(?:login|signup)(?:[/?]|\z)
   }x
 
   GITHUB_PATTERN = %r{
