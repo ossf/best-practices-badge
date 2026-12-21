@@ -14,6 +14,8 @@ class GithubUserTest < ApplicationSystemTestCase
 
   test 'GitHub user has correct edit rights' do
     configure_omniauth_mock
+    projects(:two).update_column(:repo_github_account_id, 111)
+    stub_github_repo_api('bestpracticestest/test-repo', account_id: 111)
 
     visit '/en'
     click_on 'Login'
@@ -23,8 +25,7 @@ class GithubUserTest < ApplicationSystemTestCase
     find('#projects_page').click
     click_on 'Pathfinder OS'
     assert_not has_content? 'Edit'
-    # Check a user can edit a project they own on Github
-    # We do this here because this should not require github interaction
+    # Check a user can edit a project they can push to on GitHub
     find('#projects_page').click
     click_on 'Mars Ascent Vehicle (MAV)'
     assert_text 'Edit'

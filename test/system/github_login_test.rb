@@ -15,6 +15,8 @@ class GithubLoginTest < ApplicationSystemTestCase
   # rubocop:disable Metrics/BlockLength
   test 'Can sign up with GitHub' do
     configure_omniauth_mock unless ENV['GITHUB_PASSWORD']
+    projects(:perfect).update_column(:repo_github_account_id, 111)
+    stub_github_repo_api('bestpracticestest/test-repo-shared', account_id: 111)
 
     VCR.use_cassette('github_login', allow_playback_repeats: true) do
       visit '/en'

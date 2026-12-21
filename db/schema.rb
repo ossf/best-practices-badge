@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_21_120000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_21_130000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "citext"
   enable_extension "pg_catalog.plpgsql"
@@ -578,6 +578,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_21_120000) do
     t.date "badge_warning_effective_date", comment: "Date when pending criteria changes take effect (i.e., when the badge will be lost)"
     t.integer "loss_send_attempts", default: 0, null: false, comment: "Failed attempts to deliver the pending badge-loss notification; reset to 0 when a loss is newly recorded"
     t.integer "warning_send_attempts", default: 0, null: false, comment: "Failed attempts to deliver the pending badge-warning notification; reset to 0 when a warning is newly recorded"
+    t.bigint "repo_github_account_id", comment: "ID of the GitHub account (user or organization) that had repo_url when we recorded it; 0 if GitHub said there was no such repo"
     t.index ["achieved_gold_at"], name: "index_projects_on_achieved_gold_at"
     t.index ["achieved_passing_at"], name: "index_projects_on_achieved_passing_at"
     t.index ["achieved_silver_at"], name: "index_projects_on_achieved_silver_at"

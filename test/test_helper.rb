@@ -191,6 +191,20 @@ module ActiveSupport
       OmniAuth.config.add_mock(:github, omniauth_hash(cassette))
     end
 
+    # Have GitHub's API answer requests about the repo at "path".
+    # account_id is the ID of the GitHub account that has the repo, and push
+    # is whether or not the requester can push to it.
+    # @return [WebMock::RequestStub] the stub, e.g., to chain responses
+    def stub_github_repo_api(path, id: 1, account_id: 111, push: true, status: 200)
+      stub_request(:get, "https://api.github.com/repos/#{path}").to_return(
+        status: status, headers: { 'Content-Type' => 'application/json' },
+        body: {
+          id: id, full_name: path, owner: { id: account_id },
+          permissions: { push: push }
+        }.to_json
+      )
+    end
+
     # Temporarily enables real CSRF checking for the duration of the block.
     # config/environments/test.rb turns it off by default (allow_forgery_
     # protection = false), so a test that needs to exercise an actual CSRF

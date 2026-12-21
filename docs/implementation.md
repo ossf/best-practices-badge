@@ -75,6 +75,9 @@ The application is configured by various environment variables:
   because we want our final test systems to be as
   "most like the real production system as practical".
   See the discussion below about fake_production.
+* BADGEAPP_ALLOW_EMPTY_GITHUB_ACCOUNT_ID: Set to "true" only while first
+  filling in the projects' GitHub account IDs. See
+  [github-edit-rights.md](github-edit-rights.md).
 * BADGEAPP_REAL_PRODUCTION: Has a non-empty value (conventionally "true") if
   this is the *true* production system. If not present, we show the user a
   warning that this isn't the production system.

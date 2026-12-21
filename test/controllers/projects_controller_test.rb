@@ -1549,17 +1549,6 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert_equal @project_two.repo_url, new_repo_url
   end
 
-  # Stub the GitHub API response for one repo path, so tests can control
-  # what the repo-move check in github_confirms_repo_move? sees.
-  # The id field is GitHub's permanent repo id, which survives renames.
-  def stub_github_repo_api(path, id:, status: 200)
-    stub_request(:get, "https://api.github.com/repos/#{path}").to_return(
-      status: status,
-      body: { id: id, full_name: path }.to_json,
-      headers: { 'Content-Type' => 'application/json' }
-    )
-  end
-
   # Set repo_url_updated_at so the REPO_URL_CHANGE_DELAY has definitely not
   # expired, which forces the GitHub-confirmed-move path to decide.
   def set_recent_repo_url_update!
@@ -1626,6 +1615,51 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     }
     assert_equal 'https://github.com/newowner/newname', @project_two.reload.repo_url
     assert_not_requested :get, 'https://api.github.com/repos/bestpracticestest/test-repo'
+  end
+
+  # docs/github-edit-rights.md: recording the ID at any other time would
+  # give edit rights to someone who took over an old GitHub name.
+  test 'records GitHub account ID only when repo_url really changes' do
+    log_in_as(@user2, password: 'password1')
+    @project_two.update_columns(repo_github_account_id: 111)
+    stub_github_repo_api('bestpracticestest/test-repo', account_id: 222)
+    stub_github_repo_api('newowner/newname', account_id: 222)
+    path = "/en/projects/#{@project_two.id}"
+
+    patch path, params: { project: { name: 'New name' } }
+    patch path, params: { project: { repo_url: "#{@project_two.repo_url}/" } }
+    # Users can't set the ID directly
+    patch path, params: { project: { name: 'Newer', repo_github_account_id: 5 } }
+    @project_two.reload
+    assert_equal 'Newer', @project_two.name
+    assert_equal 'https://github.com/bestpracticestest/test-repo/', @project_two.repo_url
+    assert_equal 111, @project_two.repo_github_account_id
+
+    @project_two.update_columns(repo_url_updated_at: nil)
+    patch path, params: { project: { repo_url: 'https://github.com/newowner/newname' } }
+    assert_equal 222, @project_two.reload.repo_github_account_id
+
+    # If GitHub doesn't answer, don't keep the previous URL's ID.
+    @project_two.update_columns(repo_url_updated_at: nil)
+    stub_github_repo_api('newowner/other', status: 503)
+    patch path, params: { project: { repo_url: 'https://github.com/newowner/other' } }
+    @project_two.reload
+    assert_equal 'https://github.com/newowner/other', @project_two.repo_url
+    assert_nil @project_two.repo_github_account_id
+  end
+
+  test 'records GitHub account ID when creating a project' do
+    log_in_as(@user)
+    stub_github_repo_api('newowner/newname', account_id: 222)
+    post '/en/projects', params: {
+      project: {
+        name: 'x', homepage_url: 'https://example.com',
+        repo_url: 'https://github.com/newowner/newname'
+      }
+    }
+    assert_equal 222, Project.find_by(
+      repo_url: 'https://github.com/newowner/newname'
+    ).repo_github_account_id
   end
 
   test 'should redirect with empty query params removed' do

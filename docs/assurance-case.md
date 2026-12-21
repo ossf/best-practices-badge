@@ -1236,30 +1236,15 @@ and users in the `additional_rights` table
 who have their `user_id` listed for that project, get edit rights
 for that project.
 
-If a GitHub user tries to edit a project on GitHub, and the user
-is not the badge owner, we permit edits in the following cases:
-
-1. The user is the repo owner. We can tell this because their login nickname
-   matches the user name of the repo owner on GitHub.
-2. GitHub reports that the user is allowed to edit the project.
-   We determine this (as of 2020-04-16) by using the GitHub repos API
-   https://api.github.com/:owner/:repo and checking the field "permissions".
-   We consider a user with `push` permissions an editor of the project,
-   and thus someone who can edit the badge entry.
-   This request only lists the permissions for that one repo, so this works
-   relatively quickly even if a GitHub user has many permissions.
-   (At one time we asked for a list of all user permissions, but that
-   times out if a user has many permissions, and we didn't really want
-   most of that data anyway.)
-   We trust GitHub to provide correct data if it provides this data,
-   but asking for this data causes delay (as we wait for this response)
-   and there's a small risk that GitHub might stop reporting this data
-   (it is not well-documented).  We've countered those concerns with other
-   steps. In particular, in most cases editors are either badge owners and/or
-   the repo owner, and we check that first. This is faster, and in most
-   cases editing will keep working even if GitHub stops reporting this
-   data. In addition, the `additional_rights` table can always provide
-   this functionality no matter what.
+If a GitHub user isn't the badge entry owner, an admin, or listed in the
+`additional_rights` table, we ask GitHub if that user can push to the
+project's repository. We also check that the repository still belongs to
+the same GitHub account, because GitHub lets people reuse names.
+See [github-edit-rights.md](github-edit-rights.md) for the exact rules
+and the attacks they counter.
+We ask GitHub only about that one repository, which is relatively fast
+even if the user has many permissions, and we check the other cases
+first, so most editors don't depend on GitHub's answer.
 
 The `additional_rights` table adds support for groups so that they can
 edit project entries in arbitrary cases

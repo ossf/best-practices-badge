@@ -409,9 +409,7 @@ class SessionsControllerTest < ActionDispatch::IntegrationTest
   end
 
   # docs/login-session-18.md step 19: SessionsController#update_github_nickname
-  # keeps User#nickname in sync with GitHub, since
-  # SessionsHelper#current_user_is_github_owner? now authorizes off that DB
-  # column rather than a forgeable session value.
+  # keeps User#nickname in sync with GitHub.
   #
   # Both github-provider fixtures (github_user and blocked_github_user)
   # leave :uid unset, i.e. NULL for both. That's fine for tests that
