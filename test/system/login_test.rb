@@ -30,6 +30,38 @@ class LoginTest < ApplicationSystemTestCase
   #   end
   # end
 
+  # Turn the browser's JavaScript on or off. We call Capybara's private
+  # method because Selenium's own lacks support for remote browsers (as in CI).
+  def javascript_enabled(enabled)
+    page.driver.__send__(
+      :execute_cdp, 'Emulation.setScriptExecutionDisabled', value: !enabled
+    )
+  end
+
+  # The site must work without JavaScript. A narrow screen also tests
+  # opening the hamburger menu. CSRF checking is on because Logout needs it.
+  # Don't use a second Capybara session: CI's browser allows only one, so
+  # restore the shared one instead.
+  test 'Logout works on a narrow screen without JavaScript' do
+    original_size = page.current_window.size
+    page.current_window.resize_to(500, 1400)
+    javascript_enabled(false)
+    with_forgery_protection do
+      visit login_path(locale: :en)
+      fill_in 'Email', with: @user.email
+      fill_in 'Password', with: 'password'
+      click_button 'Log in using custom account'
+      find('.navbar-toggle').click
+      find('.dropdown-toggle', text: 'Account').hover
+      click_on 'Logout'
+      assert_text 'Logged out!'
+    end
+    assert_empty @user.login_sessions
+  ensure
+    javascript_enabled(true)
+    page.current_window.resize_to(*original_size)
+  end
+
   # Test this with larger integration, to increase confidence that
   # we really do reject correct local usernames with wrong passwords
   test 'Cannot login with local username and wrong password' do

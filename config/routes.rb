@@ -277,7 +277,8 @@ Rails.application.routes.draw do
     # OmniAuth's default path_prefix is '/auth', so the path is
     # '/auth/failure'.
     get 'auth/failure' => 'sessions#failure'
-    get '/signout' => 'sessions#destroy', as: :signout
+    # DELETE only, so CSRF protection applies. A GET would let any link or
+    # page on another site log someone out.
     delete 'logout' => 'sessions#destroy'
 
     get 'unsubscribe' => 'unsubscribe#edit'

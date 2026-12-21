@@ -378,6 +378,15 @@ class SessionsControllerTest < ActionDispatch::IntegrationTest
     )
   end
 
+  test 'a GET cannot log anyone out' do
+    # Otherwise any link or page on another site could log a user out.
+    log_in_as(@user, password: 'password1')
+    assert_no_difference('LoginSession.count') do
+      get '/en/signout'
+      get '/en/logout'
+    end
+  end
+
   test 'logout does not crash when the session is older than RESET_SESSION_TIMER' do
     # Regression test: log_out used to destroy @login_session without
     # clearing the ivar, so the after_action update_session_timestamp

@@ -71,7 +71,12 @@ class LoginSession < ApplicationRecord
     created_at < SessionsHelper::ABSOLUTE_SESSION_AGE.ago.utc
   end
 
-  # Deletes every idle-expired or absolutely-expired row (the same two
+  # How long purge_stale keeps expired rows. They can't log anyone in, but
+  # they identify who may stash a submission after being logged out
+  # (docs/login-session-bind-stash.md).
+  PURGE_GRACE = 14.days
+
+  # Deletes every row expired for longer than PURGE_GRACE (the same two
   # conditions as #idle_expired?/#absolutely_expired?, expressed as SQL
   # since this runs over every row, not one at a time). Live requests
   # already reject both cases in
@@ -81,8 +86,8 @@ class LoginSession < ApplicationRecord
   def self.purge_stale
     where(
       'last_used_at < :idle OR created_at < :absolute',
-      idle: SessionsHelper::SESSION_TTL.ago.utc,
-      absolute: SessionsHelper::ABSOLUTE_SESSION_AGE.ago.utc
+      idle: (SessionsHelper::SESSION_TTL + PURGE_GRACE).ago.utc,
+      absolute: (SessionsHelper::ABSOLUTE_SESSION_AGE + PURGE_GRACE).ago.utc
     ).delete_all
   end
 end

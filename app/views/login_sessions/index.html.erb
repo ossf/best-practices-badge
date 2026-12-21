@@ -1,6 +1,7 @@
 <h1>Login Sessions</h1>
 
-<p>Every currently active login session, most recently used first.
+<p>Every login session, most recently used first, including those that
+expired within about the last <%= LoginSession::PURGE_GRACE.inspect %>.
 Revoke a suspicious session with
 <code>rake login_sessions:revoke[user_id]</code>.</p>
 
