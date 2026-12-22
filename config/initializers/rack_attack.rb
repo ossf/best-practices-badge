@@ -23,6 +23,25 @@ class Rack::Attack
   # Configuration constant for signup paths.
   SIGNUP_PATHS = (I18n.available_locales.map { |loc| "/#{loc}/users" } + ['/users']).to_set.freeze
 
+  # Key for the 'logins/email' throttle: the email of a login POST,
+  # or nil (don't count this request by email) if it isn't one.
+  # rack-attack's default throttle_discriminator_normalizer strips and
+  # downcases every throttle key before counting, so all case variants
+  # of an email ("Victim@", "vICTIM@", ...) share one count, matching
+  # login, which also ignores case. Our tests check it still does.
+  # We check types because a request like "session[]=x" makes these
+  # Arrays, and indexing those with a String raises (a 500 error).
+  # It's defined in every environment (unlike the throttle) so we can test it.
+  # @param req [Rack::Attack::Request] the request
+  # @return [String, nil] the throttle key
+  def self.login_email_key(req)
+    return unless LOGIN_PATHS.include?(req.path) && req.post?
+
+    session = req.params['session']
+    email = session['email'] if session.is_a?(Hash)
+    email if email.is_a?(String)
+  end
+
   ### Configure Cache ###
 
   # If you don't want to use Rails.cache (Rack::Attack's default), then
@@ -142,10 +161,7 @@ class Rack::Attack
       limit: (ENV['RATE_LOGINS_EMAIL_LIMIT'] || 5).to_i,
       period: (ENV['RATE_LOGINS_EMAIL_PERIOD'] || 20.seconds).to_i
     ) do |req|
-      if LOGIN_PATHS.include?(req.path) && req.post? && req.params['session']
-        # return the email to throttle logins on if present, nil otherwise
-        req.params['session']['email']
-      end
+      login_email_key(req)
     end
   end
 
