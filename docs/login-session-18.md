@@ -205,6 +205,9 @@ one purpose, so leaking one doesn't cascade into the other.
 
 ## Step 19: `session[:github_name]` grants real edit authorization
 
+**Later update:** we no longer use the nickname to decide who can edit;
+see [github-edit-rights.md](github-edit-rights.md).
+
 ### The problem
 
 `SessionsHelper#current_user_is_github_owner?`

@@ -214,7 +214,7 @@ class ProjectsController < ApplicationController
   # Pre-computed as comma-separated SQL string to avoid array-to-string
   # conversion on every request (same optimization as PROJECT_FIELDS_FOR_SECTION).
   PROJECT_LIMITED_FIELDS = %i[
-    id user_id name description homepage_url repo_url
+    id user_id name description homepage_url repo_url repo_github_account_id
     created_at updated_at lock_version
     tiered_percentage badge_percentage_0 badge_percentage_1 badge_percentage_2
   ].map { |f| quoted_sql_fieldname(f.to_s) }.join(',').freeze
@@ -231,7 +231,8 @@ class ProjectsController < ApplicationController
   # Dynamically include saved flags for all levels
   PROJECT_BASE_FIELDS = (
     %i[
-      id user_id name description homepage_url repo_url license
+      id user_id name description homepage_url repo_url
+      repo_github_account_id license
       implementation_languages cpe general_comments entry_locale
       created_at updated_at tiered_percentage
       achieved_passing_at achieved_silver_at achieved_gold_at
@@ -711,6 +712,8 @@ class ProjectsController < ApplicationController
       end
     end
 
+    @project.repo_github_account_id = @project.current_repo_github_account_id
+
     # Error out if homepage_url and repo_url are both empty... don't
     # do a save yet.
 
@@ -812,6 +815,7 @@ class ProjectsController < ApplicationController
       run_save_automation(changed_fields, user_set_values, track_automated: track_automated)
 
       @project.repo_url_updated_at = Time.now.utc if @project.repo_url_changed?
+      update_repo_github_account_id
 
       # Force cleanup of homepage_url so unintentional duplicates
       # are easier to find.
@@ -1287,6 +1291,18 @@ class ProjectsController < ApplicationController
     extracted_url(url1) == extracted_url(url2)
   end
 
+  # Records the repo's GitHub account, but only if repo_url *really* changed.
+  # Doing this on unchanged repo_urls within every save would give
+  # edit rights to whoever took over an old GitHub name, so we don't do that.
+  # See docs/github-edit-rights.md.
+  # @return [void]
+  def update_repo_github_account_id
+    return unless @project.repo_url_changed?
+    return if basically_same?(@project.repo_url_was, @project.repo_url)
+
+    @project.repo_github_account_id = @project.current_repo_github_account_id
+  end
+
   # Checks if the repository URL change delay period has expired.
   # Projects can only change repo URLs after a delay to prevent abuse.
   # @return [Boolean] True if delay has expired or no previous update recorded
@@ -1326,8 +1342,7 @@ class ProjectsController < ApplicationController
   # @param new_url [String] the proposed repo_url
   # @return [Boolean] true only if GitHub confirms both URLs are one repo
   def github_confirms_repo_move?(old_url, new_url)
-    # GitHub's API doesn't accept the ".git" that some repo_urls end with.
-    paths = [old_url, new_url].map { |url| get_github_path(url)&.delete_suffix('.git') }
+    paths = [old_url, new_url].map { |url| Project.github_path(url) }
     return false unless paths.all?
 
     github = client_factory.call

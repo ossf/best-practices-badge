@@ -123,6 +123,19 @@ class Project < ApplicationRecord
     arel_table[column_name].matches(safe_text)
   end
 
+  GITHUB_PATTERN = %r{
+    \Ahttps://github.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/?\Z
+  }x
+
+  # @param url [String, nil] a repository URL
+  # @return [String, nil] "ACCOUNT/REPO" as GitHub's API wants it, or nil if
+  #   it isn't a GitHub repo URL. The API doesn't accept the ".git" that
+  #   some URLs end with, so we remove it.
+  def self.github_path(url)
+    match = GITHUB_PATTERN.match(url)
+    "#{match[1]}/#{match[2].delete_suffix('.git')}" if match
+  end
+
   # Reverse mapping: internal level ID to URL-friendly name
   LEVEL_NUMBER_TO_NAME = {
     '0' => 'passing',
@@ -183,7 +196,7 @@ class Project < ApplicationRecord
       unreported_badge_warning unreported_baseline_badge_warning
       last_loss_sent_at last_warning_sent_at
       loss_send_attempts warning_send_attempts
-      badge_warning_effective_date
+      badge_warning_effective_date repo_github_account_id
     ] + Sections::LEVEL_SAVED_FLAGS.values.map(&:to_s)
   ).to_set.freeze
   # Achievement status fields are internal tracking fields that keep raw integer values
@@ -278,6 +291,14 @@ class Project < ApplicationRecord
   scope :lteq, ->(ceiling) { where(tiered_percentage: ..ceiling.to_i) }
 
   scope :passing, -> { gteq(100) }
+
+  # Standard SQL (not a regex), for portability. LIKE has no "optional".
+  scope :on_github, lambda {
+    where("repo_url LIKE 'https://github.com/%' OR repo_url LIKE 'http://github.com/%'")
+  }
+
+  # See docs/github-edit-rights.md.
+  scope :lacking_github_account_id, -> { on_github.where(repo_github_account_id: nil) }
 
   scope :recently_updated, (
     lambda do
@@ -724,6 +745,66 @@ class Project < ApplicationRecord
   # @return [String, nil] user name or nickname for display
   def user_display_name
     user_name || user_nickname
+  end
+
+  # Asks GitHub which account (user or organization) has our repo right now.
+  # @return [Integer, nil] its ID, 0 if GitHub says there's no such public
+  #   repo, or nil if GitHub didn't answer
+  def current_repo_github_account_id
+    path = Project.github_path(repo_url&.sub(/\Ahttp:/, 'https:'))
+    return if path.nil?
+
+    Octokit::Client.new.repository(path).to_h.dig(:owner, :id)
+  rescue Octokit::NotFound
+    0
+  rescue Octokit::Error, Faraday::Error => e # Faraday: network errors
+    Rails.logger.info "No GitHub account ID for #{path}: #{e.class}"
+    nil
+  end
+
+  # Is this the GitHub account that had our repo when we recorded it?
+  # See "Enforcing and non-enforcing modes" in docs/github-edit-rights.md.
+  # @param account_id [Integer, nil] GitHub account that has the repo now
+  # @return [Boolean] true if it's okay to trust GitHub's permissions
+  def repo_github_account_id_ok?(account_id)
+    # Nobody else can have the entry owner's own GitHub account ID.
+    return true if user&.provider == 'github' && user.uid == account_id.to_s
+    return repo_github_account_id == account_id if repo_github_account_id
+
+    ENV['BADGEAPP_ALLOW_EMPTY_GITHUB_ACCOUNT_ID'] == 'true'
+  end
+
+  # Records the GitHub account ID of projects that don't have one or, given
+  # an id, of that project even if it does. This trusts whoever has the
+  # GitHub name now; see docs/github-edit-rights.md.
+  # @param id [Integer, String, nil] only do this project
+  # @param pause [Numeric] seconds between requests. GitHub allows 5000/hour
+  #   per app key, and staging and production may share one.
+  # @yield [project, new_id] each project after we've saved what GitHub said
+  # @return [void]
+  # rubocop:disable-next Rails/SkipsModelValidations
+  def self.fill_github_account_ids(id: nil, pause: 5)
+    projects = id ? on_github.where(id: id) : lacking_github_account_id
+    projects.select(:id, :repo_url, :repo_github_account_id).find_each do |project|
+      new_id = project.current_repo_github_account_id
+      # Save each answer right away. This is bookkeeping, not a user change,
+      # so change neither updated_at nor lock_version (which would make
+      # someone's open edit form fail): update_all with an array, unlike
+      # with a hash, doesn't change lock_version. Check repo_url in case
+      # someone just changed it.
+      # Don't replace an old ID with "no answer" (nil) or "not found" (0).
+      # Keeping a real ID on "not found" is deliberate: if the repo comes
+      # back in the same account (e.g., Alice made it private for a while),
+      # it still matches, while Mallory's recreated repo still doesn't.
+      # Recording 0 would gain nothing and lock out Alice's collaborators.
+      # See docs/github-edit-rights.md.
+      if new_id && (new_id.nonzero? || project.repo_github_account_id.nil?)
+        where(id: project.id, repo_url: project.repo_url)
+          .update_all(['repo_github_account_id = ?', new_id])
+      end
+      yield project, new_id if block_given?
+      sleep pause
+    end
   end
 
   # Updates badge percentages for all project entries.

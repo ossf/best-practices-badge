@@ -271,6 +271,11 @@ Rails.application.configure do
 
   # Configure active_job to use solid_queue as its back end when in production.
   config.active_job.queue_adapter = :solid_queue
+  # How long a stopping worker waits for running jobs before they're killed
+  # and marked failed. The default is 5 seconds. Long continuable jobs
+  # (e.g., FillGithubAccountIdsJob) may need a few more seconds to reach their
+  # next checkpoint. Heroku sends SIGKILL 30 seconds after SIGTERM.
+  config.solid_queue.shutdown_timeout = 15.seconds
   # We intentionally use *one* database for both the jobs and everythihg else.
   # This greatly simplifies backup, maintenance, etc. If you wanted the
   # jobs to go into their own database, you'd need to do something like:

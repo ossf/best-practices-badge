@@ -1786,6 +1786,30 @@ task daily: :environment do
   Rake::Task['monthly'].invoke if Time.now.utc.day == day_for_monthly
 end
 
+# See docs/github-edit-rights.md. To recheck one project (even if it already
+# has an ID), e.g., project 1234: rake 'fill_github_account_ids[1234]'
+desc 'Record the GitHub account IDs of projects that have none (takes hours)'
+task :fill_github_account_ids, [:project_id] => :environment do |_task, args|
+  Project.fill_github_account_ids(id: args[:project_id]) do |project, new_id|
+    puts "#{project.id} #{project.repo_url}: " \
+         "#{project.repo_github_account_id.inspect} -> #{new_id || 'no answer, unchanged'}"
+  end
+end
+
+# See docs/github-edit-rights.md. Shows how the fill is going.
+desc 'Count projects lacking a GitHub account ID, show the latest fill job'
+task github_account_ids_status: :environment do
+  puts "#{Project.lacking_github_account_id.count} GitHub repo URLs have " \
+       'no recorded GitHub account ID.'
+  job = SolidQueue::Job.where(class_name: 'FillGithubAccountIdsJob').order(:created_at).last
+  if job
+    puts "Latest fill job: #{job.status || 'unknown'}, " \
+         "resumed #{job.arguments['resumptions'] || 0} times, created #{job.created_at}"
+  else
+    puts 'Latest fill job: none'
+  end
+end
+
 # List purgeable users (never-activated local accounts older than
 # UNACTIVATED_ACCOUNT_LIFETIME that have no project or additional rights)
 # to stdout as CSV, one per line: name, email, created_at.
