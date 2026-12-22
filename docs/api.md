@@ -483,7 +483,6 @@ GET    /sessions/new(.:format)            sessions#new
 GET    /login(.:format)                   sessions#new
 POST   /login(.:format)                   sessions#create
 DELETE /logout(.:format)                  sessions#destroy
-GET    /signout(.:format)                 sessions#destroy
 ```
 
 If you install the application you can have it report the routes

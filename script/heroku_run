@@ -9,8 +9,8 @@
 # so we compensate. "ps:exec" only works on Cedar; on Fir, use "run:inside".
 
 # With a COMMAND: runs it on APP's dyno with its config vars set, and
-# prints "Errorcode: N" at the end so errorcode is visible.
-# script's own exit status doesn't reflect it: "heroku ps:exec"
+# prints "Errorcode: N" at the end. This script exits with N, or with 1
+# if the command never ran (e.g., ps:exec failed).
 
 # With no COMMAND: an interactive shell. Piping a setup script in was
 
@@ -27,7 +27,29 @@ if [ "$#" -eq 0 ]; then
   exec heroku ps:exec --app "$app"
 fi
 
-# Run non-interactive command, hiding irrelevant info where we can
+# Show the remote output, minus the first two lines and the last line
+# (shell setup noise), and exit with the remote command's status.
+# If there's no "Errorcode:" line, ps:exec failed (e.g., it prompted to
+# enable Heroku Exec and read our piped input as the answer), so show
+# everything we hid and fail, instead of silently printing nothing.
+filter_output() {
+  awk '
+    NR <= 2 { head[NR] = $0 }
+    NR > 3 { print prev }
+    { prev = $0 }
+    /^Errorcode: [0-9]+$/ { code = $2 + 0; seen = 1 }
+    END {
+      if (seen) exit code
+      for (i = 1; i <= NR && i <= 2; i++) print head[i] > "/dev/stderr"
+      if (NR > 2) print prev > "/dev/stderr"
+      print "heroku_run: no Errorcode line; heroku ps:exec failed?" > "/dev/stderr"
+      exit 1
+    }'
+}
+
+# Run non-interactive command, hiding irrelevant info where we can.
+# End with "exit" so the remote shell (and thus ps:exec) ends instead of
+# waiting forever for more input.
 cmd="$(printf '%q ' "$@")"
-{ echo 'stty -echo'; echo 'PS1='; echo "env $kv $cmd; echo Errorcode: \$?"; } | \
-  heroku ps:exec --app "$app" | sed '1,2d;$d'
+{ echo 'stty -echo'; echo 'PS1='; echo "env $kv $cmd; echo Errorcode: \$?"; echo exit; } | \
+  heroku ps:exec --app "$app" | filter_output

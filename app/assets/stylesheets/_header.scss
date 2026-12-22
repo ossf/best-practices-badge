@@ -90,7 +90,18 @@
 
 .dropdown-menu.reverse-dropdown {
   background-color: #222;
-  &>li>a{
+  // Logout is a form's button; make it look like the links around it
+  &>li>form>button {
+    display: block;
+    width: 100%;
+    padding: 3px 20px;
+    border: 0;
+    background-color: transparent;
+    font-weight: normal;
+    text-align: left;
+    white-space: nowrap;
+  }
+  &>li>a, &>li>form>button {
     color: #fff;
     // All items have checkmark content for alignment, but transparent by default
     &::before {
@@ -241,8 +252,32 @@
     box-shadow: none;
   }
   // Indent dropdown items to show hierarchy
-  .navbar-nav .dropdown-menu > li > a {
+  .navbar-nav .dropdown-menu > li > a,
+  .navbar-nav .dropdown-menu > li > form > button {
     padding-left: 30px;
+  }
+  // Match what Bootstrap does here to the links in an open menu
+  .navbar-nav .open .dropdown-menu > li > form > button {
+    padding: 5px 15px 5px 25px;
+    color: #9d9d9d;
+    &:hover, &:focus {
+      color: #fff;
+      background-color: transparent;
+    }
+  }
+}
+
+// Bootstrap opens these menus with JavaScript. Without it, open them on
+// hover or focus instead, so (for example) users can still log out.
+@media (scripting: none) {
+  // !important, to override the !important that hides it when it's narrow
+  .navbar nav:hover > .navbar-collapse.collapse,
+  .navbar nav:focus-within > .navbar-collapse.collapse {
+    display: block !important;
+  }
+  .navbar .dropdown:hover > .dropdown-menu,
+  .navbar .dropdown:focus-within > .dropdown-menu {
+    display: block;
   }
 }
 

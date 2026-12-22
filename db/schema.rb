@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_01_170000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_21_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "citext"
   enable_extension "pg_catalog.plpgsql"
@@ -53,8 +53,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_01_170000) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.string "hashed_random_id", null: false, comment: "HMAC-SHA256 of the raw random token in the browser's cookie; never the raw token itself"
+    t.bigint "user_id", null: false, comment: "The user whose expired session made this stash; only that user can see or consume it"
     t.index ["created_at"], name: "index_pending_resubmissions_on_created_at"
     t.index ["hashed_random_id"], name: "index_pending_resubmissions_on_hashed_random_id", unique: true
+    t.index ["user_id"], name: "index_pending_resubmissions_on_user_id"
   end
 
   create_table "pg_search_documents", id: :serial, force: :cascade do |t|
@@ -943,8 +945,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_01_170000) do
     t.datetime "activation_email_sent_at"
     t.boolean "notification_emails", default: true, null: false
     t.boolean "important_notifications", default: true, null: false
-    t.text "email"
-    t.text "original_email"
+    t.text "email", comment: "Deterministically encrypted lowercase email"
+    t.text "original_email", comment: "Encrypted email preserving original case"
     t.index ["created_at"], name: "index_users_on_created_at_local", where: "((provider)::text = 'local'::text)"
     t.index ["email"], name: "email_local_unique", unique: true, where: "((provider)::text = 'local'::text)"
     t.index ["email"], name: "index_users_on_email"
@@ -967,6 +969,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_01_170000) do
   add_foreign_key "additional_rights", "projects"
   add_foreign_key "additional_rights", "users"
   add_foreign_key "login_sessions", "users"
+  add_foreign_key "pending_resubmissions", "users", on_delete: :cascade
   add_foreign_key "projects", "users"
   add_foreign_key "solid_queue_blocked_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
   add_foreign_key "solid_queue_claimed_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade

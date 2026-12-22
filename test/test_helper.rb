@@ -249,6 +249,19 @@ module ActiveSupport
     end
     # rubocop:enable Metrics/MethodLength
 
+    # Leaves this client with the cookie of an idle-expired session, so its
+    # next request is like that of a user who was quietly logged out.
+    # Integration tests only.
+    def log_in_then_expire_session(user, password: 'password')
+      log_in_as(user, password: password, remember_me: '0') # else logs back in
+      expire_current_session
+    end
+
+    def expire_current_session
+      LoginSession.find_by_session_id(session[:login_session_id])
+                  .update_columns(last_used_at: (SessionsHelper::SESSION_TTL + 1.minute).ago.utc)
+    end
+
     def scroll_to_see(id)
       # Scroll element to the bottom of the viewport to clear
       # the fixed top navbar, mirroring a realistic user action.
