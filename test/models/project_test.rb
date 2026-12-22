@@ -783,7 +783,9 @@ class ProjectTest < ActiveSupport::TestCase
       'http://github.com/asdf/1234/',
       'https://github.com/asdf/1234-/s',
       'https://github.com/asdf/1234/?',
-      'https://githubs.com/asdf/1234/'
+      'https://githubs.com/asdf/1234/',
+      'https://githubxcom/asdf/1234/',
+      "https://github.com/asdf/1234/\n"
     ].each { |url| assert_nil Project.github_path(url), url }
   end
 

@@ -123,8 +123,9 @@ class Project < ApplicationRecord
     arel_table[column_name].matches(safe_text)
   end
 
+  # \z, not \Z: \Z also matches before a final newline.
   GITHUB_PATTERN = %r{
-    \Ahttps://github.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/?\Z
+    \Ahttps://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/?\z
   }x
 
   # @param url [String, nil] a repository URL
