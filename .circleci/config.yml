@@ -1267,7 +1267,7 @@ jobs:
               #
               # readFileSync(0) reads stdin synchronously, which keeps
               # this to two lines instead of node's async stream dance.
-              # An unparseable body makes node exit non-zero, so "|| true"
+              # An unparsable body makes node exit non-zero, so "|| true"
               # still yields the empty string the guards below expect:
               # this job runs under -eo pipefail, and without it a body
               # without these fields would abort the step silently
