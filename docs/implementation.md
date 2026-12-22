@@ -98,6 +98,13 @@ The application is configured by various environment variables:
   client IPs, and only let those IPs make requests.  Enabling this
   counters cloud piercing.  This isn't on by default, but the environment
   variables are set on our tiers.
+* TRUSTED_PROXIES_URL and TRUSTED_PROXIES: Where we get Fastly's IP
+  list at boot (`https://api.fastly.com/public-ip-list`), and a static
+  comma-separated fallback we use only if that fetch fails. Fastly adds
+  ranges now and then; when the two differ, we log "TRUSTED_PROXIES
+  (static) is OUT OF DATE". Run `rake trusted_proxies_check` to see the
+  differences, and `rake "trusted_proxies_update[APP]"` to update APP's
+  fallback (this restarts APP).
 * DB_POOL: Set the number of connections the app can hold to the database.
   This is important for performance on Heroku; see:
   <https://devcenter.heroku.com/articles/concurrency-and-database-connections>.

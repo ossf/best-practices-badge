@@ -29,7 +29,7 @@ module BadgeApp
     # Load framework defaults cumulatively from 5.0 through 8.1. Each version
     # includes all defaults from earlier versions. Key effects per version:
     #   5.0: per-form CSRF tokens, origin-header CSRF check, belongs_to required
-    #   5.2: AES-256-GCM cookie encryption (rotation in cookies_rotations.rb)
+    #   5.2: AES-256-GCM cookie encryption
     #   6.0: cookie metadata, modern mail delivery job
     #   6.1: has_many_inversing, SameSite=Lax, jitter on job retries
     #   7.0: SHA-256 key derivation, partial_inserts=false, open-redirect raise
