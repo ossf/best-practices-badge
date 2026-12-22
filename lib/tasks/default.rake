@@ -1197,6 +1197,50 @@ task production_to_staging: :no_rails do
      'bundle exec rake db:migrate'
 end
 
+# TRUSTED_PROXIES is a static fallback for Fastly's public IP list, used
+# only if fetching TRUSTED_PROXIES_URL fails at boot. Fastly adds ranges
+# now and then, and the app logs "TRUSTED_PROXIES (static) is OUT OF
+# DATE" when the two differ. These tasks run on your machine and use the
+# heroku CLI.
+FASTLY_IP_LIST_URL = 'https://api.fastly.com/public-ip-list'
+HEROKU_APPS = %w[staging-bestpractices production-bestpractices].freeze
+
+# @return [Array<String>] Fastly's current IP ranges (IPv4 and IPv6)
+def fastly_public_ips
+  require 'net/http'
+  require 'json'
+  response = Net::HTTP.get_response(URI(FASTLY_IP_LIST_URL))
+  response.value # Raise unless 2xx
+  json = JSON.parse(response.body)
+  (json['addresses'] + json['ipv6_addresses']).sort
+end
+
+# @return [Array<String>] app's TRUSTED_PROXIES value, as a list
+def heroku_trusted_proxies(app)
+  IO.popen(['heroku', 'config:get', 'TRUSTED_PROXIES', '--app', app], &:read)
+    .split(',').map(&:strip).reject(&:empty?)
+end
+
+desc 'Compare Heroku apps\' TRUSTED_PROXIES with Fastly\'s IP list'
+task :trusted_proxies_check, [:app] => :no_rails do |_t, args|
+  live = fastly_public_ips
+  (args[:app] ? [args[:app]] : HEROKU_APPS).each do |app|
+    static = heroku_trusted_proxies(app)
+    missing = live - static
+    extra = static - live
+    puts "#{app}: #{missing.empty? && extra.empty? ? 'up to date' : 'OUT OF DATE'}"
+    missing.each { |ip| puts "  missing (in Fastly's list): #{ip}" }
+    extra.each { |ip| puts "  extra (not in Fastly's list): #{ip}" }
+  end
+end
+
+desc 'Set a Heroku app\'s TRUSTED_PROXIES to Fastly\'s IP list (restarts it)'
+task :trusted_proxies_update, [:app] => :no_rails do |_t, args|
+  app = args[:app] or abort 'Usage: rake "trusted_proxies_update[APP]"'
+  sh 'heroku', 'config:set', '--app', app,
+     "TRUSTED_PROXIES=#{fastly_public_ips.join(',')}"
+end
+
 # require 'rails/testtask.rb'
 # Rails::TestTask.new('test:features' => 'test:prepare') do |t|
 #   t.pattern = 'test/features/**/*_test.rb'
