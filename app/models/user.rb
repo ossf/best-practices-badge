@@ -20,6 +20,11 @@ class User < ApplicationRecord
 
   before_create :create_activation_digest
 
+  # Hardening (least privilege): a password reset link stops working once
+  # the password changes, however it changed (using that link, or in the
+  # account settings).
+  before_save { self.reset_digest = nil if will_save_change_to_password_digest? }
+
   has_many :additional_rights, dependent: :destroy
   has_many :login_sessions, dependent: :destroy
 
