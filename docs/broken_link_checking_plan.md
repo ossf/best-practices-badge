@@ -94,7 +94,7 @@ internet, so it's a FAIL like any other unreachable link. We still never
 Like every FAIL, it has to repeat on later days before anything
 happens.
 
-An unparseable URL is different: the fault may be ours. We extract URLs
+An unparsable URL is different: the fault may be ours. We extract URLs
 from free text with a regex, and our validity check
 (`INVALID_URI_CHARS`) is stricter than browsers, rejecting non-ASCII
 characters. So before checking, we normalize the URL: convert a
@@ -686,7 +686,7 @@ Unit tests for `LinkFailureState` (no database):
 * local, private, and SSRF-blocked URLs (and redirects to them) return
   `:fail` without a request to them;
 * `normalize_url` converts non-ASCII host names and paths, and a URL
-  that's still unparseable returns `:inconclusive`;
+  that's still unparsable returns `:inconclusive`;
 * `normalize_url` removes fragments: `https://x/doc#FOO` and
   `https://x/doc#BAR` cause one fetch and share one `link_failures`
   entry, and a broken-link marker for one covers the other;
