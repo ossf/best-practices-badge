@@ -2204,6 +2204,14 @@ You can verify this by reviewing
 This approach completely counters the attack described in
 [Hacking GitHub with Unicode's dotless 'i'](https://eng.getwisdom.io/hacking-github-with-unicode-dotless-i/).
 
+As hardening (least privilege), a password reset link works only once,
+and stops working when the password changes in any other way (e.g., in
+the account settings): saving a new password clears the reset digest (a
+`before_save` in `app/models/user.rb`). We send the link only to the
+account's own email address, so this doesn't counter a known attack.
+It limits what an old copy of the link could do (e.g., in a mailbox
+someone later breaks into) before it expires.
+
 The presence or absence of an email address is not revealed by the
 authentication system (countering enumeration or verification attacks):
 
