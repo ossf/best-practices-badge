@@ -31,20 +31,15 @@ module SessionsHelper
   SESSION_KEYS_SURVIVING_RESET = %i[forwarding_url].freeze
 
   # Matches paths that must not be used as post-login redirect destinations.
-  # Covers /login and /signup (would create redirect loops) and /signout
-  # (GET /signout destroys the session, so redirecting there would immediately
-  # log the user back out). Each keyword may be optionally preceded by a
+  # Covers /login and /signup (would create redirect loops).
+  # Each keyword may be optionally preceded by a
   # locale prefix /LL or /LL-RR (BCP 47: 2 lowercase letters + optional
   # hyphen + 2 uppercase letters). The keyword must be followed by '/', '?',
   # or end of string — so /en/login, /en/login/, /en/login?x are all blocked,
   # but /en/loginpage is not.
   INVALID_RETURN_TO_PATH_REGEX = %r{
     \A(?:/[a-z]{2}(?:-[A-Z]{2})?)?
-    /(?:login|signup|signout)(?:[/?]|\z)
-  }x
-
-  GITHUB_PATTERN = %r{
-    \Ahttps://github.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/?\Z
+    /(?:login|signup)(?:[/?]|\z)
   }x
 
   # Remove the "locale=value", if any, from the url_query provided
@@ -219,50 +214,6 @@ module SessionsHelper
     end
   end
 
-  # Return true iff the current user can edit the given url.
-  #
-  # The GitHub API documentation here:
-  # https://developer.github.com/v3/repos/collaborators/
-  # #review-a-users-permission-level
-  # says that if you retrieve:
-  # GET /repos/:owner/:repo/collaborators/:username/permission
-  # If "permission" is write or admin then that user can modify it.
-  # HOWEVER, the use of that API is not allowed with an OAuth token, only
-  # normal access token. So while that *looks* useful, it doesn't work for our
-  # situation.
-  #
-  # As of 2020-04-16, retrieving a repo using GitHub repos API (using
-  # https://api.github.com/:owner/:repo) with a users OAuth token will include
-  # a field `permissions`.  We consider a user with `push` permissions an
-  # editor and check for that.
-  # @param url [String] GitHub repository URL
-  # @param client [Class] Octokit client class (default Octokit::Client)
-  # @return [Boolean, nil] true if user has push access, false/nil otherwise
-  def github_user_can_push?(url, client = Octokit::Client)
-    return false unless @session_user_token
-
-    github_path = get_github_path(url)
-    return false if github_path.nil?
-
-    github = client.new access_token: @session_user_token
-    begin
-      perms = github.repo(github_path).permissions
-      perms.presence && perms[:push]
-    # If you suddenly get a lot of 503's most likely github has changed
-    # its API, make this a generic rescue
-    # Disable rubocop - Style/RescueStandardError if that is needed
-    rescue Octokit::NotFound
-      return false
-    end
-  end
-
-  # @param url [String] GitHub repository URL
-  # @return [Boolean] true if the current user owns the GitHub repo
-  def current_user_is_github_owner?(url)
-    logged_in? && current_user.present? && current_user.provider == 'github' &&
-      current_user.nickname == get_github_owner(url)
-  end
-
   # Retrieve list of public GitHub projects for a user, used when displaying
   # user profile. Returns up to 100 most recently updated public repositories
   # across all types (owned, org member, collaborator).
@@ -334,21 +285,35 @@ module SessionsHelper
     return true if AdditionalRight.exists?(
       project_id: @project.id, user_id: current_user.id
     )
-    return true if can_current_user_edit_on_github?(@project.repo_url)
+    return true if can_current_user_edit_on_github?(@project)
 
     false
   end
 
-  # Returns true iff the current_user can push to the @project repo
-  # according to GitHub.  We try to avoid calling GitHub if it is
-  # is obviously unnecessary.
-  # @param url [String] the project repository URL
-  # @return [Boolean] true if the current user can push to the GitHub repo
-  def can_current_user_edit_on_github?(url)
-    return false unless current_user.provider == 'github' &&
-                        valid_github_url?(url)
+  # Returns true iff the current user gets edit rights to the project from
+  # GitHub: GitHub must say they can push to its repo, *and* the repo must
+  # be in the same GitHub account as when we recorded it. The URL alone isn't
+  # enough, because someone else can take over an old GitHub name.
+  # See docs/github-edit-rights.md.
+  #
+  # We use the user's own OAuth token, so the "permissions" in GitHub's reply
+  # are theirs. (GitHub's API for asking about a collaborator's permissions
+  # doesn't accept OAuth tokens.)
+  # @param project [Project] the project to check
+  # @return [Boolean] true if GitHub gives the current user edit rights
+  def can_current_user_edit_on_github?(project)
+    return false unless current_user.provider == 'github' && @session_user_token
 
-    current_user_is_github_owner?(url) || github_user_can_push?(url)
+    path = Project.github_path(project.repo_url)
+    return false if path.nil?
+
+    repo = Octokit::Client.new(access_token: @session_user_token)
+                          .repository(path).to_h
+    repo.dig(:permissions, :push) == true &&
+      project.repo_github_account_id_ok?(repo.dig(:owner, :id))
+  rescue Octokit::Error, Faraday::Error => e # Faraday: network errors
+    Rails.logger.info "GitHub edit check failed for #{path}: #{e.class}"
+    false
   end
 
   # Returns true iff this is not the REAL final production system,
@@ -398,18 +363,6 @@ module SessionsHelper
 
   private
 
-  def get_github_owner(url)
-    return unless url.present? && valid_github_url?(url)
-
-    url.match(GITHUB_PATTERN).captures.first
-  end
-
-  def get_github_path(url)
-    return unless url.present? && valid_github_url?(url)
-
-    url.match(GITHUB_PATTERN).captures.join('/')
-  end
-
   # Returns true iff path is safe to use as a post-login redirect destination.
   # Accepts only server-relative paths (starting with '/' but not '//';
   # '//' is treated as a protocol-relative URL by browsers and must be
@@ -447,9 +400,5 @@ module SessionsHelper
     return if ref_uri.path.match?(INVALID_RETURN_TO_PATH_REGEX)
 
     session[:forwarding_url] = ref_url
-  end
-
-  def valid_github_url?(url)
-    url.present? && url.match(GITHUB_PATTERN).present?
   end
 end

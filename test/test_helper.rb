@@ -199,6 +199,20 @@ module ActiveSupport
       OmniAuth.config.add_mock(:github, omniauth_hash(cassette))
     end
 
+    # Have GitHub's API answer requests about the repo at "path".
+    # account_id is the ID of the GitHub account that has the repo, and push
+    # is whether or not the requester can push to it.
+    # @return [WebMock::RequestStub] the stub, e.g., to chain responses
+    def stub_github_repo_api(path, id: 1, account_id: 111, push: true, status: 200)
+      stub_request(:get, "https://api.github.com/repos/#{path}").to_return(
+        status: status, headers: { 'Content-Type' => 'application/json' },
+        body: {
+          id: id, full_name: path, owner: { id: account_id },
+          permissions: { push: push }
+        }.to_json
+      )
+    end
+
     # Temporarily enables real CSRF checking for the duration of the block.
     # config/environments/test.rb turns it off by default (allow_forgery_
     # protection = false), so a test that needs to exercise an actual CSRF
@@ -256,6 +270,19 @@ module ActiveSupport
       }
     end
     # rubocop:enable Metrics/MethodLength
+
+    # Leaves this client with the cookie of an idle-expired session, so its
+    # next request is like that of a user who was quietly logged out.
+    # Integration tests only.
+    def log_in_then_expire_session(user, password: 'password')
+      log_in_as(user, password: password, remember_me: '0') # else logs back in
+      expire_current_session
+    end
+
+    def expire_current_session
+      LoginSession.find_by_session_id(session[:login_session_id])
+                  .update_columns(last_used_at: (SessionsHelper::SESSION_TTL + 1.minute).ago.utc)
+    end
 
     def scroll_to_see(id)
       # Scroll element to the bottom of the viewport to clear

@@ -38,6 +38,7 @@ class PendingResubmission < ApplicationRecord
     OpenSSL::HMAC.hexdigest('SHA256', PENDING_RESUBMISSION_HMAC_KEY, token)
   end
 
+  # @param user_id [Integer] the user whose session just expired
   # @param resubmit_path [String] path to resubmit the stashed fields to
   # @param resubmit_method [String] HTTP method to resubmit with
   # @param params_json [String] stashed fields, JSON-encoded
@@ -45,10 +46,11 @@ class PendingResubmission < ApplicationRecord
   #   field was excluded from params_json
   # @return [PendingResubmission] the created row; #raw_token holds the
   #   raw token to store in the client's cookie
-  def self.stash_for(resubmit_path:, resubmit_method:, params_json:, sensitive_fields_dropped:)
+  def self.stash_for(user_id:, resubmit_path:, resubmit_method:, params_json:, sensitive_fields_dropped:)
     token = SecureRandom.urlsafe_base64 # reuse User.new_token's shape; own
     # call since this class has no User dependency to reach that through.
     pending = create!(
+      user_id: user_id,
       resubmit_path: resubmit_path,
       resubmit_method: resubmit_method,
       params_json: params_json,
@@ -59,12 +61,15 @@ class PendingResubmission < ApplicationRecord
     pending
   end
 
+  # user_id is required so no caller can forget that a token must never
+  # find another user's stash (docs/login-session-bind-stash.md).
   # @param token [String, nil] the raw token from the cookie
+  # @param user_id [Integer, nil] the logged-in user; nil matches nothing
   # @return [PendingResubmission, nil] the matching row, or nil if not found
-  def self.find_by_token(token)
-    return if token.blank?
+  def self.find_by_token(token, user_id:)
+    return if token.blank? || user_id.nil?
 
-    find_by(hashed_random_id: digest(token))
+    find_by(hashed_random_id: digest(token), user_id: user_id)
   end
 
   # How long an unconsumed stash is kept around before the daily purge task

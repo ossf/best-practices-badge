@@ -1469,4 +1469,64 @@ class ProjectTest < ActiveSupport::TestCase
     assert_equal 0, @project_passing.reload.unreported_badge_loss
     assert_equal 0, @project_passing.unreported_baseline_badge_loss
   end
+
+  test 'github_path accepts only GitHub repo URLs' do
+    assert_equal 'asdf/1234', Project.github_path('https://github.com/asdf/1234/')
+    assert_equal 'asdf-123_/1234as-',
+                 Project.github_path('https://github.com/asdf-123_/1234as-/')
+    assert_equal 'asdf/1234', Project.github_path('https://github.com/asdf/1234.git')
+    [
+      nil, '',
+      'https://github.com/asdf123_/1234%20as-/',
+      'https://github.com/asdf%20123_/1234as-/',
+      'https://github.com/asdf123_/1234 as-/',
+      'https://github.com/asdf 123_/1234as-/',
+      'https://github.com.more/asdf-123_/1234as-/',
+      'https://my.github.com/asdf-123_/1234as-/',
+      'http://github.com/asdf/1234/',
+      'https://github.com/asdf/1234-/s',
+      'https://github.com/asdf/1234/?',
+      'https://githubs.com/asdf/1234/',
+      'https://githubxcom/asdf/1234/',
+      "https://github.com/asdf/1234/\n"
+    ].each { |url| assert_nil Project.github_path(url), url }
+  end
+
+  test 'fill_github_account_ids fills only empty IDs unless given a project' do
+    Project.update_all(repo_url: nil)
+    empty, known, gone = projects(:one, :two, :perfect).map(&:reload)
+    empty.update_columns(repo_url: 'http://github.com/alice/empty')
+    known.update_columns(repo_url: 'https://github.com/alice/known',
+                         repo_github_account_id: 111)
+    gone.update_columns(repo_url: 'https://github.com/alice/gone')
+    { 'empty' => 200, 'known' => 200, 'gone' => 404 }.each do |name, status|
+      stub_github_repo_api("alice/#{name}", account_id: 222, status: status)
+    end
+
+    before = empty.slice(:updated_at, :lock_version)
+    Project.fill_github_account_ids(pause: 0)
+    assert_equal 222, empty.reload.repo_github_account_id
+    # Bookkeeping isn't a user change, and mustn't break an open edit form
+    assert_equal before, empty.slice(:updated_at, :lock_version)
+    assert_equal 111, known.reload.repo_github_account_id
+    assert_equal 0, gone.reload.repo_github_account_id # No such repo
+    assert_empty Project.lacking_github_account_id # So we won't ask again
+
+    Project.fill_github_account_ids(id: known.id, pause: 0) do |project, new_id|
+      assert_equal [known.id, 111, 222], [project.id, project.repo_github_account_id, new_id]
+      # Projects have hundreds of columns; load only the few we need.
+      assert_equal %w[id repo_url repo_github_account_id], project.attributes.keys
+    end
+    assert_equal 222, known.reload.repo_github_account_id
+
+    # If GitHub doesn't know the repo, keep an old real ID.
+    gone.update_columns(repo_github_account_id: 111)
+    Project.fill_github_account_ids(id: gone.id, pause: 0)
+    assert_equal 111, gone.reload.repo_github_account_id
+
+    # If GitHub doesn't answer, keep the old ID.
+    stub_github_repo_api('alice/known', status: 503)
+    Project.fill_github_account_ids(id: known.id, pause: 0)
+    assert_equal 222, known.reload.repo_github_account_id
+  end
 end

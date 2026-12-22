@@ -83,18 +83,6 @@ class SessionsHelperTest < ActionView::TestCase
   class StubOctokitClient
     def initialize(**params); end
 
-    def repo(path, **_opts)
-      if path == 'ciitest/asdf'
-        StubOctokitResult.new(true, true, true)
-      elsif path == 'ciitest2/asdf'
-        StubOctokitResult.new(false, true, true)
-      elsif path == 'ciitest3/asdf'
-        StubOctokitResult.new(false, false, true)
-      else
-        raise Octokit::NotFound
-      end
-    end
-
     def repos(**_opts)
       [
         StubOctokitResult.new(true, true, true)
@@ -115,47 +103,6 @@ class SessionsHelperTest < ActionView::TestCase
     end
   end
 
-  # Unit test 'github_user_projects_include?'.
-  # Doing integration tests with "real" data is a little dangerous
-  # because that requires a user with a *lot* of repos; our test user
-  # doesn't have that many, and we don't want to use real users for testing.
-  # So we'll stub things out just enough to do a unit test.
-  test 'unit test of github_user_projects_include?' do
-    @session_user_token = 'fake_token'
-    assert github_user_can_push?(
-      'https://github.com/ciitest/asdf', StubOctokitClient
-    )
-    assert github_user_can_push?(
-      'https://github.com/ciitest2/asdf', StubOctokitClient
-    )
-    assert_not github_user_can_push?(
-      'https://github.com/ciitest3/asdf', StubOctokitClient
-    )
-    assert_not github_user_can_push?(
-      'https://github.com/not-here/not-found',
-      StubOctokitClient
-    )
-  end
-
-  test 'unit test of get_gethub_owner' do
-    assert_equal 'ciitest', get_github_owner('https://github.com/ciitest/1234')
-    assert_equal 'asdf-123',
-                 get_github_owner('https://github.com/asdf-123/456')
-    assert_equal 'ciitest2',
-                 get_github_owner('https://github.com/ciitest2/1234')
-    assert_nil get_github_owner('http://githubs.com/asdf/1234')
-  end
-
-  test 'unit test of get_github_path' do
-    assert_equal 'ciitest/1234',
-                 get_github_path('https://github.com/ciitest/1234')
-    assert_equal 'asdf-123/456',
-                 get_github_path('https://github.com/asdf-123/456')
-    assert_equal 'ciitest2/1234',
-                 get_github_path('https://github.com/ciitest2/1234')
-    assert_nil get_github_path('http://githubs.com/asdf/1234')
-  end
-
   test 'valid_return_path? rejects invalid inputs' do
     assert_not valid_return_path?(nil)
     assert_not valid_return_path?('')
@@ -166,12 +113,10 @@ class SessionsHelperTest < ActionView::TestCase
     assert_not valid_return_path?('//evil.com/steal')        # protocol-relative
     assert_not valid_return_path?('/login')                  # bare login
     assert_not valid_return_path?('/signup')                 # bare signup
-    assert_not valid_return_path?('/signout')                # bare signout (GET destroys session)
     assert_not valid_return_path?('/en/login')               # locale + login
     assert_not valid_return_path?('/fr/login')
     assert_not valid_return_path?('/zh-CN/login')            # BCP 47 region variant
     assert_not valid_return_path?('/en/signup')
-    assert_not valid_return_path?('/en/signout')
     assert_not valid_return_path?('/en/login/')              # trailing slash
     assert_not valid_return_path?('/en/login?x=1')           # with query string
   end
@@ -182,21 +127,6 @@ class SessionsHelperTest < ActionView::TestCase
     assert valid_return_path?('/en/projects/1/passing/edit?description=foo')
     assert valid_return_path?('/loginpage')    # login not at path boundary
     assert valid_return_path?('/en/loginpage') # same with locale
-  end
-
-  test 'unit test of valid_github_url' do
-    assert valid_github_url? 'https://github.com/asdf/1234/'
-    assert valid_github_url? 'https://github.com/asdf-123_/1234as-/'
-    assert_not valid_github_url? 'https://github.com/asdf123_/1234%20as-/'
-    assert_not valid_github_url? 'https://github.com/asdf%20123_/1234as-/'
-    assert_not valid_github_url? 'https://github.com/asdf123_/1234 as-/'
-    assert_not valid_github_url? 'https://github.com/asdf 123_/1234as-/'
-    assert_not valid_github_url? 'https://github.com.more/asdf-123_/1234as-/'
-    assert_not valid_github_url? 'https://my.github.com/asdf-123_/1234as-/'
-    assert_not valid_github_url? 'http://github.com/asdf/1234/'
-    assert_not valid_github_url? 'https://github.com/asdf/1234-/s'
-    assert_not valid_github_url? 'https://github.com/asdf/1234/?'
-    assert_not valid_github_url? 'https://githubs.com/asdf/1234/'
   end
 
   test 'github_user_projects returns list' do
@@ -212,28 +142,92 @@ class SessionsHelperTest < ActionView::TestCase
     assert_equal [], result
   end
 
-  # docs/login-session-18.md step 19: current_user_is_github_owner? must
-  # depend only on current_user.nickname (a DB column, gated behind
-  # login_session_id), never a session value someone could forge.
-  test 'current_user_is_github_owner? checks current_user.nickname' do
-    github_user = users(:github_user)
-    @session_user_id = github_user.id
-    session[:login_session_id] = LoginSession.create_for(
-      github_user, ip_address: '127.0.0.1', user_agent: 'test-agent'
-    ).raw_session_id
+  # GitHub only answers if we use the user's token.
+  def stub_alice_foo(**)
+    stub_github_repo_api('alice/foo', **)
+      .with(headers: { 'Authorization' => 'token fake_token' })
+  end
 
-    assert current_user_is_github_owner?(
-      "https://github.com/#{github_user.nickname}/repo"
+  # Can a user logged in using GitHub edit a project with this recorded ID?
+  def github_editor?(recorded_id, url = 'https://github.com/alice/foo', owner: nil)
+    can_current_user_edit_on_github?(
+      Project.new(repo_url: url, repo_github_account_id: recorded_id, user: owner)
     )
-    assert_not current_user_is_github_owner?('https://github.com/someone-else/repo')
+  end
 
-    # There is nothing left to forge here (step 19 removed
-    # session[:github_name] entirely): setting a same-named session key
-    # has no effect on the decision above.
-    session[:github_name] = 'someone-else'
-    assert current_user_is_github_owner?(
-      "https://github.com/#{github_user.nickname}/repo"
-    )
+  def with_allow_empty(value)
+    ENV['BADGEAPP_ALLOW_EMPTY_GITHUB_ACCOUNT_ID'] = value
+    yield
+  ensure
+    ENV.delete('BADGEAPP_ALLOW_EMPTY_GITHUB_ACCOUNT_ID')
+  end
+
+  def act_as(user)
+    @session_user_token = 'fake_token'
+    @session_user_id = user.id
+    @current_user = user
+  end
+
+  test 'GitHub edit rights need push rights and the recorded GitHub account' do
+    act_as(users(:github_user))
+    stub_alice_foo
+    assert github_editor?(111)
+    assert github_editor?(111, 'https://github.com/alice/foo.git')
+    assert_not github_editor?(111, 'https://example.com/alice/foo')
+
+    stub_alice_foo(push: false)
+    assert_not github_editor?(111)
+  end
+
+  # The attack in docs/github-edit-rights.md: Mallory took the name "alice",
+  # and now has push rights to a different "alice/foo".
+  test 'taking over a GitHub name does not give edit rights' do
+    act_as(users(:github_user))
+    current_user.nickname = 'alice'
+    stub_alice_foo(account_id: 222)
+    assert_not github_editor?(111)
+    assert_not github_editor?(nil)
+    # Non-enforcing mode is only for projects with no recorded ID.
+    with_allow_empty('true') do
+      assert_not github_editor?(111)
+      assert github_editor?(nil)
+      assert_not github_editor?(0) # GitHub had said there's no such repo
+      stub_alice_foo(push: false)
+      assert_not github_editor?(nil)
+    end
+    stub_alice_foo
+    with_allow_empty('TRUE') do
+      assert_not github_editor?(nil)
+    end
+  end
+
+  # Nobody else can have the entry owner's own GitHub account ID, so we can
+  # trust it even when the recorded ID is empty, 0, or out of date.
+  test "the repo may be in the entry owner's own GitHub account" do
+    act_as(users(:github_user))
+    stub_alice_foo(account_id: 333)
+    owner = User.new(provider: 'github', uid: '333')
+    [nil, 0, 111].each do |recorded_id|
+      assert github_editor?(recorded_id, owner: owner), recorded_id.inspect
+    end
+    assert_not github_editor?(111, owner: User.new(provider: 'github', uid: '444'))
+    assert_not github_editor?(111, owner: User.new(provider: 'local', uid: '333'))
+    stub_alice_foo(account_id: 333, push: false)
+    assert_not github_editor?(111, owner: owner)
+  end
+
+  test 'no GitHub edit rights if GitHub does not answer' do
+    act_as(users(:github_user))
+    stub_alice_foo(status: 404).then.to_timeout
+    2.times { assert_not github_editor?(111) }
+  end
+
+  test 'no GitHub edit rights, or request, without a GitHub login' do
+    act_as(users(:github_user))
+    @session_user_token = nil
+    assert_not github_editor?(111)
+    act_as(@user) # A local user
+    assert_not github_editor?(111)
   end
 
   # docs/login-session-evaluation.md finding #3: a distributed attacker (many source IPs, one

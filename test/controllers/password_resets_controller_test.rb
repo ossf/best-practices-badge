@@ -173,6 +173,26 @@ class PasswordResetsControllerTest < ActionDispatch::IntegrationTest
     )
   end
 
+  # Hardening: a reset link works only once, so an old copy of it can't
+  # change the password again before it expires.
+  test 'password reset link works only once' do
+    @user.create_reset_digest
+    token = @user.reset_token
+    sent_at = @user.reload.reset_sent_at
+    { 'First1234!' => login_url(locale: :en), 'Second1234!' => root_url(locale: :en) }
+      .each do |password, redirect|
+        put "/en/password_resets/#{token}", params: {
+          email: @user.email,
+          user: { password: password, password_confirmation: password }
+        }
+        assert_redirected_to redirect
+      end
+    @user.reload
+    assert @user.authenticated?(:password, 'First1234!')
+    assert_nil @user.reset_digest
+    assert_equal sent_at, @user.reset_sent_at # Still limits reset emails
+  end
+
   test 'password reset silently skipped for unactivated account' do
     unactivated = users(:test_user_not_active)
     post '/en/password_resets',

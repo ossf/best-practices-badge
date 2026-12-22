@@ -213,9 +213,8 @@ class SessionsController < ApplicationController
   end
 
   # Keeps User#nickname in sync with the GitHub username this login's OAuth
-  # payload carries. SessionsHelper#current_user_is_github_owner? trusts
-  # this DB column for real edit authorization
-  # (docs/login-session-18.md step 19); User.create_with_omniauth only
+  # payload carries. We don't use it to decide who can edit
+  # (docs/github-edit-rights.md). User.create_with_omniauth only
   # sets it once, at account creation, so later logins need this to catch
   # a real GitHub username change. Flashes the change so a user whose
   # GitHub username changed is never left wondering why something that
@@ -231,10 +230,8 @@ class SessionsController < ApplicationController
     # docs/login-session-evaluation.md finding #5: `update` validates the
     # whole record, not just :nickname, so it can fail for reasons that
     # have nothing to do with the nickname itself (e.g. some other column
-    # already held invalid data). Check the result: current_user_is_github_owner?
-    # keeps authorizing off the DB column, so a flash claiming the change
-    # took effect when it didn't would be actively misleading, not just
-    # cosmetic.
+    # already held invalid data). Check the result, so we don't flash a claim
+    # that the change took effect when it didn't.
     return log_nickname_update_failure(user) unless user.update(nickname: new_nickname)
     return if old_nickname.blank? # first login after account creation; nothing changed
 

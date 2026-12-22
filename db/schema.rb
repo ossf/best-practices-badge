@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_12_000000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_21_130000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "citext"
   enable_extension "pg_catalog.plpgsql"
@@ -53,8 +53,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_000000) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.string "hashed_random_id", null: false, comment: "HMAC-SHA256 of the raw random token in the browser's cookie; never the raw token itself"
+    t.bigint "user_id", null: false, comment: "The user whose expired session made this stash; only that user can see or consume it"
     t.index ["created_at"], name: "index_pending_resubmissions_on_created_at"
     t.index ["hashed_random_id"], name: "index_pending_resubmissions_on_hashed_random_id", unique: true
+    t.index ["user_id"], name: "index_pending_resubmissions_on_user_id"
   end
 
   create_table "pg_search_documents", id: :serial, force: :cascade do |t|
@@ -576,6 +578,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_000000) do
     t.date "badge_warning_effective_date", comment: "Date when pending criteria changes take effect (i.e., when the badge will be lost)"
     t.integer "loss_send_attempts", default: 0, null: false, comment: "Failed attempts to deliver the pending badge-loss notification; reset to 0 when a loss is newly recorded"
     t.integer "warning_send_attempts", default: 0, null: false, comment: "Failed attempts to deliver the pending badge-warning notification; reset to 0 when a warning is newly recorded"
+    t.bigint "repo_github_account_id", comment: "ID of the GitHub account (user or organization) that had repo_url when we recorded it; 0 if GitHub said there was no such repo"
     t.datetime "last_link_check_at", comment: "Timestamp of most recent automated broken-link check"
     t.text "pending_broken_link_notifications", default: "", null: false, comment: "JSON payload for a broken-link warning awaiting delivery"
     t.integer "broken_link_notification_send_attempts", default: 0, null: false, comment: "Failed attempts to deliver the pending broken-link warning"
@@ -972,6 +975,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_000000) do
   add_foreign_key "additional_rights", "projects"
   add_foreign_key "additional_rights", "users"
   add_foreign_key "login_sessions", "users"
+  add_foreign_key "pending_resubmissions", "users", on_delete: :cascade
   add_foreign_key "projects", "users"
   add_foreign_key "solid_queue_blocked_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
   add_foreign_key "solid_queue_claimed_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade

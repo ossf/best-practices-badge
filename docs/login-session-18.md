@@ -205,6 +205,9 @@ one purpose, so leaking one doesn't cascade into the other.
 
 ## Step 19: `session[:github_name]` grants real edit authorization
 
+**Later update:** we no longer use the nickname to decide who can edit;
+see [github-edit-rights.md](github-edit-rights.md).
+
 ### The problem
 
 `SessionsHelper#current_user_is_github_owner?`
@@ -556,6 +559,12 @@ otherwise authorized for: `PendingResubmissionsController#show`
 renders a plain form requiring an explicit click, and whatever it
 resubmits to still runs its own normal authorization check
 (`can_edit_else_redirect` or equivalent) when that happens.
+
+**Later update:** that "Resume" page was removed
+(login-session-simplify.md Part 2), so this reasoning stopped holding;
+anyone could stash values and have them filled into an owner's own form.
+[login-session-bind-stash.md](login-session-bind-stash.md) closes this
+by binding each stash to the user whose session expired.
 
 ### Implementation notes
 

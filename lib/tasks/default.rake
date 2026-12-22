@@ -1197,6 +1197,50 @@ task production_to_staging: :no_rails do
      'bundle exec rake db:migrate'
 end
 
+# TRUSTED_PROXIES is a static fallback for Fastly's public IP list, used
+# only if fetching TRUSTED_PROXIES_URL fails at boot. Fastly adds ranges
+# now and then, and the app logs "TRUSTED_PROXIES (static) is OUT OF
+# DATE" when the two differ. These tasks run on your machine and use the
+# heroku CLI.
+FASTLY_IP_LIST_URL = 'https://api.fastly.com/public-ip-list'
+HEROKU_APPS = %w[staging-bestpractices production-bestpractices].freeze
+
+# @return [Array<String>] Fastly's current IP ranges (IPv4 and IPv6)
+def fastly_public_ips
+  require 'net/http'
+  require 'json'
+  response = Net::HTTP.get_response(URI(FASTLY_IP_LIST_URL))
+  response.value # Raise unless 2xx
+  json = JSON.parse(response.body)
+  (json['addresses'] + json['ipv6_addresses']).sort
+end
+
+# @return [Array<String>] app's TRUSTED_PROXIES value, as a list
+def heroku_trusted_proxies(app)
+  IO.popen(['heroku', 'config:get', 'TRUSTED_PROXIES', '--app', app], &:read)
+    .split(',').map(&:strip).reject(&:empty?)
+end
+
+desc 'Compare Heroku apps\' TRUSTED_PROXIES with Fastly\'s IP list'
+task :trusted_proxies_check, [:app] => :no_rails do |_t, args|
+  live = fastly_public_ips
+  (args[:app] ? [args[:app]] : HEROKU_APPS).each do |app|
+    static = heroku_trusted_proxies(app)
+    missing = live - static
+    extra = static - live
+    puts "#{app}: #{missing.empty? && extra.empty? ? 'up to date' : 'OUT OF DATE'}"
+    missing.each { |ip| puts "  missing (in Fastly's list): #{ip}" }
+    extra.each { |ip| puts "  extra (not in Fastly's list): #{ip}" }
+  end
+end
+
+desc 'Set a Heroku app\'s TRUSTED_PROXIES to Fastly\'s IP list (restarts it)'
+task :trusted_proxies_update, [:app] => :no_rails do |_t, args|
+  app = args[:app] or abort 'Usage: rake "trusted_proxies_update[APP]"'
+  sh 'heroku', 'config:set', '--app', app,
+     "TRUSTED_PROXIES=#{fastly_public_ips.join(',')}"
+end
+
 # require 'rails/testtask.rb'
 # Rails::TestTask.new('test:features' => 'test:prepare') do |t|
 #   t.pattern = 'test/features/**/*_test.rb'
@@ -1769,6 +1813,30 @@ task 'test:coverage_gaps' => :environment do
 
   puts 'All files have 100% statement coverage.' unless gaps_found
   raise StandardError, 'Has untested production code statements.' if gaps_found
+end
+
+# See docs/github-edit-rights.md. To recheck one project (even if it already
+# has an ID), e.g., project 1234: rake 'fill_github_account_ids[1234]'
+desc 'Record the GitHub account IDs of projects that have none (takes hours)'
+task :fill_github_account_ids, [:project_id] => :environment do |_task, args|
+  Project.fill_github_account_ids(id: args[:project_id]) do |project, new_id|
+    puts "#{project.id} #{project.repo_url}: " \
+         "#{project.repo_github_account_id.inspect} -> #{new_id || 'no answer, unchanged'}"
+  end
+end
+
+# See docs/github-edit-rights.md. Shows how the fill is going.
+desc 'Count projects lacking a GitHub account ID, show the latest fill job'
+task github_account_ids_status: :environment do
+  puts "#{Project.lacking_github_account_id.count} GitHub repo URLs have " \
+       'no recorded GitHub account ID.'
+  job = SolidQueue::Job.where(class_name: 'FillGithubAccountIdsJob').order(:created_at).last
+  if job
+    puts "Latest fill job: #{job.status || 'unknown'}, " \
+         "resumed #{job.arguments['resumptions'] || 0} times, created #{job.created_at}"
+  else
+    puts 'Latest fill job: none'
+  end
 end
 
 # List purgeable users (never-activated local accounts older than

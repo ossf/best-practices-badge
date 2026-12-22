@@ -25,7 +25,7 @@ class UsersManipulateProjectTest < ActionDispatch::IntegrationTest
 
     repo_url = 'https://github.com/ossf/best-practices-badge'
 
-    VCR.use_cassette('users_manipulate_test') do
+    VCR.use_cassette('users_manipulate_test', allow_playback_repeats: true) do
       post '/en/projects', params: {
         'project[homepage_url]' => repo_url,
         'project[repo_url]' => repo_url
@@ -124,7 +124,7 @@ class UsersManipulateProjectTest < ActionDispatch::IntegrationTest
 
     repo_url = 'https://github.com/assimilation/assimilation-official'
 
-    VCR.use_cassette('assimilation-official') do
+    VCR.use_cassette('assimilation-official', allow_playback_repeats: true) do
       post '/en/projects', params: {
         'project[homepage_url]' => repo_url,
         'project[repo_url]' => repo_url

@@ -501,6 +501,20 @@ class UserTest < ActiveSupport::TestCase
     assert User.exists?(u.id)
   end
 
+  # Hardening: however the password changes (by a reset link or in the
+  # account settings), an outstanding reset link stops working.
+  test 'changing the password invalidates password reset links' do
+    user = users(:test_user)
+    user.create_reset_digest
+    token = user.reset_token
+    sent_at = user.reload.reset_sent_at
+    user.update!(name: 'New name')
+    assert user.authenticated?(:reset, token) # Other changes keep it
+    user.update!(password: 'New1234!', password_confirmation: 'New1234!')
+    assert_not user.reload.authenticated?(:reset, token)
+    assert_equal sent_at, user.reset_sent_at # Still limits reset emails
+  end
+
   private
 
   # update_columns would encrypt the ciphertext again under the current keys.

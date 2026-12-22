@@ -29,7 +29,8 @@
                 <li><%= link_to Icon[:'fa-list'] + t(:users, scope: :layouts), users_path %></li>
               <% end %>
               <li>
-                <%= link_to Icon[:'fa-sign-out-alt'] + t(:logout_html, scope: :layouts), logout_path, method: "delete" %>
+                <%# A form, not link_to ... method: "delete", which needs JavaScript %>
+                <%= button_to Icon[:'fa-sign-out-alt'] + t(:logout_html, scope: :layouts), logout_path, method: :delete %>
               </li>
             </ul>
           </li>

@@ -9,6 +9,7 @@ require 'test_helper'
 class PendingResubmissionModelTest < ActiveSupport::TestCase
   def build_pending(created_at:)
     pending = PendingResubmission.stash_for(
+      user_id: users(:test_user).id,
       resubmit_path: '/en/projects/1',
       resubmit_method: 'PATCH',
       params_json: { 'project[name]' => 'x' }.to_json,
@@ -20,9 +21,10 @@ class PendingResubmissionModelTest < ActiveSupport::TestCase
 
   test 'find_by_token round-trips a stashed row and rejects a blank token' do
     pending = build_pending(created_at: Time.now.utc)
-    assert_equal pending, PendingResubmission.find_by_token(pending.raw_token)
-    assert_nil PendingResubmission.find_by_token(nil)
-    assert_nil PendingResubmission.find_by_token('')
+    user_id = users(:test_user).id
+    assert_equal pending, PendingResubmission.find_by_token(pending.raw_token, user_id: user_id)
+    assert_nil PendingResubmission.find_by_token(nil, user_id: user_id)
+    assert_nil PendingResubmission.find_by_token('', user_id: user_id)
   end
 
   # docs/login-session-evaluation.md finding #4: purge_stale, not #show, is what eventually

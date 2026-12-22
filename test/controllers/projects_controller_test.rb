@@ -296,7 +296,7 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_includes @response.body, 'Badge series'
     # Exactly one form (unified), one set of radio buttons
-    assert_select 'form', count: 1
+    assert_select 'form:not(.button_to)', count: 1 # besides Logout's
     assert_select 'input[type=radio][name=starting_section][value=passing]',
                   count: 1
     assert_select 'input[type=radio][name=starting_section][value=baseline-1]',
@@ -308,7 +308,7 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     get '/en/projects/new'
     assert_response :success
     assert_select 'select#github_repo_selector', count: 0
-    assert_select 'form', count: 1
+    assert_select 'form:not(.button_to)', count: 1 # besides Logout's
   end
 
   test 'github user with stale token sees reconnect link' do
@@ -975,10 +975,11 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
   # plain GET (to preserve return_to), and a GET request's query string
   # can populate params[:project] the same as a PATCH body would
   # (?project[name]=x). Without an explicit request.patch? check, that
-  # would let anyone anonymously create a PendingResubmission row for
-  # free from a mere link click, exactly what this design otherwise
-  # avoids (docs/login-session-implementation.md section 15).
+  # would let a link click create a PendingResubmission row, exactly what
+  # this design otherwise avoids (docs/login-session-implementation.md
+  # section 15).
   test 'GET edit with a project query param does not stash anything' do
+    log_in_then_expire_session(@user)
     assert_no_difference 'PendingResubmission.count' do
       get "/en/projects/#{@project.id}/passing/edit", params: {
         project: { name: 'Attacker Controlled Text' }
@@ -988,7 +989,7 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
 
   # Negative test
   test 'should fail to update project if not logged in' do
-    # NOTE: no log_in_as
+    log_in_then_expire_session(@user)
     old_name = @project.name
     new_name = old_name + '_updated'
     # Run patch (the point of the test), which invokes the 'update' method.
@@ -1597,6 +1598,119 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     }
     @project_two.reload
     assert_equal @project_two.repo_url, new_repo_url
+  end
+
+  # Set repo_url_updated_at so the REPO_URL_CHANGE_DELAY has definitely not
+  # expired, which forces the GitHub-confirmed-move path to decide.
+  def set_recent_repo_url_update!
+    @project_two.update_column(:repo_url_updated_at, 1.day.ago)
+  end
+
+  test 'allows repo_url change within delay when GitHub confirms the repo moved' do
+    log_in_as(@user2, password: 'password1')
+    set_recent_repo_url_update! # Delay has NOT expired
+    # The maintainer renamed or transferred the repo, so GitHub redirects
+    # its old path, and both paths have the same permanent repo id.
+    stub_request(:get, 'https://api.github.com/repos/bestpracticestest/test-repo')
+      .to_return(status: 301, headers: {
+                   'Location' => 'https://api.github.com/repos/newowner/newname'
+                 })
+    stub_github_repo_api('newowner/newname', id: 4242)
+    new_repo_url = 'https://github.com/newowner/newname.git' # Also test .git
+    patch "/en/projects/#{@project_two.id}", params: { # Invokes "update"
+      project: { repo_url: new_repo_url }
+    }
+    @project_two.reload
+    assert_equal new_repo_url, @project_two.repo_url
+  end
+
+  test 'should not change repo_url within delay when GitHub says different repos' do
+    log_in_as(@user2, password: 'password1')
+    set_recent_repo_url_update! # Delay has NOT expired
+    # Same repo *name*, but GitHub reports different permanent ids, so this
+    # is a different repo; the stolen-valor delay must still block it.
+    stub_github_repo_api('bestpracticestest/test-repo', id: 4242)
+    stub_github_repo_api('bestpracticestest/other-repo', id: 4343)
+    new_repo_url = 'https://github.com/bestpracticestest/other-repo'
+    patch "/en/projects/#{@project_two.id}", params: { # Invokes "update"
+      project: { repo_url: new_repo_url }
+    }
+    assert_not_empty flash
+    @project_two.reload
+    assert_equal 'https://github.com/bestpracticestest/test-repo',
+                 @project_two.repo_url
+  end
+
+  test 'should not change repo_url within delay when GitHub check errors' do
+    log_in_as(@user2, password: 'password1')
+    set_recent_repo_url_update! # Delay has NOT expired
+    old_repo_url = @project_two.repo_url
+    stub_github_repo_api('newowner/newname', id: 4242)
+    # If the old repo is gone, or GitHub doesn't answer, we can't confirm a
+    # move, so the delay must stay in force (and we must not crash).
+    stub_github_repo_api('bestpracticestest/test-repo', id: 4242, status: 404)
+      .then.to_timeout
+    2.times do
+      patch "/en/projects/#{@project_two.id}", params: { # Invokes "update"
+        project: { repo_url: 'https://github.com/newowner/newname' }
+      }
+      assert_not_empty flash
+      assert_equal old_repo_url, @project_two.reload.repo_url
+    end
+    # Once the delay has passed, the change is allowed without asking GitHub
+    # about the old repo.
+    WebMock.reset_executed_requests!
+    @project_two.update_column(:repo_url_updated_at, 1.year.ago)
+    patch "/en/projects/#{@project_two.id}", params: {
+      project: { repo_url: 'https://github.com/newowner/newname' }
+    }
+    assert_equal 'https://github.com/newowner/newname', @project_two.reload.repo_url
+    assert_not_requested :get, 'https://api.github.com/repos/bestpracticestest/test-repo'
+  end
+
+  # docs/github-edit-rights.md: recording the ID at any other time would
+  # give edit rights to someone who took over an old GitHub name.
+  test 'records GitHub account ID only when repo_url really changes' do
+    log_in_as(@user2, password: 'password1')
+    @project_two.update_columns(repo_github_account_id: 111)
+    stub_github_repo_api('bestpracticestest/test-repo', account_id: 222)
+    stub_github_repo_api('newowner/newname', account_id: 222)
+    path = "/en/projects/#{@project_two.id}"
+
+    patch path, params: { project: { name: 'New name' } }
+    patch path, params: { project: { repo_url: "#{@project_two.repo_url}/" } }
+    # Users can't set the ID directly
+    patch path, params: { project: { name: 'Newer', repo_github_account_id: 5 } }
+    @project_two.reload
+    assert_equal 'Newer', @project_two.name
+    assert_equal 'https://github.com/bestpracticestest/test-repo/', @project_two.repo_url
+    assert_equal 111, @project_two.repo_github_account_id
+
+    @project_two.update_columns(repo_url_updated_at: nil)
+    patch path, params: { project: { repo_url: 'https://github.com/newowner/newname' } }
+    assert_equal 222, @project_two.reload.repo_github_account_id
+
+    # If GitHub doesn't answer, don't keep the previous URL's ID.
+    @project_two.update_columns(repo_url_updated_at: nil)
+    stub_github_repo_api('newowner/other', status: 503)
+    patch path, params: { project: { repo_url: 'https://github.com/newowner/other' } }
+    @project_two.reload
+    assert_equal 'https://github.com/newowner/other', @project_two.repo_url
+    assert_nil @project_two.repo_github_account_id
+  end
+
+  test 'records GitHub account ID when creating a project' do
+    log_in_as(@user)
+    stub_github_repo_api('newowner/newname', account_id: 222)
+    post '/en/projects', params: {
+      project: {
+        name: 'x', homepage_url: 'https://example.com',
+        repo_url: 'https://github.com/newowner/newname'
+      }
+    }
+    assert_equal 222, Project.find_by(
+      repo_url: 'https://github.com/newowner/newname'
+    ).repo_github_account_id
   end
 
   test 'should redirect with empty query params removed' do
@@ -3105,6 +3219,23 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert_equal CriterionStatus::UNMET, @project.contribution_status
     divergent = controller.instance_variable_get(:@divergent_fields) || {}
     assert_not divergent.key?(:contribution_status)
+  end
+
+  # An owner must be able to tell a link's proposals from their own answers.
+  test 'a link can propose only highlighted changes, and never the URLs' do
+    @project.update_columns(passing_saved: true, # skip first-edit automation
+                            static_analysis_status: CriterionStatus::UNMET)
+    log_in_as(@user)
+    planted = 'https://example.com/planted'
+    get "/en/projects/#{@project.id}/passing/edit", params: {
+      description: planted, static_analysis_status: 'Met',
+      repo_url: planted, homepage_url: planted, overrides: '*'
+    }
+    assert_select '.highlight-overridden #project_description', text: planted
+    assert_select '.highlight-overridden ' \
+                  "input[name='project[static_analysis_status]'][value=Met][checked]"
+    assert_select '#project_repo_url[value=?]', @project.repo_url
+    assert_select '#project_homepage_url[value=?]', @project.homepage_url
   end
 
   test 'apply_query_string_automation: overrides=* forces real-value field as orange' do
