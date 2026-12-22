@@ -4766,7 +4766,10 @@ If unspecified they have the default values specified in
 
 - req/ip
 - logins/ip
-- logins/email
+- logins/email, keyed on the email. rack-attack's default key normalizer
+  strips and downcases every throttle key, so all case variants of an
+  email share one count, matching login (which also ignores case). Our
+  tests check it still does.
 - signup/ip
 - nonbadge_req/ip, a stricter limit for every request *except*
   badge images. Badge images of every series (`/projects/N/badge` and
