@@ -1420,8 +1420,8 @@ question to answer before building it.
 
 * The bulk recalculation now purges each project it changed, rather than
   issuing one `FastlyRails.purge_all`. Section 11.2.1's "severe
-  regression" argument was rewritten accordingly; the remaining reason
-  for its `skip_callbacks` guard is duplication.
+  regression" argument was rewritten accordingly. It writes with SQL, so
+  the proposed callback wouldn't fire there at all.
 * `ProjectsController.send_reminders` used to write `last_reminder_at`
   and save without purging, leaving a stale cached `show_json` for up to
   ten days. That was the one real gap a naive callback would have
@@ -1462,9 +1462,10 @@ reusing the existing `record_key` and `PurgeCdnProjectJob`:
 ```ruby
 # Purge this project's cached CDN resources (badge, JSON, and the anonymous
 # show HTML -- all tagged with record_key) whenever the project changes by
-# ANY path, not just controller edits. Skipped during bulk recalculation,
-# which purges the projects it changes itself (update_all_badge_percentages).
-after_commit :enqueue_cdn_purge, on: %i[update destroy], unless: :skip_callbacks
+# ANY path, not just controller edits. Bulk recalculation
+# (update_all_badge_percentages) writes with SQL, so this never fires there;
+# it purges the projects it changes itself.
+after_commit :enqueue_cdn_purge, on: %i[update destroy]
 
 private
 
@@ -1481,19 +1482,14 @@ end
 The implementation details that make this correct (a naive callback is *worse*
 than today without them):
 
-1. **Gate on `skip_callbacks`.**
-   `update_all_badge_percentages` sets the `cattr_accessor :skip_callbacks`
-   true, saves 10,000+ projects, and purges each one it actually changed.
-   Without `unless: :skip_callbacks`, the callback would fire on those same
-   commits and purge each changed project a second time. The flag is still
-   true during each in-loop commit, so the guard suppresses it correctly.
-
-   This item used to warn that the callback would replace a single
-   `purge_all` with 20,000+ individual jobs, calling that a severe
-   regression. That is no longer the comparison: the recalculation now
-   does the per-project purging itself, deliberately, and only for rows
-   it changed. The remaining reason for the guard is duplication, which
-   is wasteful rather than dangerous.
+1. **Keep bulk writes out of the callback.**
+   `update_all_badge_percentages` goes through 10,000+ projects and purges
+   each one it actually changed. It writes with SQL
+   (`write_bookkeeping_columns`), not `save`, so the callback doesn't fire
+   there and doesn't purge those projects a second time. An earlier
+   version of this proposal relied on a process-wide `skip_callbacks` flag
+   instead; we removed that flag, since it did nothing (nothing in the loop
+   saves) and a flag shared by every thread is a hazard.
 2. **Use `after_commit`, not `after_save`.** Purge only after the data is
    durably committed; purging inside the transaction lets a concurrent anonymous
    read re-populate the cache with pre-commit (or about-to-roll-back) content.
@@ -1530,10 +1526,10 @@ than today without them):
 
 **Cons**
 
-* **A new global invariant with a sharp edge.** The correctness of the
-  high-volume bulk path now depends on the `skip_callbacks` guard. If a future
-  refactor introduces another bulk write without that flag, it could trigger a
-  purge storm. (Mitigated by a test; see Section 11.4.)
+* **A new invariant with a sharp edge.** The high-volume bulk path must keep
+  writing with SQL rather than `save`. If a future refactor makes a bulk
+  path save each project, it could trigger a purge storm. (Mitigated by a
+  test; see Section 11.5.)
 * **More purges overall.** Every update — including ones that touch only
   non-displayed bookkeeping columns — now enqueues two purge jobs. Negligible
   given the read/write ratio, but non-zero load on the job queue and Fastly API.
@@ -1560,7 +1556,7 @@ should be acknowledged rather than silently assumed handled.
   `assert_enqueued_with(job: PurgeCdnProjectJob, args: [project.record_key])`
   after `project.update!(name: 'x')`.
 * Assert the **bulk path does not** enqueue a *second* purge per project
-  (guarding the `skip_callbacks` pitfall in 11.2.1). The bulk path already
+  (guarding the pitfall in 11.2, item 1). The bulk path already
   enqueues `PurgeCdnProjectJob` twice for each project it changed, now and
   again after a delay, so the assertion is about that count not growing,
   not about it being zero. `test/integration/recalc_test.rb` covers the

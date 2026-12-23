@@ -32,4 +32,10 @@ Rails.application.config.after_initialize do
   # Trigger computation of navigation sections dropdown data
   # (See ApplicationHelper.project_nav_sections)
   ApplicationHelper.project_nav_sections
+  # Fill these class-level caches now too, so request threads only read
+  # them. Each is also published frozen, so it can't be half-built or
+  # changed later even if something fills it after boot.
+  Criteria.keys
+  Badge.all
+  Badge.badge_widths
 end
