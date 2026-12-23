@@ -1826,6 +1826,7 @@ task daily: :environment do
   puts "Purged #{User.purge_unactivated_accounts} never-activated account(s)."
   puts "Purged #{LoginSession.purge_stale} stale login session(s)."
   puts "Purged #{PendingResubmission.purge_stale} stale pending resubmission(s)."
+  puts 'Retried the failed GitHub account ID fill.' if FillGithubAccountIdsJob.retry_if_failed
   day_for_monthly = (ENV['BADGEAPP_DAY_FOR_MONTHLY'] || '5').to_i
   Rake::Task['monthly'].invoke if Time.now.utc.day == day_for_monthly
 end
@@ -1845,7 +1846,7 @@ desc 'Count projects lacking a GitHub account ID, show the latest fill job'
 task github_account_ids_status: :environment do
   puts "#{Project.lacking_github_account_id.count} GitHub repo URLs have " \
        'no recorded GitHub account ID.'
-  job = SolidQueue::Job.where(class_name: 'FillGithubAccountIdsJob').order(:created_at).last
+  job = FillGithubAccountIdsJob.latest
   if job
     puts "Latest fill job: #{job.status || 'unknown'}, " \
          "resumed #{job.arguments['resumptions'] || 0} times, created #{job.created_at}"

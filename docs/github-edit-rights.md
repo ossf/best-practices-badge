@@ -161,10 +161,13 @@ shows which entries still need an ID, so it just continues with those.
 Only the entries GitHub didn't answer for get asked again. Stopping can
 take a few seconds, so in production we give solid_queue's workers 15
 seconds to stop (`shutdown_timeout`), not the default 5.
+A killed worker (e.g., one using too much memory) can't requeue the job,
+so solid_queue marks it failed. That happens often, so `rake daily`
+retries it if it failed.
 
 You can also run `rake fill_github_account_ids`, which does the same in
-one go and prints what it does. Use it if the job stopped early (e.g., a
-dyno was killed), or to retry entries that GitHub didn't answer for.
+one go and prints what it does. Use it to retry entries that GitHub
+didn't answer for.
 
 This records whichever GitHub account has the repository *now*. We can't
 detect a name that changed hands before then. So after the first fill,
@@ -213,7 +216,7 @@ in non-enforcing mode only if the environment variable
 3. Check on the fill now and then with
    `heroku run rake github_account_ids_status -a APP`. It prints how many
    GitHub repo URLs have no recorded ID, and the latest fill job's status.
-   If that job failed, finish with `rake fill_github_account_ids`.
+   If that job failed, `rake daily` retries it.
 4. When the fill is done (the count stops dropping, leaving only entries
    GitHub didn't answer for), remove the variable. The app restarts and starts
    enforcing; there's no need to deploy again.
