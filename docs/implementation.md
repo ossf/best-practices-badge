@@ -63,6 +63,30 @@ The application is configured by various environment variables:
   advance-warning emails to send per "rake reminders" run.
   These warn owners that their badge will be lost when updated criteria
   take effect. See docs/baseline_update.md for the full workflow.
+* BADGEAPP_MAX_BROKEN_LINK_NOTIFICATIONS and the BADGEAPP_*LINK*
+  settings below control broken-link checking. See
+  docs/broken_link_checking_plan.md, which explains them; the letter in
+  parentheses is each one's name there.
+* BADGEAPP_MAX_BROKEN_LINK_NOTIFICATIONS (default 10): Maximum number
+  of broken-link warning emails to send in one batch run.
+* BADGEAPP_MAX_LINK_CHECKS (default 50): Maximum number of projects
+  whose links the rotation checks per "rake check_broken_links" run.
+* BADGEAPP_MAX_LINK_RECHECKS (default 20): Maximum number of projects
+  with due re-checks per run, in addition to the rotation.
+* BADGEAPP_LINK_RECHECK_DAYS (R, default 3): Days between re-checks
+  of a failing URL.
+* BADGEAPP_LINK_CONFIRM_FAILURES (K, default 3) and
+  BADGEAPP_LINK_CONFIRM_DAYS (D, default 6): A URL is Confirmed broken
+  (and the owner warned) after at least K failures over at least D days.
+* BADGEAPP_BROKEN_LINK_GRACE_DAYS (G, default 14): Days after
+  confirmation before a still-failing URL is marked broken.
+* BADGEAPP_LINK_STALE_DAYS (S, default 30): Days without a counted
+  failure before an entry expires; also how often a broken homepage or
+  repository URL is re-checked.
+* BADGEAPP_LINK_ABORT_MIN_URLS (M, default 20) and
+  BADGEAPP_LINK_ABORT_PERCENT (X, default 50): A run changes nothing if
+  at least M URLs without earlier failures were checked and more than
+  X percent of them failed.
 * LOST_PASSING_REMINDER (default 30): Minimum number of days since
   last lost a badge before sending reminder
 * LAST_UPDATED_REMINDER (default 30): Minimum number of days
@@ -86,8 +110,8 @@ The application is configured by various environment variables:
 * BADGEAPP_FROM: Email address to send email from.
 * BADGEAPP_REPORT_LOG_EMAIL: Email address (normally a mailing list)
   that receives internal log reports: badge status changes, project
-  deletions, and reminder summaries. If unset or blank, we don't send
-  these reports. If it's a list, make sure the BADGEAPP_FROM address can
+  deletions, reminder summaries, and broken-link summaries. If unset or
+  blank, we don't send these reports. If it's a list, make sure the BADGEAPP_FROM address can
   post without confirmation or moderation, since the app can't currently
   receive email. We read this once at startup; restart to change it
   (Heroku restarts automatically when you change config).

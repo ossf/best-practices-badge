@@ -1,0 +1,13 @@
+<%= t 'report_mailer.broken_links_body_text',
+      project_name: @project.name,
+      project_info_url: @project_info_url %>
+
+<% @links.each do |url, entry| %>
+* <%= t 'report_mailer.broken_link_item', url: url,
+        first_failed_on: entry[:first_failed_on].iso8601,
+        deadline: LinkFailureState.deadline(entry).iso8601 %>
+<% end %>
+
+<%= t 'report_mailer.broken_links_after_text' %>
+
+<%= t 'report_mailer.ending' %>

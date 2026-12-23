@@ -5,6 +5,7 @@
 # SPDX-License-Identifier: MIT
 
 require 'test_helper'
+require 'minitest/mock'
 require 'ostruct'
 
 # rubocop:disable-next Metrics/ClassLength
@@ -1399,6 +1400,39 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert_equal 'Project was successfully deleted.', flash['success']
     assert_redirected_to projects_path
     assert_equal num + 1, ActionMailer::Base.deliveries.size
+  end
+
+  test 'a failing link after a save shows a warning, and nothing else' do
+    stub_link_check_dns
+    broken_url = 'https://www.example.org/broken'
+    stub_request(:get, /www\.example\.org/).to_return(status: 200)
+    stub_request(:get, broken_url).to_return(status: 404)
+    log_in_as(@project.user)
+    assert_no_emails do
+      patch "/en/projects/#{@project.id}", params: {
+        project: { contribution_justification: "See #{broken_url}" }
+      }
+    end
+    assert_redirected_to project_section_path(assigns(:project), 'passing')
+    assert_includes flash[:warning], broken_url
+    @project.reload
+    assert_equal "See #{broken_url}", @project.contribution_justification
+    assert_nil @project.pending_findings
+  end
+
+  test 'a failing post-save link check does not fail the save' do
+    log_in_as(@project.user)
+    new_name = @project.name + '_linkcheck-failed'
+    # Make the link checker blow up; the user's edits, already persisted
+    # before the check runs, must survive.
+    LinkChecker.stub(:new, ->(*) { raise StandardError, 'boom' }) do
+      patch "/en/projects/#{@project.id}", params: {
+        project: { name: new_name, homepage_url: 'https://example.org/linkcheck' }
+      }
+    end
+    assert_redirected_to project_section_path(assigns(:project), 'passing')
+    @project.reload
+    assert_equal new_name, @project.name
   end
 
   test 'should NOT destroy own project if rationale too short' do

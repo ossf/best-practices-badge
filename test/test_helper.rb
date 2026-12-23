@@ -149,6 +149,15 @@ module ActiveSupport
     self.use_transactional_tests = true
     fixtures :all
 
+    # WebMock stubs HTTP, but ssrf_filter resolves DNS before reaching it.
+    # Keep link tests independent of public DNS availability and cached failures.
+    # @param hostnames [Array<String>] more hosts to stub, beyond the usual
+    def stub_link_check_dns(*hostnames)
+      (%w[www.example.org public.example.org] + hostnames).each do |hostname|
+        Rails.cache.write("dns:#{hostname}", ['93.184.216.34'])
+      end
+    end
+
     # Enable process-based parallelization for faster test execution.
     # System tests are run separately (see rake test:optimized) due to
     # fixed port binding in Capybara.
@@ -184,6 +193,7 @@ module ActiveSupport
     def teardown
       # rubocop:disable-next Rails/I18nLocaleAssignment
       I18n.locale = @original_locale
+      super # webmock/minitest resets its stubs here; without this they leak
     end
 
     def configure_omniauth_mock(cassette = 'github_login')
