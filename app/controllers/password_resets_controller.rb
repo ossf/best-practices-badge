@@ -9,6 +9,10 @@ class PasswordResetsController < ApplicationController
   before_action :require_valid_user, only: %i[edit update]
   before_action :require_unexpired_reset, only: %i[edit update]
 
+  # Counter abuse of password reset requests.
+  rate_limit_create 'ip', env: 'RATE_PASSWORD_RESET_IP', limit: 10,
+                          period: 60.seconds
+
   def new; end
 
   def edit; end

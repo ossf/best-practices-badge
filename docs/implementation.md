@@ -168,17 +168,20 @@ The application is configured by various environment variables:
 * RATE_details - a rate limit setting.  Rate limits provide an automated
   partial countermeasure against denial-of-service and
   password-guessing attacks.
-  These are implemented by Rack::Attack and have two parts, a
+  Each has two parts, a
   "LIMIT" (maximum count) and a "PERIOD" (length of period of time,
   in seconds, where that limit is not to be exceeded).
-  If unspecified they have the default values specified in
-  config/initializers/rack_attack.rb.  These settings are
+  If unspecified they have the default values specified in the code:
+  req/ip in config/initializers/rack_attack.rb (Rack::Attack), and the
+  others in their controllers (via `rate_limit_create`).  These settings are
   (where "IP" or "ip" means "client IP address", and "req" means "requests"):
 
     - req/ip: RATE_REQ_IP_LIMIT, RATE_REQ_IP_PERIOD
     - logins/ip: RATE_LOGINS_IP_LIMIT, RATE_LOGINS_IP_PERIOD
     - logins/email: RATE_LOGINS_EMAIL_LIMIT, RATE_LOGINS_EMAIL_PERIOD
     - signup/ip: RATE_SIGNUP_IP_LIMIT, RATE_SIGNUP_IP_PERIOD
+    - password_resets/ip: RATE_PASSWORD_RESET_IP_LIMIT,
+      RATE_PASSWORD_RESET_IP_PERIOD
 * FAIL2BAN_details - fail2ban settings (where repeated failures can lead
   to a temporary ban).  This blocks an IP address that is
   repeatedly making suspicious requests.

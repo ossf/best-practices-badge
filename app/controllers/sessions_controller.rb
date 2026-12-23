@@ -26,6 +26,13 @@ class SessionsController < ApplicationController
   # would be unreliable exactly when it matters.
   skip_before_action :redir_missing_locale, only: %i[create failure]
 
+  # Counter password guessing. The per-email limit stops a guesser who
+  # uses many IP addresses against one account. A malicious user could use
+  # it to block another user's logins briefly; we accept that.
+  rate_limit_create 'ip', env: 'RATE_LOGINS_IP', limit: 20, period: 20.seconds
+  rate_limit_create 'email', env: 'RATE_LOGINS_EMAIL', limit: 5,
+                             period: 20.seconds, by: :login_email_key
+
   # Display login form or redirect if already logged in.
   # Supports `GET /login`.
   # @return [void]
@@ -109,6 +116,16 @@ class SessionsController < ApplicationController
   end
 
   private
+
+  # Key for the per-email login rate limit. Login ignores the email's case
+  # and surrounding space, so the count must too; otherwise each variant
+  # would get its own allowance. A crafted request (e.g., "session[]=x")
+  # can make the email a non-String; we don't count those by email.
+  # @return [String, nil] the normalized email, or nil if there isn't one
+  def login_email_key
+    email = hash_param(:session)[:email]
+    email.strip.downcase if email.is_a?(String)
+  end
 
   # Performs post-login setup for authenticated users.
   # Records login time, displays welcome message, and redirects appropriately.

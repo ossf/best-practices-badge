@@ -430,7 +430,46 @@ class ApplicationController < ActionController::Base
   # so no allocation occurs on the malformed-input path either.
   EMPTY_PARAMS = ActionController::Parameters.new.freeze
 
+  # Rate-limits this controller's create action (e.g., login attempts).
+  # We do this in the controller, not in Rack::Attack, because Rack::Attack
+  # only sees the path, and several paths route here (e.g., "/en/login",
+  # "/en/login.html", and "/en//login"); matching path text missed some,
+  # letting attackers bypass the limit. Counts are kept in Rails.cache,
+  # the same store Rack::Attack uses.
+  # Like Rack::Attack's throttles, these only apply in production.
+  # @param name [String] distinguishes several limits on one action
+  # @param env [String] prefix of the env vars ENV_LIMIT and ENV_PERIOD
+  #   (in seconds) that override the defaults
+  # @param limit [Integer] default maximum number of requests per period
+  # @param period [ActiveSupport::Duration] default period
+  # @param by [Symbol] method returning the key to count by;
+  #   a blank key means "don't count this request"
+  # @return [void]
+  def self.rate_limit_create(name, env:, limit:, period:, by: :client_ip)
+    rate_limit to: (ENV["#{env}_LIMIT"] || limit).to_i,
+               within: (ENV["#{env}_PERIOD"] || period).to_i.seconds,
+               name: name, by: by, with: :render_rate_limited, only: :create,
+               if: -> { self.class.rate_limits_enabled? && __send__(by).present? }
+  end
+
+  # Whether rate_limit_create's limits apply. A method so tests can stub it.
+  # @return [Boolean] true in production
+  def self.rate_limits_enabled?
+    Rails.env.production?
+  end
+
   private
+
+  # @return [String] the client IP address, as our rate limits see it
+  def client_ip
+    ClientIp.extract(request)
+  end
+
+  # Responds to a request refused by rate_limit_create.
+  # @return [void]
+  def render_rate_limited
+    render plain: t('rate_limited'), status: :too_many_requests
+  end
 
   # Handles a failed CSRF check (rescue_from ActionController::
   # InvalidAuthenticityToken, declared near protect_from_forgery above).

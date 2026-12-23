@@ -18,6 +18,9 @@ class UsersController < ApplicationController
   before_action :enable_maximum_privacy_headers
   include SessionsHelper
 
+  # Counter automated account creation (signup).
+  rate_limit_create 'ip', env: 'RATE_SIGNUP_IP', limit: 20, period: 10.seconds
+
   # These are the permitted parameters in compute_user_params.
   PERMITTED_PARAMS = %i[
     name email password password_confirmation
