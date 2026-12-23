@@ -160,4 +160,13 @@ class CriteriaTest < ActiveSupport::TestCase
   test 'No nil values in Criteria.for_js' do
     assert_equal '', key_with_nil_value(Criteria.for_js)
   end
+
+  test 'criteria caches are filled at boot and frozen' do
+    # Threads share these; see config/initializers/zzz_eager_load_helpers.rb
+    %i[@criteria @criteria_levels @active].each do |name|
+      assert Criteria.instance_variable_get(name).frozen?, name
+    end
+    assert Criteria['0'].frozen?
+    assert Criteria.active('0').frozen?
+  end
 end

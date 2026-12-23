@@ -43,9 +43,7 @@ class Criteria
     # @return [Array<Criteria>] array of active criteria for the level
     def active(level)
       instantiate if @criteria.blank?
-      @active ||= {}
-      @active[level] ||=
-        @criteria[level].values.reject { |c| c.future? || c.obsolete? }
+      @active[level]
     end
 
     # Returns all unique criteria names across all levels.
@@ -85,19 +83,19 @@ class Criteria
       @criteria_levels[criterion]
     end
 
-    # Creates class instances from CriteriaHash on first use.
-    # Populates @criteria and @criteria_levels class variables.
+    # Creates class instances from CriteriaHash on first use (and after
+    # reload! in the Rails console), filling @criteria, @criteria_levels,
+    # and @active. Puma's threads share these, so we build them in local
+    # variables and then publish them, frozen, so no thread can see them
+    # half-built or change them. @criteria goes last, since the other
+    # methods check it to decide whether to call this.
+    # See config/initializers/zzz_eager_load_helpers.rb.
     # @return [void]
     def instantiate
-      # Creates class instances on first use and after reload! in rails console
-      CriteriaHash.each do |level, level_hash|
-        level_hash.each do |criterion|
-          name = criterion.first.to_sym
-          ((@criteria ||= {})[level] ||= {})[name] =
-            new({ name: name, level: level }.merge(criterion[1]))
-          ((@criteria_levels ||= {})[name] ||= []).append(level)
-        end
-      end
+      criteria, criteria_levels = build_criteria
+      @criteria_levels = criteria_levels.transform_values(&:freeze).freeze
+      @active = criteria.transform_values { |by_name| active_only(by_name) }.freeze
+      @criteria = criteria.transform_values(&:freeze).freeze
     end
 
     # Returns all level keys defined in the criteria.
@@ -156,6 +154,31 @@ class Criteria
 
       nested = backend.nested_hash(locale, path)
       nested ? nested.keys.sort : []
+    end
+
+    private
+
+    # Builds (without publishing) the criteria from CriteriaHash.
+    # @return [Array(Hash, Hash)] criteria by level and then name, and
+    #   the levels of each criterion name
+    def build_criteria
+      criteria = {}
+      criteria_levels = {}
+      CriteriaHash.each do |level, level_hash|
+        level_hash.each do |criterion|
+          name = criterion.first.to_sym
+          (criteria[level] ||= {})[name] =
+            new({ name: name, level: level }.merge(criterion[1]))
+          (criteria_levels[name] ||= []).append(level)
+        end
+      end
+      [criteria, criteria_levels]
+    end
+
+    # @param by_name [Hash{Symbol => Criteria}] one level's criteria
+    # @return [Array<Criteria>] frozen list of those neither future nor obsolete
+    def active_only(by_name)
+      by_name.values.reject { |c| c.future? || c.obsolete? }.freeze
     end
   end
 

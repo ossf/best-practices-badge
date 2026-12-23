@@ -119,4 +119,11 @@ class BadgeTest < ActiveSupport::TestCase
     result = Badge.send(:read_svg_file, 'nonexistent-badge-level')
     assert_equal '', result
   end
+
+  test 'badges are shared, filled at boot, and frozen' do
+    # Threads share these; see config/initializers/zzz_eager_load_helpers.rb
+    assert Badge.instance_variable_get(:@badges).frozen?
+    assert_same Badge['passing'], Badge['passing']
+    assert_equal 206, Badge.all.length
+  end
 end

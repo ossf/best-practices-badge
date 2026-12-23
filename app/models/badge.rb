@@ -51,32 +51,20 @@ class Badge
       @badge_widths ||= build_badge_widths
     end
 
-    # Creates and caches Badge instances for the given level.
+    # Returns the cached Badge instance for the given level.
     # @param level [String, Integer] the badge level (percentage 0-99 or level name)
     # @return [Badge] the badge instance for the specified level
     # @raise [ArgumentError] if level is not valid
     def [](level)
       raise ArgumentError unless valid?(level)
 
-      @badges ||= {}
-      @badges[level] ||= new(level)
+      badges[level]
     end
 
     # Returns all badge instances for all acceptable levels.
-    # Creates badges if they don't exist yet.
     # @return [Array<Badge>] array of all badge instances
     def all
-      # 100 percentages + 3 metal + 3 baseline levels + 100 baseline percentages = 206
-      create_all unless @badges&.length == 206
-      ACCEPTABLE_INPUTS.map { |level| self[level] }
-    end
-
-    # Creates badge instances for all acceptable levels.
-    # Initializes the internal badges cache.
-    # @return [void]
-    def create_all
-      @badges = {}
-      ACCEPTABLE_INPUTS.each { |level| @badges[level] = new(level) }
+      badges.values
     end
 
     # Iterates over all badge instances.
@@ -129,6 +117,15 @@ class Badge
     end
 
     private
+
+    # Returns every Badge, keyed by level, creating them all on first use.
+    # Puma's threads share this, so we build the whole hash and then publish
+    # it, frozen, in one assignment: no thread can see it half-built or
+    # change it. See config/initializers/zzz_eager_load_helpers.rb.
+    # @return [Hash{String, Integer => Badge}] frozen badges by level
+    def badges
+      @badges ||= ACCEPTABLE_INPUTS.index_with { |level| new(level) }.freeze
+    end
 
     # Builds the badge widths hash by reading all SVG files.
     # @return [Hash<String, Integer>] mapping of badge level to width
