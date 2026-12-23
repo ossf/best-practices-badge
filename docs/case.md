@@ -4757,27 +4757,45 @@ Supports: **[Claim Hardening](#claim-hardening)**
 
 Rate limits provide an automated partial
 countermeasure against denial-of-service and password-guessing attacks.
-These are implemented by Rack::Attack and have two parts, a
+Each has two parts, a
 "LIMIT" (maximum count) and a "PERIOD" (length of period of time,
 in seconds, where that limit is not to be exceeded).
-If unspecified they have the default values specified in
-`config/initializers/rack_attack.rb`.  These settings are
+If unspecified they have the default values specified in the code.
+General per-IP limits are implemented by Rack::Attack in
+`config/initializers/rack_attack.rb`.
+Limits on specific actions (logins, signups, and password reset requests)
+are implemented in their controllers by `rate_limit_create`
+(in `app/controllers/application_controller.rb`), which uses Rails'
+`rate_limit`. We do these in the controllers, not in Rack::Attack, so
+every path that routes to the action counts (e.g., `/en/login.html` and
+`/en//login` as well as `/en/login`). We used to match path text in
+Rack::Attack, and that missed such variants, letting attackers bypass
+these limits. Our tests check every such variant counts.
+These settings are
 (where "IP" or "ip" means "client IP address", and "req" means "requests"):
 
-- req/ip
-- logins/ip
-- logins/email, keyed on the email. rack-attack's default key normalizer
-  strips and downcases every throttle key, so all case variants of an
-  email share one count, matching login (which also ignores case). Our
-  tests check it still does.
-- signup/ip
-- nonbadge_req/ip, a stricter limit for every request *except*
+- req/ip (Rack::Attack)
+- nonbadge_req/ip (Rack::Attack), a stricter limit for every request *except*
   badge images. Badge images of every series (`/projects/N/badge` and
   `/projects/N/baseline`) may be requested faster, since they're cheap
   to generate and the CDN usually serves them anyway. The rate limiter
   identifies them with `BADGE_REGEX_PATH`, built from
   `Sections::BADGE_URL_SUFFIX` so a new badge series is included
   automatically. Requests for JSON always count as non-badge requests.
+- logins/ip (`SessionsController`)
+- logins/email (`SessionsController`), keyed on the email with surrounding
+  space removed and converted to lowercase, so all case variants of an
+  email share one count, matching login (which also ignores case). Our
+  tests check it does.
+- signup/ip (`UsersController`)
+- password_resets/ip (`PasswordResetsController`)
+
+Both Rack::Attack and `rate_limit` keep their counts in `Rails.cache`,
+which we configure as an in-memory store in each process. So each
+process counts separately, and the effective limit is roughly the
+configured limit times the number of processes. That's fine for rate
+limits: the goal is to keep the numbers constrained, not to enforce
+exact values.
 
 We also have a set of simple FAIL2BAN settings that temporarily
 bans an IP address if it makes too many "suspicious" requests.
