@@ -63,3 +63,8 @@ end
 SecureHeaders::Configuration.override(:allow_github_form_action) do |config|
   config.csp[:form_action] += ['github.com']
 end
+
+# See ApplicationController#hide_url_from_other_sites.
+SecureHeaders::Configuration.override(:same_origin_referrer) do |config|
+  config.referrer_policy = 'same-origin'
+end
