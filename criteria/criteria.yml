@@ -1194,8 +1194,10 @@
             It is also easy to use a different mode than CBC; generally
             when there are safer widely-available options, you should use
             the safe ones instead.
-            This is a SHOULD, not a MUST; sometimes these weaker
-            mechanisms need to be used for backwards compatibility.
+            The exception for interoperable protocols is the same one that
+            crypto_working has. A project can't change what the rest of its
+            network ecosystem requires, and if a broken algorithm is
+            acceptable in that case, a weak one must be too.
           # autofill: TODO
       - crypto_algorithm_agility:
           category: SHOULD

@@ -1991,7 +1991,15 @@ en:
           produced by the project SHOULD NOT depend on cryptographic
           algorithms or modes with known serious weaknesses (e.g.,
           the SHA-1 cryptographic hash algorithm or the CBC mode
-          in SSH).
+          in SSH), unless they are necessary to implement an
+          interoperable protocol (where the protocol implemented is
+          the most recent version of that standard broadly supported
+          by the network ecosystem, that ecosystem requires the use
+          of such an algorithm or mode, and that ecosystem does not
+          offer any more secure alternative). The documentation SHOULD
+          describe any relevant security risks and any known
+          mitigations if these weak algorithms or modes are necessary
+          for an interoperable protocol.
         details: >-
           Concerns about CBC mode in SSH are discussed in <a href="https://www.kb.cert.org/vuls/id/958563">CERT:
           SSH CBC vulnerability</a>.
@@ -2862,7 +2870,15 @@ en:
           produced by the project MUST NOT depend on cryptographic
           algorithms or modes with known serious weaknesses (e.g.,
           the SHA-1 cryptographic hash algorithm or the CBC mode
-          in SSH).
+          in SSH), unless they are necessary to implement an
+          interoperable protocol (where the protocol implemented is
+          the most recent version of that standard broadly supported
+          by the network ecosystem, that ecosystem requires the use
+          of such an algorithm or mode, and that ecosystem does not
+          offer any more secure alternative). The documentation MUST
+          describe any relevant security risks and any known
+          mitigations if these weak algorithms or modes are necessary
+          for an interoperable protocol.
       crypto_algorithm_agility:
         description: >-
           The project SHOULD support multiple cryptographic algorithms,
