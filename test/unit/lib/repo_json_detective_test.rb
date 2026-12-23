@@ -96,6 +96,7 @@ class RepoJsonDetectiveTest < ActiveSupport::TestCase
     result = detective.analyze(nil, { repo_files: repo_files })
 
     assert_not result.key?(:contribution_status)
+    assert_not result.key?(:contribution_justification)
     assert result.key?(:license_location_status)
   end
 
@@ -114,7 +115,25 @@ class RepoJsonDetectiveTest < ActiveSupport::TestCase
 
     assert_not result.key?(:contribution_status),
                'JSON "unknown" status should be ignored (no automation value)'
+    assert_not result.key?(:contribution_justification),
+               'justification paired with an ignored status should be ignored'
     assert result.key?(:license_location_status)
+  end
+
+  test 'ignores justification paired with any ignored status' do
+    # Not just '?': blank, non-text, and unrecognized statuses too.
+    json_content = {
+      'contribution_status' => '?', 'contribution_justification' => 'A',
+      'interact_status' => '', 'interact_justification' => 'B',
+      'build_status' => 'Mett', 'build_justification' => 'C',
+      'release_notes_status' => nil, 'release_notes_justification' => 'D',
+      'license_location_justification' => 'Standalone is still used'
+    }.to_json
+
+    repo_files = MockRepoFiles.new(primary_content: json_content)
+    result = RepoJsonDetective.new.analyze(nil, { repo_files: repo_files })
+
+    assert_equal [:license_location_justification], result.keys
   end
 
   test 'ignores empty status values' do

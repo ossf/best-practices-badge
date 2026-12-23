@@ -649,9 +649,13 @@ en:
       automation_hint_html: >-
         You can use tools and AI systems to propose changes
         via a simple URL, such as
-        <tt>https://%{badge_hostname}/%{app_locale}/projects/%{project_id}/choose/edit?osps_ac_01_01_status=Met&amp;osps_ac_01_01_justification=GitHub+enforced</tt>.
+        <tt>https://%{badge_hostname}/%{app_locale}/projects/%{project_id}/choose/edit?osps_gv_03_01_status=Met&amp;osps_gv_03_01_justification=CONTRIBUTING.md+explains+how+to+submit+changes%3A+https%3A%2F%2Fgithub.com%2FORG%2FREPO%2Fblob%2Fmain%2FCONTRIBUTING.md</tt>.
         See our <a href="%{automation_proposals_url}">automation proposals
         system</a> for how to do that.
+        Each criterion should have a justification that's specific to
+        this project and has hyperlink(s) to publicly visible,
+        project-specific evidence (e.g., the file, document, or page
+        that supports the answer), not just a stated conclusion.
       automation:
         aria_automated: This field was automatically filled
         aria_overridden: This field value was corrected by automation
@@ -672,6 +676,12 @@ en:
           one: "Warning: Automated analysis failed for 1 field (%{fields}). Your other changes were saved."
           other: "Warning: Automated analysis failed for %{count} fields (%{fields}). Your other changes were saved."
     show:
+      markdown_justification_note: >-
+        Each criterion should have a justification that's specific to
+        this project and has hyperlink(s) to publicly visible,
+        project-specific evidence (e.g., the file, document, or page
+        that supports the answer), not just a stated conclusion.
+        To propose answers, see %{automation_proposals_url}
       section_selector: Section
       edit: Edit
       delete: Delete

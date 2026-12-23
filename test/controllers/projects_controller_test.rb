@@ -572,6 +572,8 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     get "/en/projects/#{@project.id}/passing.md"
     assert_response :success
     assert_includes @response.body, 'The project website MUST provide information on how'
+    # Agents read this before proposing answers; ask for evidence, unescaped.
+    assert_includes @response.body, "that's specific to this project"
     assert_includes @response.body, 'Passing'
     assert_not_includes @response.body, 'Silver'
     assert_not_includes @response.body, 'Gold'
@@ -3181,6 +3183,25 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     run_automation(controller, 'contribution_status' => '?')
     divergent = controller.instance_variable_get(:@divergent_fields) || {}
     assert_not divergent.key?(:contribution_status), 'proposed ? should not be divergent'
+  end
+
+  # A justification paired with *any* ignored status ('?', blank, or
+  # unrecognized) is ignored too, even when forced; it was written for an
+  # answer we aren't using. (A justification with no status is still used;
+  # see 'apply_query_string_automation maps justification to status field'.)
+  test 'apply_query_string_automation: justification ignored with ignored status' do
+    ['?', 'unknown', '', 'Mett'].each do |status|
+      controller = setup_automation_controller
+      @project.contribution_status = CriterionStatus::MET
+      @project.contribution_justification = 'Has CONTRIBUTING.md'
+      run_automation(controller,
+                     'contribution_status' => status,
+                     'contribution_justification' => 'Proposed text',
+                     'overrides' => 'contribution_*')
+      assert_equal 'Has CONTRIBUTING.md', @project.contribution_justification,
+                   "justification should be ignored with status #{status.inspect}"
+      assert_empty controller.instance_variable_get(:@overridden_fields)
+    end
   end
 
   test 'apply_query_string_automation: invalid proposed status skipped entirely' do
