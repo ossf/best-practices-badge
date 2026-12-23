@@ -497,6 +497,14 @@ available from multiple sources, e.g.,
 and
 ["Why Should you Change your Referer Header settings & How to do it" by Douglas Crawford](https://proprivacy.com/guides/change-referer-header-settings).
 
+There's one exception. A few pages have a secret in their URL: password
+reset, account activation, and unsubscribe pages include a secret token
+and the user's email address. Those pages set `Referrer-Policy:
+same-origin`, so their URLs are sent only to our own site and never to
+other sites (see `hide_url_from_other_sites` in
+`app/controllers/application_controller.rb`). We avoid putting secrets
+in URLs, so this rarely applies.
+
 Of course, to access any site on the Internet
 the user must use various services and
 computers, and some of those could be privacy-exposing.

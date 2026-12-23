@@ -5,6 +5,8 @@
 # SPDX-License-Identifier: MIT
 
 class PasswordResetsController < ApplicationController
+  # The URLs contain a secret token; see hide_url_from_other_sites.
+  before_action :hide_url_from_other_sites
   before_action :obtain_user, only: %i[edit update]
   before_action :require_valid_user, only: %i[edit update]
   before_action :require_unexpired_reset, only: %i[edit update]

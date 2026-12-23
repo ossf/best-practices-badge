@@ -902,6 +902,18 @@ class ApplicationController < ActionController::Base
     @login_session # set by log_in itself; no re-lookup needed
   end
 
+  # Use as a before_action ONLY in controllers whose page URLs contain a
+  # secret (e.g., a password reset token). Our normal Referrer-Policy
+  # sends a page's full URL to any other HTTPS site the user goes to from
+  # it (e.g., by clicking a footer link). That's useful, so we keep it
+  # elsewhere, but it would reveal such a secret. This policy sends the
+  # URL only to our own site. We avoid putting secrets in URLs, so this
+  # should rarely be needed.
+  # @return [void]
+  def hide_url_from_other_sites
+    use_secure_headers_override(:same_origin_referrer)
+  end
+
   # Redirects non-admin users away from an admin-only action. Usable as a
   # before_action (e.g. LoginSessionsController#index); leaves
   # UsersController's own existing inline admin checks alone, those are
