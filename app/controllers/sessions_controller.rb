@@ -117,14 +117,10 @@ class SessionsController < ApplicationController
 
   private
 
-  # Key for the per-email login rate limit. Login ignores the email's case
-  # and surrounding space, so the count must too; otherwise each variant
-  # would get its own allowance. A crafted request (e.g., "session[]=x")
-  # can make the email a non-String; we don't count those by email.
+  # Key for the per-email login rate limit; see email_param_key.
   # @return [String, nil] the normalized email, or nil if there isn't one
   def login_email_key
-    email = hash_param(:session)[:email]
-    email.strip.downcase if email.is_a?(String)
+    email_param_key(:session)
   end
 
   # Performs post-login setup for authenticated users.

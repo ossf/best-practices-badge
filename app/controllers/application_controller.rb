@@ -430,14 +430,16 @@ class ApplicationController < ActionController::Base
   # so no allocation occurs on the malformed-input path either.
   EMPTY_PARAMS = ActionController::Parameters.new.freeze
 
-  # Rate-limits this controller's create action (e.g., login attempts).
+  # Rate-limits the given action(s) of this controller (e.g., login attempts).
   # We do this in the controller, not in Rack::Attack, because Rack::Attack
   # only sees the path, and several paths route here (e.g., "/en/login",
   # "/en/login.html", and "/en//login"); matching path text missed some,
   # letting attackers bypass the limit. Counts are kept in Rails.cache,
   # the same store Rack::Attack uses.
   # Like Rack::Attack's throttles, these only apply in production.
+  # This is a before_action, so it runs after those declared before it.
   # @param name [String] distinguishes several limits on one action
+  # @param only [Symbol, Array<Symbol>] the action(s) to limit
   # @param env [String] prefix of the env vars ENV_LIMIT and ENV_PERIOD
   #   (in seconds) that override the defaults
   # @param limit [Integer] default maximum number of requests per period
@@ -445,14 +447,23 @@ class ApplicationController < ActionController::Base
   # @param by [Symbol] method returning the key to count by;
   #   a blank key means "don't count this request"
   # @return [void]
-  def self.rate_limit_create(name, env:, limit:, period:, by: :client_ip)
+  # Each call is a declaration, so named settings read better than a
+  # settings object would.
+  # rubocop: disable-next Metrics/ParameterLists
+  def self.rate_limit_action(name, only:, env:, limit:, period:, by: :client_ip)
     rate_limit to: (ENV["#{env}_LIMIT"] || limit).to_i,
                within: (ENV["#{env}_PERIOD"] || period).to_i.seconds,
-               name: name, by: by, with: :render_rate_limited, only: :create,
+               name: name, by: by, with: :render_rate_limited, only: only,
                if: -> { self.class.rate_limits_enabled? && __send__(by).present? }
   end
 
-  # Whether rate_limit_create's limits apply. A method so tests can stub it.
+  # Rate-limits this controller's create action; see rate_limit_action.
+  # @return [void]
+  def self.rate_limit_create(name, **)
+    rate_limit_action(name, only: :create, **)
+  end
+
+  # Whether rate_limit_action's limits apply. A method so tests can stub it.
   # @return [Boolean] true in production
   def self.rate_limits_enabled?
     Rails.env.production?
@@ -465,7 +476,19 @@ class ApplicationController < ActionController::Base
     ClientIp.extract(request)
   end
 
-  # Responds to a request refused by rate_limit_create.
+  # Key for a per-email rate limit: the email in params[param][:email].
+  # We ignore the email's case and surrounding space, as login does;
+  # otherwise each variant would get its own allowance. A crafted request
+  # (e.g., "session[]=x") can make the email a non-String; we don't count
+  # those by email.
+  # @param param [Symbol] the form's top-level param (e.g., :session)
+  # @return [String, nil] the normalized email, or nil if there isn't one
+  def email_param_key(param)
+    email = hash_param(param)[:email]
+    email.strip.downcase if email.is_a?(String)
+  end
+
+  # Responds to a request refused by rate_limit_action.
   # @return [void]
   def render_rate_limited
     render plain: t('rate_limited'), status: :too_many_requests
