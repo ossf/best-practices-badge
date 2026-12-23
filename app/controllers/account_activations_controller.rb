@@ -6,6 +6,9 @@
 
 # Handle local user account activations
 class AccountActivationsController < ApplicationController
+  # The URLs contain a secret token; see hide_url_from_other_sites.
+  before_action :hide_url_from_other_sites
+
   # Time in seconds after activating local account before login allowed.
   LOCAL_LOGIN_COOLOFF_TIME =
     Integer(ENV['LOCAL_LOGIN_COOLOFF_TIME'] || '3600', 10)
