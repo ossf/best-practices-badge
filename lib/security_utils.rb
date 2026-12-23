@@ -91,15 +91,18 @@ module SecurityUtils
   end
 
   # Store the list of edge proxies for fast runtime shielding checks.
+  # Threads share it, but it's set (frozen, in one assignment) only at startup.
   @edge_proxies = [].freeze
 
   # Sets the edge proxies. This should be called once at startup.
+  # rubocop:disable-next ThreadSafety/ClassInstanceVariable
   def self.edge_proxies=(ips)
     @edge_proxies = ips.freeze
   end
 
   # Checks if an IP address (String or IPAddr) is in the edge proxy list.
   # Optimized for runtime performance.
+  # rubocop:disable-next ThreadSafety/ClassInstanceVariable
   def self.edge_proxy?(ip_val)
     return false if ip_val.blank?
 

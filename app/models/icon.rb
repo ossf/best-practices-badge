@@ -28,38 +28,20 @@ class Icon
 
     # Returns the pre-rendered SafeBuffer HTML for icon +key+.
     # @param key [Symbol] icon name, e.g. :'fa-user'
-    # @return [ActiveSupport::SafeBuffer, nil] frozen HTML for the icon,
-    #   or nil if the icon cache has not been initialized
+    # @return [ActiveSupport::SafeBuffer] frozen HTML for the icon
     # @raise [KeyError] if key is not a registered icon name
+    # rubocop:disable-next Style/HashLookupMethod
     def [](key)
-      # Use fetch, not @icon_data[key], so we discover missing keys
-      @icon_data&.fetch(key)
+      # Use fetch, not ICON_DATA[key], so we discover missing keys
+      ICON_DATA.fetch(key)
     end
 
     # Returns all registered icon keys. Useful for debugging.
+    # Not "delegate": the method it generates can't see ICON_DATA from here.
     # @return [Array<Symbol>] list of icon keys
-    # Equivalent to:
-    # def keys
-    #   @icon_data.keys
-    # end
-    delegate :keys, to: :@icon_data
-
-    # Populates the icon cache by pre-rendering HTML for every registered icon.
-    # Must be called once during application initialization
-    # before Icon[] is used.
-    # @return [nil]
-    def initialize_class
-      @icon_data = {}
-      ICONS_TO_GENERATE.each do |name|
-        @icon_data[name] = my_icon_tag(name.to_s)
-      end
-      # Brands must be handled specially
-      fab_html_safe = 'fab'.html_safe
-      BRAND_ICONS_TO_GENERATE.each do |name|
-        @icon_data[name] = my_icon_tag(name.to_s, fab_html_safe)
-      end
-      # Should we freeze it?
-      nil
+    # rubocop:disable-next Rails/Delegate
+    def keys
+      ICON_DATA.keys
     end
 
     # Default class.
@@ -69,6 +51,18 @@ class Icon
     FA_HTML_SAFE = 'fa'.html_safe
 
     private
+
+    # Pre-renders the HTML for every registered icon.
+    # @return [Hash{Symbol => ActiveSupport::SafeBuffer}] frozen HTML by icon
+    def build_icon_data
+      icon_data = ICONS_TO_GENERATE.index_with { |name| my_icon_tag(name.to_s) }
+      # Brands must be handled specially
+      fab_html_safe = 'fab'.html_safe
+      BRAND_ICONS_TO_GENERATE.each do |name|
+        icon_data[name] = my_icon_tag(name.to_s, fab_html_safe)
+      end
+      icon_data.freeze
+    end
 
     # Returns the tag for a given icon as a SafeBuffer.
     # In font-awesome 5, the category "fab" is used for brands.
@@ -90,4 +84,10 @@ class Icon
       res.freeze
     end
   end
+
+  # The HTML for every icon, built once as the class loads. This is last
+  # because it calls the methods above. Threads share it, and that's safe
+  # for the same reasons as Badge::BADGES: the class loads only once, and
+  # it's frozen.
+  ICON_DATA = build_icon_data
 end

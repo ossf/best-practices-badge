@@ -25,7 +25,9 @@ module GcCompactThread
   @previous_string_bytes = 0
   @allocation_tracing_enabled = false
 
+  # Only the one background thread we start uses these.
   class << self
+    # rubocop:disable-next ThreadSafety/ClassAndModuleAttributes
     attr_accessor :previous_string_count, :previous_string_bytes,
                   :allocation_tracing_enabled
   end
@@ -412,8 +414,10 @@ module GcCompactThread
 
   # Start the background thread that runs GC compaction periodically.
   # Called from config/initializers/gc_compact_thread.rb during app initialization.
+  # Starting this one thread is deliberate.
   #
   # @return [Thread] The background thread that was created
+  # rubocop:disable-next ThreadSafety/NewThread
   def start_background_thread
     # Enable allocation tracing if configured (must be done before allocations)
     enable_allocation_tracing if TRACE_ALLOCATIONS

@@ -30,6 +30,18 @@
 plugins:
   - rubocop-performance
   - rubocop-rails
+  - rubocop-thread_safety
+
+# Code that Puma's threads run must not share mutable state; see
+# GHSA-6cqv-52jj-wg5q. These directories run only at boot (before Puma
+# starts its threads) or in their own single-threaded process (scripts,
+# rake tasks, and our process-parallel tests), so these cops don't apply.
+ThreadSafety:
+  Exclude:
+    - 'config/initializers/**/*'
+    - 'lib/tasks/**/*'
+    - 'script/**/*'
+    - 'test/**/*'
 
 AllCops:
   EnabledByDefault: true

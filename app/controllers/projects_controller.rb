@@ -33,7 +33,6 @@ class ProjectsController < ApplicationController
   FIELDS_BY_SECTION =
     begin
       fields_map = {}
-      Criteria.instantiate # Ensure criteria are loaded
       # Use ALL_CRITERIA_LEVEL_NAMES which includes both metal and baseline levels
       Sections::ALL_CRITERIA_LEVEL_NAMES.each do |level_name|
         # Convert to internal format (e.g., "passing" -> "0", "baseline-1" -> "baseline-1")

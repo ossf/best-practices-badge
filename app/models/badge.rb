@@ -37,34 +37,32 @@ class Badge
     include Enumerable
 
     # Returns the width of a badge for the given level.
-    # Widths are automatically extracted from SVG files on first access.
     # @param level [String, Integer] the badge level
     # @return [Integer, nil] the badge width in pixels, or nil if not found
     def width(level)
-      badge_widths[level.to_s]
+      BADGE_WIDTHS[level.to_s]
     end
 
-    # Returns all badge widths, extracting them from SVG files if needed.
-    # Results are cached for performance.
+    # Returns all badge widths, extracted from the SVG files.
     # @return [Hash<String, Integer>] mapping of badge level to width
     def badge_widths
-      @badge_widths ||= build_badge_widths
+      BADGE_WIDTHS
     end
 
-    # Returns the cached Badge instance for the given level.
+    # Returns the Badge instance for the given level.
     # @param level [String, Integer] the badge level (percentage 0-99 or level name)
     # @return [Badge] the badge instance for the specified level
     # @raise [ArgumentError] if level is not valid
     def [](level)
       raise ArgumentError unless valid?(level)
 
-      badges[level]
+      BADGES[level]
     end
 
     # Returns all badge instances for all acceptable levels.
     # @return [Array<Badge>] array of all badge instances
     def all
-      badges.values
+      BADGES.values
     end
 
     # Iterates over all badge instances.
@@ -96,12 +94,6 @@ class Badge
         ACCEPTABLE_BASELINE_PERCENTAGES.include?(level)
     end
 
-    # Resets cached badge widths. Useful after regenerating badge images.
-    # @return [void]
-    def reset_widths!
-      @badge_widths = nil
-    end
-
     # Returns the file path for a badge level.
     # @param level [String, Integer] the badge level
     # @return [String] the file path
@@ -117,15 +109,6 @@ class Badge
     end
 
     private
-
-    # Returns every Badge, keyed by level, creating them all on first use.
-    # Puma's threads share this, so we build the whole hash and then publish
-    # it, frozen, in one assignment: no thread can see it half-built or
-    # change it. See config/initializers/zzz_eager_load_helpers.rb.
-    # @return [Hash{String, Integer => Badge}] frozen badges by level
-    def badges
-      @badges ||= ACCEPTABLE_INPUTS.index_with { |level| new(level) }.freeze
-    end
 
     # Builds the badge widths hash by reading all SVG files.
     # @return [Hash<String, Integer>] mapping of badge level to width
@@ -188,4 +171,13 @@ class Badge
 
     File.read(self.class.svg_path(level))
   end
+
+  # Every Badge and its width, built once as the class loads. These are last
+  # because they call the methods above. Threads share them, and that's
+  # safe: Ruby and Rails load a class only once even when several threads
+  # ask for it at once (production loads them all before Puma starts its
+  # threads), and they're frozen, so threads only ever read them.
+  BADGES = ACCEPTABLE_INPUTS.index_with { |level| new(level) }.freeze
+  BADGE_WIDTHS = build_badge_widths
+  private_constant :BADGES, :BADGE_WIDTHS
 end
