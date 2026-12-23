@@ -262,7 +262,7 @@ class UsersController < ApplicationController
       return
     end
     user_parameter_values = compute_user_params
-    @user = User.find_by(email: user_parameter_values[:email])
+    @user = User.find_local_by_email(user_parameter_values[:email])
     if @user
       # If user exists but is not activated, retry activation unless too soon
       if !@user.activated

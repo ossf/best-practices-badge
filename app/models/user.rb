@@ -151,6 +151,18 @@ class User < ApplicationRecord
   # this hash value is used we will *always* reject the request eventually.
   DUMMY_HASH = digest('dummy_password_for_timing_protection')
 
+  # Finds the *local* account with this email address. Local and GitHub
+  # accounts may share an address (only local addresses must be unique),
+  # so a lookup by email alone can find a GitHub account instead; that could
+  # let a GitHub user who set their email to someone else's address block
+  # that person's local signup, activation, and password reset.
+  # Use this for every lookup of a local account by email.
+  # @param email [String] the email address
+  # @return [User, nil] the local account, or nil if there isn't one
+  def self.find_local_by_email(email)
+    find_by(provider: 'local', email: email)
+  end
+
   # Authenticates a local user by email and password in constant time.
   # This prevents timing attacks from enumerating present email addresses.
   # Returns the authenticated user if credentials are valid, nil otherwise.
@@ -167,7 +179,7 @@ class User < ApplicationRecord
     # the same amount of time whether or not the email address is present.
     # We enforce uniqueness among local email addresses, so it's never a large
     # number of records (it's at most one).
-    user = find_by(provider: 'local', email: email)
+    user = find_local_by_email(email)
 
     # This sequence ensures we always do *one* crypto comparison algorithm,
     # whether or not the user exists, eliminating timing attacks since
@@ -195,7 +207,7 @@ class User < ApplicationRecord
   # @param token [String] The activation token to verify
   # @return [User, nil] The unactivated user if valid, nil otherwise
   def self.find_unactivated_by_valid_token(email, token)
-    user = find_by(email: email)
+    user = find_local_by_email(email)
     unactivated = user && !user.activated?
     if unactivated
       token_valid = user.authenticated?(:activation, token)
