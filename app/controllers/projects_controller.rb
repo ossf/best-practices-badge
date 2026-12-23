@@ -232,7 +232,7 @@ class ProjectsController < ApplicationController
   PROJECT_BASE_FIELDS = (
     %i[
       id user_id name description homepage_url repo_url
-      repo_github_account_id license
+      repo_github_account_id pending_findings license
       implementation_languages cpe general_comments entry_locale
       created_at updated_at tiered_percentage
       achieved_passing_at achieved_silver_at achieved_gold_at
@@ -829,8 +829,8 @@ class ProjectsController < ApplicationController
         # percentage values (via a `before_save`), so we can depend on them
         # after saving.
         if @project.save
-          # Check links in fields whose values actually changed, after the
-          # edits are safely persisted. See check_saved_links.
+          # Check links after the edits are safely persisted, those in
+          # changed fields first. See check_saved_links.
           check_saved_links(@project.saved_changes.keys.map(&:to_sym))
           successful_update(format, old_badge_level, @criteria_level)
           # Final immediate purge after the commit, so the freshest data
@@ -1698,7 +1698,6 @@ class ProjectsController < ApplicationController
   # rubocop:disable Metrics/CyclomaticComplexity, Metrics/PerceivedComplexity
   # TODO: Break this into smaller pieces
   def successful_update(format, old_badge_level, criteria_level)
-    notify_owner_of_new_broken_links
     finalize_pending_resubmission
     # Use Sections::DEFAULT_SECTION instead of hardcoded 'passing'
     section = criteria_level || Sections::DEFAULT_SECTION
@@ -1718,12 +1717,8 @@ class ProjectsController < ApplicationController
       @project, old_badge_level, new_badge_level
     ).deliver_now
     # Determine if this represents a gain or loss of badge status.
-    # Use flash.now when the response will be a render (override/continue/failure),
-    # flash when the response will be a redirect (clean save-and-exit).
-    # This mirrors the branch logic in perform_html_redirect_after_save.
     lost_level = badge_level_lost?(old_badge_level, new_badge_level)
-    will_render = @chief_failed || @overridden_fields&.any? || params[:continue]
-    badge_flash = will_render ? flash.now : flash
+    badge_flash = update_flash
     if lost_level
       badge_flash[:danger] = t('projects.edit.lost_badge')
     else
@@ -1740,28 +1735,12 @@ class ProjectsController < ApplicationController
   # rubocop:enable Metrics/AbcSize, Metrics/MethodLength
   # rubocop:enable Metrics/CyclomaticComplexity, Metrics/PerceivedComplexity
 
-  def notify_owner_of_new_broken_links
-    broken_links =
-      @project.saved_changes.each_with_object({}) do |(field, values), links|
-        next unless field.end_with?('_justification')
-
-        current_marker = new_broken_link_marker(*values)
-        next unless current_marker
-
-        links[field.delete_suffix('_justification').to_sym] = current_marker[1]
-      end
-    return if broken_links.empty?
-
-    @project.queue_new_broken_link_notification(broken_links)
-  end
-
-  def new_broken_link_marker(previous, current)
-    previous_marker = LinkChecker::BROKEN_LINK_GRACE_REGEX.match(previous.to_s)
-    current_marker = LinkChecker::BROKEN_LINK_GRACE_REGEX.match(current.to_s)
-    return if previous_marker && current_marker &&
-              previous_marker[1..2] == current_marker[1..2]
-
-    current_marker
+  # The flash for a save's response: flash.now when the response will be
+  # a render (override/continue/failure), flash when it will be a
+  # redirect (clean save-and-exit). This mirrors the branch logic in
+  # perform_html_redirect_after_save.
+  def update_flash
+    @chief_failed || @overridden_fields&.any? || params[:continue] ? flash.now : flash
   end
 
   # Determines the current working level based on criteria level or badge level.
@@ -2216,15 +2195,17 @@ class ProjectsController < ApplicationController
                              track_automated: track_automated)
   end
 
-  # After the save persisted the user's edits, check only the URLs those
-  # edits introduced or changed, and annotate any failures. Running after
-  # the save (not during Chief) keeps a slow or failed check from ever
-  # losing the user's edits; the background batch re-checks everything
-  # periodically.
+  # After the save persisted the user's edits, check the project's links
+  # and tell the owner which failed. Running after the save (not during
+  # Chief) keeps a slow or failed check from ever losing the user's edits.
+  # See Project#check_links_after_save!.
   # @param changed_fields [Array<Symbol>] Fields whose values the save changed
   # @return [void]
   def check_saved_links(changed_fields)
-    @project.check_links_after_save!(changed_fields)
+    broken = @project.check_links_after_save!(changed_fields)
+    return if broken.empty?
+
+    update_flash[:warning] = t('projects.edit.broken_links', urls: broken.join(', '))
   rescue StandardError => e
     Rails.logger.error("Post-save link check failed: #{e.class} #{e.message}")
     # The check mutates in-memory attributes; drop anything it did not

@@ -63,12 +63,30 @@ The application is configured by various environment variables:
   advance-warning emails to send per "rake reminders" run.
   These warn owners that their badge will be lost when updated criteria
   take effect. See docs/baseline_update.md for the full workflow.
-* BADGEAPP_MAX_BROKEN_LINK_NOTIFICATIONS (default 10): Maximum number of
-  broken-link warning emails to send in one batch run.
-* BADGEAPP_MAX_LINK_CHECKS (default 50): Maximum number of projects to
-  check for broken links per "rake check_broken_links" run.
-* BADGEAPP_BROKEN_LINK_GRACE_DAYS (default 14): Minimum number of days
-  after a broken link is detected before its criterion is marked failing.
+* BADGEAPP_MAX_BROKEN_LINK_NOTIFICATIONS and the BADGEAPP_*LINK*
+  settings below control broken-link checking. See
+  docs/broken_link_checking_plan.md, which explains them; the letter in
+  parentheses is each one's name there.
+* BADGEAPP_MAX_BROKEN_LINK_NOTIFICATIONS (default 10): Maximum number
+  of broken-link warning emails to send in one batch run.
+* BADGEAPP_MAX_LINK_CHECKS (default 50): Maximum number of projects
+  whose links the rotation checks per "rake check_broken_links" run.
+* BADGEAPP_MAX_LINK_RECHECKS (default 20): Maximum number of projects
+  with due re-checks per run, in addition to the rotation.
+* BADGEAPP_LINK_RECHECK_DAYS (R, default 3): Days between re-checks
+  of a failing URL.
+* BADGEAPP_LINK_CONFIRM_FAILURES (K, default 3) and
+  BADGEAPP_LINK_CONFIRM_DAYS (D, default 6): A URL is Confirmed broken
+  (and the owner warned) after at least K failures over at least D days.
+* BADGEAPP_BROKEN_LINK_GRACE_DAYS (G, default 14): Days after
+  confirmation before a still-failing URL is marked broken.
+* BADGEAPP_LINK_STALE_DAYS (S, default 30): Days without a counted
+  failure before an entry expires; also how often a broken homepage or
+  repository URL is re-checked.
+* BADGEAPP_LINK_ABORT_MIN_URLS (M, default 20) and
+  BADGEAPP_LINK_ABORT_PERCENT (X, default 50): A run changes nothing if
+  at least M URLs without earlier failures were checked and more than
+  X percent of them failed.
 * LOST_PASSING_REMINDER (default 30): Minimum number of days since
   last lost a badge before sending reminder
 * LAST_UPDATED_REMINDER (default 30): Minimum number of days

@@ -2011,9 +2011,10 @@ task broken_link_notifications: :environment do
   true
 end
 
-desc 'Check project links and handle broken links with grace period.'
+# See docs/broken_link_checking_plan.md.
+desc 'Check project links; run daily (the "daily" task runs it).'
 task check_broken_links: :environment do
-  puts 'Checking project links. List of project ids with broken links:'
+  puts 'Checking project links. Summary:'
   p Project.check_projects_links
   true
 end

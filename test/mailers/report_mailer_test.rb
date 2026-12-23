@@ -43,17 +43,42 @@ class ReportMailerTest < ActionMailer::TestCase
   # so the tests below check both their destination and that they're
   # suppressed when there's no destination.
   def log_reports
-    broken = { newly_detected: { 'homepage_url' => 'https://example.org/gone' }, expired: {} }
     [
       ReportMailer.project_status_change(@perfect_project, 'in_progress', 'passing'),
       ReportMailer.report_reminder_summary([@perfect_project]),
       ReportMailer.report_project_deleted(
         @perfect_project, users(:test_user), 'No longer maintained here.'
       ),
-      ReportMailer.report_broken_links_summary(
-        [{ project: @perfect_project, result: broken }]
-      )
+      ReportMailer.report_broken_links_summary(broken_links_summary)
     ]
+  end
+
+  # @return [Hash] like the summary Project.check_projects_links returns
+  def broken_links_summary(**changes)
+    {
+      confirmed: { 1 => { 'https://example.org/doc' => nil } },
+      final: { 2 => { 'https://example.org/gone' => :homepage_url } },
+      stopped_hosts: { 'busy.example.org' => 4 },
+      counts: { ok: 9, fail: 2 }, inconclusive_hosts: [['slow.example.org', 3]],
+      overdue: 5, oldest_overdue_days: 2
+    }.merge(changes)
+  end
+
+  test 'broken-link summary lists what happened' do
+    with_report_mailer_const(:REPORT_LOG_EMAIL, 'log-list@example.org') do
+      body = ReportMailer.report_broken_links_summary(broken_links_summary).body.to_s
+      [
+        "* Project 1:\n  - https://example.org/doc\n",
+        '- https://example.org/gone (homepage_url)', 'Results: ok 9, fail 2',
+        'slow.example.org (3)', 'busy.example.org (4 URLs skipped)',
+        'Overdue re-checks: 5, oldest 2 days'
+      ].each { |text| assert_includes body, text }
+      assert_not_includes body, 'ABORTED'
+      aborted = broken_links_summary(aborted: 'canary', oldest_overdue_days: nil, overdue: 0)
+      body = ReportMailer.report_broken_links_summary(aborted).body.to_s
+      assert_includes body, 'ABORTED by the canary'
+      assert_includes body, "Overdue re-checks: 0\n"
+    end
   end
 
   test 'Log reports go to REPORT_LOG_EMAIL' do

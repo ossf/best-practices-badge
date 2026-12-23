@@ -5,10 +5,13 @@ Andrew developed an approach (thank you!). However, after reviewing it,
 David had some concerns. He is thinking about *starting* from that work
 but changing it further, as described below.
 
-This is a proposed plan for reworking the broken-link checking in pull
+This is the design for reworking the broken-link checking in pull
 request [#3170](https://github.com/ossf/best-practices-badge/pull/3170)
-(branch `pr3101-link-checks`) before we merge it. It's a plan, not an
-implementation; nothing here has been built yet.
+(branch `pr3101-link-checks`) before we merge it. Phase 1 is now
+implemented (`ProjectLinkChecking`, `LinkFailureState`, and
+`LinkChecker`); phase 2 isn't. Where the code differs from the original
+plan, this document has been updated to match, and
+"Implementation notes" (at the end) lists the differences.
 
 Written 2026-12-15 by Claude Code. It's ridiculously detailed, but
 the idea is to make it clear.
@@ -53,7 +56,7 @@ temporary problems is distracting.
   marked Met or N/A, where a dead link matters. This reduces effort on
   our end and reduces unnecessary complaints to owners. The check after
   a save covers everything, since the owner is right there.
-* Failure state lives in a new `jsonb` column. Nothing is visible until
+* Failure state lives in a new JSON column. Nothing is visible until
   a URL reaches Final. Then we don't interfere with justification text
   when something is only a temporary phenomenon.
 * A URL becomes *Confirmed* only after failures on several different
@@ -105,7 +108,7 @@ normally. Only a URL we still can't parse after that is INCONCLUSIVE.
 Normalization also **removes any fragment** (the `#...` part). HTTP
 clients never send the fragment to the server, so `https://x/doc#FOO`
 and `https://x/doc#BAR` are the same request. Removing it means they
-share one fetch, one cache entry, and one `link_failures` entry, and a
+share one fetch, one cache entry, and one `pending_findings` entry, and a
 broken-link marker for one covers the other. (A site that routes pages
 by fragment, e.g., `#/guide`, is checked by its base page; the server
 never sees the fragment either way.)
@@ -129,7 +132,7 @@ Implementation in `app/lib/link_checker.rb`:
   SSRF filter already arrange today.
 
 **Everything uses the normalized URL:** the per-run and shared caches
-(`status_cache_key`), the keys of `link_failures`, the "URLs in use"
+(`status_cache_key`), the keys of `pending_findings`, the "URLs in use"
 comparisons, and deciding whether a broken-link marker covers a URL.
 The marker itself records the URL as the owner wrote it.
 
@@ -143,52 +146,67 @@ that the check after a save uses. Save-time results come from a single
 One migration. The PR's migration
 `db/migrate/20261101230000_add_broken_link_notification_fields.rb` hasn't
 been run on any shared database (it isn't on `main`), so we edit it in
-place instead of adding another. Developers must redo it locally:
-`rails db:migrate:redo VERSION=20261101230000` (and the same with
-`RAILS_ENV=test`), or reset their databases.
+place instead of adding another. If you ran an earlier version of it,
+redo it locally. Roll it back *before* switching to the new code (e.g.,
+`rails db:migrate:down VERSION=20261101230000`), because the edited
+file names different columns. Rolling it back drops
+`last_link_check_at` and so the rotation index from
+`20261212000000_add_link_check_order_index.rb`, so roll that one back
+first. Then switch and run `rails db:migrate`. Do the same with
+`RAILS_ENV=test`. Resetting the database also works.
 
 Columns on `projects` after the change:
 
 | Column | Type | Meaning |
 | ------ | ---- | ------- |
 | `last_link_check_at` | `datetime` | unchanged: when the rotation last checked the whole project |
-| `link_failures` | `jsonb`, `NULL` = none | **new:** per-URL failure state (below) |
-| `link_recheck_due_at` | `datetime`, `NULL` = nothing due | **new:** earliest `recheck_on` across entries |
-| `broken_link_warning_pending` | `boolean`, default `false`, not null | **new:** a Confirmed URL needs a warning; the flag the sending loop selects on |
+| `pending_findings` | `text` (JSON), `NULL` = none | **new:** findings not yet acted on, by kind; for now only per-URL link state (below) |
+| `recheck_due_on` | `date`, `NULL` = nothing due | **new:** earliest `recheck_on` across entries |
+| `unreported_broken_link_warning` | `integer`, default 0, not null | **new:** 1 if a Confirmed URL needs a warning; the flag the sending loop selects on |
 | `broken_link_notification_send_attempts` | `integer`, default 0 | unchanged: failed delivery attempts for the pending warning |
+| `last_broken_link_warning_sent_at` | `datetime` | **new:** when the last warning was sent |
 
 `pending_broken_link_notifications` (text JSON) goes away; what to send
-is derived from `link_failures`.
+is derived from `pending_findings`.
 
 Indexes:
 
-* partial index on `link_recheck_due_at` `WHERE link_recheck_due_at IS
+* partial index on `recheck_due_on` `WHERE recheck_due_on IS
   NOT NULL`, so finding due re-checks is cheap;
-* partial index on `id` `WHERE broken_link_warning_pending`, replacing
+* partial index on `id` `WHERE unreported_broken_link_warning > 0`, replacing
   `index_projects_on_pending_broken_link_notifications`;
 * the existing rotation index from
   `20261212000000_add_link_check_order_index.rb` is unchanged.
 
-In `Project::BOOKKEEPING_FIELDS`, add the three new columns and remove
+In `Project::BOOKKEEPING_FIELDS`, add the new columns and remove
 `pending_broken_link_notifications`, so they're kept out of public output
-and writing them doesn't count as a user edit. `link_failures` is never
+and writing them doesn't count as a user edit. `pending_findings` is never
 included in project JSON.
 
-`link_failures` maps each URL to its state, with dates as ISO 8601
+`pending_findings` is a JSON object with one key per kind of finding,
+so later checks (e.g., for pages that crash) can keep their own state
+here without acting on it at once. Link checking reads and writes only
+`"links"`, which maps each URL to its state, with dates as ISO 8601
 strings:
 
 ```json
 {
-  "https://example.org/docs/contributing.html": {
-    "first_failed_on": "2026-12-01",
-    "last_failed_on": "2026-12-07",
-    "failures": 3,
-    "recheck_on": "2026-12-10",
-    "confirmed_on": "2026-12-07",
-    "notified_on": "2026-12-08"
+  "links": {
+    "https://example.org/docs/contributing.html": {
+      "first_failed_on": "2026-12-01",
+      "last_failed_on": "2026-12-07",
+      "failures": 3,
+      "recheck_on": "2026-12-10",
+      "confirmed_on": "2026-12-07",
+      "notified_on": "2026-12-08"
+    }
   }
 }
 ```
+
+It's `NULL`, not `{}`, when there's nothing, which is the usual case and
+costs nothing to store. Only links have re-checks so far; a new kind
+with its own re-checks must fold its dates into `recheck_due_on`.
 
 `confirmed_on`, `notified_on`, and `final_on` (only for `homepage_url`
 and `repo_url`) are absent until they happen. `recheck_on` is when the
@@ -198,16 +216,16 @@ has a single status.
 
 Only the app writes this column, but read it defensively: an entry with
 a missing or unparsable date is dropped, and the map is capped at
-`MAX_LINK_FAILURE_ENTRIES` (e.g., 200) entries. URLs come only from the
+`LinkFailureState::MAX_ENTRIES` (200) entries. URLs come only from the
 project's own fields, so the cap is a backstop.
 
-**Locking.** Every change to `link_failures` (from the batch, the
+**Locking.** Every change to `pending_findings` (from the batch, the
 send-time re-check, or a save) is a read-modify-write, and as a
 bookkeeping column it bypasses `lock_version`. So each one runs in a
 transaction that first locks the row (`SELECT ... FOR UPDATE`, as
 `reload_broken_link_notification_fields` does today), re-reads the
 project (its current URLs, statuses, justifications, and
-`link_failures`), applies the change, and writes. Otherwise two writers
+`pending_findings`), applies the change, and writes. Otherwise two writers
 could silently undo each other, e.g., a recovery cleared by one process
 and the failure re-added by another.
 
@@ -317,14 +335,14 @@ Rules that apply in every state:
   for a URL whose site briefly refused us.
 * **Final happens only on a FAIL in the current run**, never on stale
   data or an INCONCLUSIVE result.
-* Whenever `link_failures` is written, `link_recheck_due_at` becomes the
+* Whenever `pending_findings` is written, `recheck_due_on` becomes the
   earliest `recheck_on` across entries. If the map is empty, both columns
   become `NULL`.
 
 ### Entering Confirmed
 
 * Set `confirmed_on = today`, `recheck_on = min(today + R, confirmed_on + G)`,
-  and `broken_link_warning_pending = true`.
+  and `unreported_broken_link_warning = 1`.
 * No change to any text or status, and nothing visible on the site.
 
 ### Sending the warning
@@ -332,7 +350,7 @@ Rules that apply in every state:
 Reuse the existing sending loop (`send_broken_link_notifications` in the
 `reminders` task, with its cap, attempts, and the outcome vocabulary
 from [warning_failures.md](warning_failures.md)), selecting on
-`broken_link_warning_pending`:
+`unreported_broken_link_warning`:
 
 * Collect the project's entries that have `confirmed_on` but no
   `notified_on`. If there are none, clear the flag; that's the normal
@@ -341,16 +359,17 @@ from [warning_failures.md](warning_failures.md)), selecting on
   none remain, clear the flag without sending. (Failures here don't
   count; see the rules above.)
 * If the owner doesn't have `important_notifications?` set, or
-  `deliverable_email?` is false: **don't send**, but set `notified_on`
-  for those entries and clear the flag. The grace period continues.
+  `deliverable_email?` is false: **don't send**, and leave the flag
+  pending (the loop's existing `:suppressed` outcome), so an owner who
+  turns notifications back on is still told. The grace period continues.
 * Otherwise send **one** email listing every remaining URL, with its
   first failure date and the date on or after which we'll mark it failed
   if it's still broken (`confirmed_on + G`). On success, set
   `notified_on` and clear the flag in the same write. On failure, use the
   existing attempts and retry policy.
 
-Because `notified_on` is set whether or not we send, nobody is warned
-twice about the same URL, and opted-out owners are never emailed.
+Because `notified_on` is set when we send, nobody is warned twice about
+the same URL, and opted-out owners are never emailed.
 
 ### Entering Final
 
@@ -449,7 +468,7 @@ for the broken-link marker.
    by problems unrelated to the projects' links. A skipped day costs
    little, since every state change needs failures on several days
    anyway. If the summaries show canaries failing often, investigate.
-2. **Due re-checks.** Select projects with `link_recheck_due_at <= now`,
+2. **Due re-checks.** Select projects with `recheck_due_on <= today`,
    oldest first, up to `BADGEAPP_MAX_LINK_RECHECKS`. For each, check the
    entries whose `recheck_on <= today` and that are still in use. Re-checks
    have their own cap instead of sharing the rotation's: each fetches
@@ -555,8 +574,7 @@ only if it's set) lists, per run:
 * URLs newly Confirmed, by project;
 * URLs that became Final, by project, noting base URLs and any
   badge-level change;
-* whether the canary or the safeguard aborted the run, and how many
-  runs in a row the canary has aborted;
+* whether the canary or the safeguard aborted the run;
 * the re-check backlog: how many re-checks are overdue, and how many
   days the oldest has waited;
 * hosts we stopped after a 429, with how many URLs were skipped;
@@ -566,7 +584,8 @@ only if it's set) lists, per run:
 
 Suspect entries aren't listed; there are too many and they mostly clear
 themselves. The backlog and canary numbers are there so a growing
-backlog or a stalled canary gets noticed before it matters.
+backlog or a stalled canary gets noticed before it matters (a stalled
+canary shows as an ABORTED summary every day).
 
 ## Settings
 
@@ -617,7 +636,7 @@ From `app/models/project.rb`:
   `queue_new_broken_link_notification`, and `broken_links` (only tests
   call it);
 * in the sending code, `current_broken_link_notification`'s marker
-  parsing (it reads `link_failures` instead), and
+  parsing (it reads `pending_findings` instead), and
   `BROKEN_LINK_NOTIFICATION_PROJECT_FIELDS` and
   `BROKEN_LINK_NOTIFICATION_KIND` switch to the new columns and flag.
 
@@ -688,7 +707,7 @@ Unit tests for `LinkFailureState` (no database):
 * `normalize_url` converts non-ASCII host names and paths, and a URL
   that's still unparsable returns `:inconclusive`;
 * `normalize_url` removes fragments: `https://x/doc#FOO` and
-  `https://x/doc#BAR` cause one fetch and share one `link_failures`
+  `https://x/doc#BAR` cause one fetch and share one `pending_findings`
   entry, and a broken-link marker for one covers the other;
 * `extract_urls_outside_markers` ignores URLs inside broken-link
   markers but finds the same URL elsewhere in the text.
@@ -696,7 +715,7 @@ Unit tests for `LinkFailureState` (no database):
 `Project` and the batch:
 
 * **one failure is silent:** no marker, no status change, no email, no
-  indicator; `link_failures` has a Suspect entry;
+  indicator; `pending_findings` has a Suspect entry;
 * failures over time confirm and set the pending flag, still with
   nothing visible;
 * a success at each stage clears the entry and sends nothing;
@@ -799,3 +818,26 @@ destination; add content tests for the new summary fields.
 * Should the owner's edit form also show Confirmed justification URLs
   before they become Final? The plan says no for now; the email is
   enough.
+
+## Implementation notes
+
+Where phase 1's code differs from the original plan, and why:
+
+* `pending_findings` is `text` holding JSON, and `recheck_due_on` is
+  a date, to limit PostgreSQL-specific constructs; dates are all we need.
+  Both have general names, and link state is nested under `"links"`, so
+  other checks can reuse them (see "Data").
+* The pending flag is an integer (0 or 1) with a `sent_at` column, so
+  the broken-link warning is just another entry in
+  `Project::NOTIFICATION_SERIES` and reuses its sending loop unchanged.
+  So an opted-out owner's warning stays pending instead of being marked
+  notified (see "Sending the warning").
+* The summary doesn't count consecutive canary aborts; that would need
+  state kept between runs.
+* A marker covers its URL anywhere in that justification, after
+  normalization, because Final keeps the owner's text (including the
+  URL) after the marker. A justification can have several markers.
+* A tiny race remains: a URL confirmed while its warning is being sent
+  may have its flag cleared by that send. Its entry still has no
+  `notified_on`, and it still becomes Final on schedule; only the
+  warning is lost.

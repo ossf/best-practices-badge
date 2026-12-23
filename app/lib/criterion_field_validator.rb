@@ -8,8 +8,8 @@
 # fields. Used by detectives, controllers, and other components that need to
 # validate status values and justification text.
 module CriterionFieldValidator
-  # Generated markers duplicate a URL from the justification and add at most
-  # 64 characters of formatting.
+  # Each broken-link marker repeats a URL from the justification and adds
+  # at most this many characters of formatting.
   AUTOMATED_MARKER_FORMATTING_OVERHEAD = 64
 
   # Parse status value string to integer with canonical form conversion.
@@ -48,19 +48,17 @@ module CriterionFieldValidator
   end
 
   # Check the raw size and marker-stripped size of justification text.
+  # Our broken-link markers may push the raw size over the limit: their
+  # URLs come from the text (so total at most max_length), plus formatting.
   # @param text [String] justification text
   # @return [Boolean]
   def self.justification_within_max_length?(text)
     return false unless text.is_a?(String)
 
     max_length = Project::MAX_TEXT_LENGTH
+    markers = text.scan(LinkChecker::BROKEN_LINK_MARKER).size
     marker_overhead =
-      if LinkChecker::BROKEN_LINK_PREFIX_REGEX.match?(text) ||
-         LinkChecker::BROKEN_LINK_GRACE_REGEX.match?(text)
-        max_length + AUTOMATED_MARKER_FORMATTING_OVERHEAD
-      else
-        0
-      end
+      markers.zero? ? 0 : max_length + (markers * AUTOMATED_MARKER_FORMATTING_OVERHEAD)
     return false if text.length > max_length + marker_overhead
 
     LinkChecker.strip_broken_link_markers(text).length <= max_length

@@ -4,6 +4,7 @@
 # OpenSSF Best Practices badge contributors
 # SPDX-License-Identifier: MIT
 
+require 'addressable/uri'
 require 'digest'
 require 'ipaddr'
 require 'net/http'
@@ -13,6 +14,8 @@ require 'ssrf_filter'
 
 # Check URLs in project fields and criteria justifications to determine if
 # they are reachable, with retry support for transient failures.
+# Each check gives :ok, :fail, or :inconclusive; see
+# docs/broken_link_checking_plan.md, "Classifying a single check".
 # rubocop:disable-next Metrics/ClassLength
 class LinkChecker
   # Match http:// or https:// URLs with at least 5 non-space characters
@@ -28,23 +31,19 @@ class LinkChecker
   # screen-reader support. English words accompany it for accessibility.
   BROKEN_LINK_EMOJI = '🔗💥'
 
-  # Prefix added when a criterion is marked Unmet due to a broken link.
-  # Captures: [1]=url, [2]=detected date.
-  BROKEN_LINK_PREFIX_REGEX =
-    %r{\A// #{BROKEN_LINK_EMOJI} Broken link \(FAILED\): <(https?://[^>]+)>, detected (\d{4}-\d{2}-\d{2})\.\s*}
+  # The broken-link marker we put at the start of a justification when a
+  # URL in it becomes Final; one per URL. See
+  # docs/broken_link_checking_plan.md, "The broken-link marker".
+  # Captures: [1]=url, [2]=date first found failing.
+  BROKEN_LINK_MARKER =
+    %r{// #{BROKEN_LINK_EMOJI} Broken link \(FAILED\): <(https?://[^>]+)>, detected (\d{4}-\d{2}-\d{2})\.\s*}
 
-  # Suffix appended during the grace period when a broken link is first seen.
-  # Captures: [1]=url, [2]=detected date, [3]=deadline. Callers rely on
-  # [1] and [2] in that order; keep them in place.
-  # Extended (/x) form so the pattern fits the line-length limit: literal
-  # spaces are escaped (\ ) because /x ignores, rather than matches,
-  # whitespace in the pattern.
-  BROKEN_LINK_GRACE_REGEX =
-    %r{
-      \s*\(\/\/\ #{BROKEN_LINK_EMOJI}\ Broken\ link\ \(grace\):
-      \ <(https?://[^>]+)>,\ detected\ (\d{4}-\d{2}-\d{2}),
-      \ fix\ by\ (\d{4}-\d{2}-\d{2})\)\z
-    }x
+  # A justification that starts with a marker. Mirrored in project-form.js.
+  BROKEN_LINK_PREFIX_REGEX = /\A#{BROKEN_LINK_MARKER}/
+
+  # Responses showing the server exists but won't serve *us* (e.g., bot
+  # protection or rate limiting), so they're :inconclusive, not :fail.
+  INCONCLUSIVE_CODES = [401, 403, 407, 429, 451].freeze
 
   # Characters not permitted in a valid URI string.
   INVALID_URI_CHARS = %r{[^-A-Za-z0-9_.~!*'\(\);:@&=+$,/?#\[\]%]}
@@ -59,20 +58,16 @@ class LinkChecker
   # the background batch still does the thorough periodic pass.
   URL_STATUS_CACHE_TTL = (ENV['BADGEAPP_LINK_STATUS_CACHE_TTL'] || (15 * 60)).to_i
 
-  # Statuses worth caching across requests: :skipped is excluded because it
-  # usually means the check never ran.
-  CACHEABLE_STATUSES = %i[ok broken].freeze
+  # Results we cache; we never cache :inconclusive ("couldn't tell").
+  CACHEABLE_STATUSES = %i[ok fail].freeze
 
-  # Hash of url => :ok/:broken that mirrors cacheable writes into
-  # Rails.cache, so a user saving repeatedly does not re-verify the same
-  # URLs each time. See CACHEABLE_STATUSES for what is and isn't stored.
+  # Hash of url => :ok/:fail that mirrors writes into Rails.cache, so a
+  # user saving repeatedly does not re-verify the same URLs each time.
+  # Only the check after a save uses this; the batch must not (its
+  # evidence must come from its own, more thorough checks).
   class SharedStatusCache < Hash
     def []=(url, status)
       super
-      # :skipped is deliberately not stored (see CACHEABLE_STATUSES);
-      # cacheable statuses are mirrored so later requests reuse them.
-      return if LinkChecker::CACHEABLE_STATUSES.exclude?(status)
-
       Rails.cache.write(
         LinkChecker.status_cache_key(url), status,
         expires_in: LinkChecker::URL_STATUS_CACHE_TTL
@@ -103,7 +98,7 @@ class LinkChecker
     # Build a status cache pre-seeded from Rails.cache for the given URLs.
     # Writes to the returned cache are mirrored into Rails.cache.
     # @param urls [Array<String>] URLs whose cached statuses to load
-    # @return [SharedStatusCache] cache of url => :ok/:broken statuses
+    # @return [SharedStatusCache] cache of url => :ok/:fail statuses
     def shared_status_cache(urls)
       cache = SharedStatusCache.new
       urls.each do |url|
@@ -118,78 +113,58 @@ class LinkChecker
     def extract_urls(text)
       return [] if text.blank? || text.start_with?('// ')
 
-      cleaned_text = text.sub(BROKEN_LINK_GRACE_REGEX, '')
-      scan_urls(cleaned_text)
+      scan_urls(text)
     end
 
-    # Extract URLs even if the text starts with a failing broken-link prefix.
-    def extract_urls_including_flagged(text)
-      return [] if text.blank?
-
-      unflagged = strip_broken_link_markers(text)
-      return [] if unflagged.blank? || unflagged.start_with?('// ')
-
-      scan_urls(unflagged)
+    # The URLs a justification cites, except any a broken-link marker in
+    # it covers (we've already acted on those; see the plan's "Markers
+    # stop repeats").
+    # @param text [String, nil] justification text
+    # @return [Hash{String=>String}] normalized URL => URL as written
+    def urls_in_justification(text)
+      covered = marker_urls(text)
+      extract_urls(strip_broken_link_markers(text))
+        .index_by { |url| normalize_url(url) }
+        .except(nil, *covered)
     end
 
-    # Remove any automated broken-link prefix or grace-period suffix.
+    # @return [Array<String>] normalized URLs named by broken-link markers
+    def marker_urls(text)
+      text.to_s.scan(BROKEN_LINK_MARKER).filter_map { |url, _date| normalize_url(url) }
+    end
+
+    # Remove all broken-link markers.
     def strip_broken_link_markers(text)
-      return '' if text.blank?
-
-      text.sub(BROKEN_LINK_PREFIX_REGEX, '')
-          .sub(BROKEN_LINK_GRACE_REGEX, '')
-          .strip
+      text.to_s.gsub(BROKEN_LINK_MARKER, '').strip
     end
 
-    # Return the Date when a broken link was first detected on this text,
-    # or nil if no grace-period marker is present.
-    def grace_detected_date(text)
-      return if text.blank?
-
-      match = BROKEN_LINK_GRACE_REGEX.match(text)
-      return unless match
-
-      Date.iso8601(match[2])
-    rescue ArgumentError
-      nil
-    end
-
-    # Return the URL stored in a failing broken-link prefix.
-    def broken_prefix_url(text)
-      match = BROKEN_LINK_PREFIX_REGEX.match(text.to_s)
-      match && match[1]
-    end
-
-    # Return the URL stored in an active grace-period marker.
-    def grace_warning_url(text)
-      match = BROKEN_LINK_GRACE_REGEX.match(text.to_s)
-      match && match[1]
-    end
-
-    # Format a justification with the grace-period warning suffix.
-    # @param text [String] justification text, with any prior markers stripped
-    # @param broken_url [String] the URL that failed its check
-    # @param date_str [String] ISO date the broken link was detected
-    # @param grace_days [Integer] length of the grace period; the deadline
-    #   is the detected date plus this many days
-    # @return [String] text with the grace-period marker appended
-    def format_grace_warning(text, broken_url, date_str, grace_days)
-      base = strip_broken_link_markers(text)
-      deadline = (Date.iso8601(date_str) + grace_days).iso8601
-      "#{base} (// #{BROKEN_LINK_EMOJI} Broken link (grace): " \
-      "<#{broken_url}>, detected #{date_str}, fix by #{deadline})".strip
-    end
-
-    # Format a justification with the failing broken-link prefix.
-    # @param text [String] justification text, with any prior markers stripped
-    # @param broken_url [String] the URL that failed its check
-    # @param date_str [String] ISO date the broken link was detected
-    # @return [String] text with the failure marker prefixed
+    # Put a broken-link marker at the start of a justification, keeping
+    # its text (and any earlier markers).
+    # @param text [String] justification text
+    # @param broken_url [String] the URL, as the owner wrote it
+    # @param date_str [String] ISO date the URL was first found failing
+    # @return [String] text with the marker prefixed
     def format_broken_prefix(text, broken_url, date_str)
-      base = strip_broken_link_markers(text)
+      rest = text.to_s.strip
       prefix = "// #{BROKEN_LINK_EMOJI} Broken link (FAILED): " \
                "<#{broken_url}>, detected #{date_str}"
-      base.present? ? "#{prefix}. #{base}" : "#{prefix}."
+      rest.present? ? "#{prefix}. #{rest}" : "#{prefix}."
+    end
+
+    # Normalize a URL so equivalent spellings share one check and one
+    # pending_findings entry: remove the fragment (never sent to the server),
+    # convert a non-ASCII host name with IDNA, and percent-encode other
+    # non-ASCII characters (our URL checks accept only ASCII).
+    # @param url [String, nil]
+    # @return [String, nil] the normalized URL, nil if it doesn't parse
+    def normalize_url(url)
+      uri = Addressable::URI.parse(url.to_s)
+      return if %w[http https].exclude?(uri.scheme&.downcase) || uri.host.blank?
+
+      uri.fragment = nil
+      uri.normalize.to_s
+    rescue Addressable::URI::InvalidURIError, ArgumentError, TypeError
+      nil
     end
 
     private
@@ -222,7 +197,8 @@ class LinkChecker
     redirect_limit: DEFAULT_REDIRECT_LIMIT,
     max_total_duration: nil,
     cache: {},
-    resolver: CachedDnsResolver
+    resolver: CachedDnsResolver,
+    stopped_hosts: {}
   )
     @retries = retries
     @timeout = timeout
@@ -231,39 +207,41 @@ class LinkChecker
     @deadline = nil
     @cache = cache
     @resolver = resolver
+    # Host => URLs skipped. Once a host answers 429 ("too many requests"),
+    # we send it nothing more this run. Share it across one run's checkers.
+    @stopped_hosts = stopped_hosts
   end
 
   attr_reader :cache
 
-  # Return :ok, :broken, or :skipped depending on the check result.
+  # @param url [String] the URL to check (we check its normalized form)
+  # @return [Symbol] :ok, :fail, or :inconclusive
   def url_status(url)
-    return :broken if url.blank?
+    url = self.class.normalize_url(url)
+    return :inconclusive unless url
     return @cache[url] if @cache.key?(url)
 
-    @cache[url] = check_with_retries(url)
-  end
-
-  # Return true only if the URL was verified as reachable.
-  def url_ok?(url)
-    url_status(url) == :ok
+    status = check_with_retries(url)
+    @cache[url] = status unless status == :inconclusive
+    status
   end
 
   private
 
   # rubocop:disable-next Metrics/MethodLength
   def check_with_retries(url)
-    return :broken unless valid_http_url?(url)
+    return :fail unless valid_http_url?(url)
 
-    attempts = 0
-    while attempts <= @retries
-      status = perform_request(url, @redirect_limit)
-      return :ok if status == :ok
-      return :skipped if status == :skipped
-      return :broken if status == :permanent_failure
-
-      attempts += 1
+    host = URI.parse(url).host
+    if @stopped_hosts.key?(host)
+      @stopped_hosts[host] += 1
+      return :inconclusive
     end
-    :broken
+    @retries.succ.times do
+      status = perform_request(url, @redirect_limit)
+      return status unless status == :transient_failure
+    end
+    :fail
   end
 
   def valid_http_url?(url)
@@ -289,22 +267,24 @@ class LinkChecker
     false
   end
 
+  # @return [Symbol] :ok, :fail, :inconclusive, or :transient_failure
+  #   (worth retrying)
   # rubocop:disable-next Metrics/MethodLength, Metrics/AbcSize
   def perform_request(url, limit)
-    return :skipped if deadline_exceeded?
-    return :permanent_failure if limit <= 0
+    return :inconclusive if deadline_exceeded?
+    return :fail if limit <= 0
 
     uri = URI.parse(url)
-    return :permanent_failure unless valid_http_url?(url)
+    return :fail unless valid_http_url?(url)
 
     response = http_get(uri)
     classify_response(uri, response, limit)
   rescue SsrfFilter::Error
-    :permanent_failure
+    :fail
   rescue *webmock_blocked_request_errors
-    :skipped
+    :inconclusive
   rescue StandardError => e
-    return :skipped if test_harness_blocked?(e) || deadline_exceeded?
+    return :inconclusive if test_harness_blocked?(e) || deadline_exceeded?
 
     :transient_failure
   end
@@ -348,25 +328,27 @@ class LinkChecker
       :ok
     when Net::HTTPRedirection
       follow_redirect(uri, response['location'], limit)
-    when Net::HTTPTooManyRequests, Net::HTTPServerError
+    when Net::HTTPServerError
       :transient_failure
     else
-      :permanent_failure
+      code = response.code.to_i
+      @stopped_hosts[uri.host] ||= 0 if code == 429
+      INCONCLUSIVE_CODES.include?(code) ? :inconclusive : :fail
     end
   end
 
   def follow_redirect(base_uri, location, limit)
-    return :permanent_failure if location.blank?
+    return :fail if location.blank?
 
     target_url = URI.join(base_uri.to_s, location).to_s
     perform_request(target_url, limit - 1)
   rescue URI::InvalidURIError
-    :permanent_failure
+    :fail
   end
 
   # When running in the test suite with WebMock/VCR, unstubbed URLs in
   # unrelated tests raise NetConnectNotAllowedError or UnhandledHTTPRequestError.
-  # Treat those as skipped so unrelated controller/detective tests are unaffected.
+  # Treat those as inconclusive so unrelated controller/detective tests are unaffected.
   def test_harness_blocked?(exception)
     name = exception.class.name
     name.include?('NetConnectNotAllowedError') ||

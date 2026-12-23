@@ -1,0 +1,265 @@
+# frozen_string_literal: true
+
+# Copyright the Linux Foundation and the
+# OpenSSF Best Practices badge contributors
+# SPDX-License-Identifier: MIT
+
+require 'test_helper'
+require 'minitest/mock'
+
+# Project's broken-link checking (ProjectLinkChecking). The scenarios
+# follow the "Tests" section of docs/broken_link_checking_plan.md.
+# rubocop:disable-next Metrics/ClassLength
+class ProjectLinkCheckingTest < ActiveSupport::TestCase
+  include ActiveJob::TestHelper
+
+  DAY0 = Date.new(2026, 12, 1)
+  DOC = 'https://public.example.org/doc'
+  HOME = 'https://www.example.org/' # perfect_passing's homepage, normalized
+  REPO = 'https://www.example.org/code3'
+
+  # Hosts in the canaries and fixtures. Their fake DNS must not outlive
+  # these tests: other tests reach github.com through the same cache.
+  EXTRA_HOSTS = %w[github.com www.google.com www.nasa.gov api.rubyonrails.org].freeze
+
+  teardown { EXTRA_HOSTS.each { |host| Rails.cache.delete("dns:#{host}") } }
+
+  setup do
+    stub_link_check_dns(*EXTRA_HOSTS)
+    @project = projects(:perfect_passing)
+    # Met, and N/A, cite DOC (written with a fragment); Unmet cites it too.
+    @project.update_columns(
+      contribution_justification: "See #{DOC}#how.",
+      crypto_published_status: CriterionStatus::NA,
+      crypto_published_justification: "No crypto; #{DOC}",
+      crypto_working_status: CriterionStatus::UNMET,
+      crypto_working_justification: "See #{DOC}"
+    )
+  end
+
+  def apply(results, day, **)
+    @project.apply_link_results(results, today: DAY0 + day, **)
+  end
+
+  # Fail on days 0, 3, and 6 (Confirmed), then 20 (Final, by default).
+  def fail_until_final(*urls)
+    results = urls.index_with(:fail)
+    [0, 3, 6].each { |day| apply(results, day) }
+    apply(results, 20)
+  end
+
+  def entries
+    LinkFailureState.parse(@project.reload.pending_findings)
+  end
+
+  def purge_jobs
+    enqueued_jobs.count { |job| job['job_class'] == 'PurgeCdnProjectJob' }
+  end
+
+  test 'urls in use: base URLs and Met or N/A justifications' do
+    in_use = @project.link_urls_in_use
+    assert_equal [DOC, HOME, REPO].to_set, in_use
+    @project.homepage_url = 'not a URL'
+    assert_not_includes @project.base_link_urls.keys, HOME
+  end
+
+  test 'failures confirm silently; Final marks justifications, once' do
+    original = @project.contribution_justification
+    assert_equal({ confirmed: {}, final: {} }, apply({ DOC => :fail }, 0))
+    assert_equal 1, entries[DOC][:failures]
+    assert_equal DAY0 + 3, @project.recheck_due_on
+    apply({ DOC => :fail }, 3)
+    assert_equal({ DOC => nil }, apply({ DOC => :fail }, 6)[:confirmed])
+    assert_equal 1, @project.reload.unreported_broken_link_warning
+    assert_equal original, @project.contribution_justification
+
+    updated_at = @project.updated_at
+    assert_difference -> { @project.versions.count } => 1, -> { purge_jobs } => 2 do
+      assert_equal({ DOC => nil }, apply({ DOC => :fail }, 20)[:final])
+    end
+    @project.reload
+    marker = "// 🔗💥 Broken link (FAILED): <#{DOC}#how>, detected 2026-12-01. "
+    assert_equal "#{marker}#{original}", @project.contribution_justification
+    assert_equal CriterionStatus::UNKNOWN, @project.contribution_status
+    assert_equal CriterionStatus::NA, @project.crypto_published_status
+    assert_equal CriterionStatus::UNMET, @project.crypto_working_status
+    assert @project.crypto_working_justification.start_with?('// 🔗💥')
+    assert_equal 'in_progress', @project.badge_level
+    assert_operator @project.unreported_badge_loss, :>, 0
+    assert_equal '0', @project.versions.last.whodunnit
+    assert_equal updated_at, @project.updated_at
+    assert_nil entries[DOC]
+
+    # No repeats: the markers cover DOC, so it's no longer in use.
+    assert_no_difference -> { @project.versions.count } do
+      assert_equal({ confirmed: {}, final: {} }, apply({ DOC => :fail }, 23))
+    end
+    # Citing it again in normal text starts over.
+    @project.update!(contribution_justification: "Now #{DOC}", contribution_status: CriterionStatus::MET)
+    apply({ DOC => :fail }, 30)
+    assert_equal 1, entries[DOC][:failures]
+  end
+
+  test 'a success at any stage clears the entry' do
+    apply({ DOC => :fail }, 0)
+    apply({ DOC => :ok }, 1)
+    assert_nil @project.reload.pending_findings
+    assert_nil @project.recheck_due_on
+    [0, 3, 6].each { |day| apply({ DOC => :fail }, day) }
+    apply({ DOC => :inconclusive }, 7)
+    assert_equal DAY0 + 10, entries[DOC][:recheck_on]
+    apply({ DOC => :ok }, 8)
+    assert_empty entries
+  end
+
+  test 'Final base URLs keep their entry; one cited in justifications marks them too' do
+    assert_difference -> { purge_jobs } => 2 do
+      assert_equal({ HOME => :homepage_url, REPO => :repo_url }, fail_until_final(HOME, REPO)[:final])
+    end
+    @project.reload
+    assert_equal 'https://www.example.org/code3', @project.repo_url
+    assert_equal DAY0 + 20, entries[REPO][:final_on]
+    assert_equal DAY0, @project.broken_base_url_since(:repo_url)
+    assert_match 'Broken link (failing since 2026-12-01)',
+                 ApplicationController.helpers.broken_base_url_note(@project, :repo_url)
+    # The homepage is cited by every passing justification.
+    assert @project.description_good_justification.start_with?('// 🔗💥')
+    assert_equal CriterionStatus::UNKNOWN, @project.description_good_status
+
+    # Still broken: re-checked every S days, with nothing more to do.
+    assert_equal({ confirmed: {}, final: {} }, apply({ REPO => :fail }, 50))
+    assert_equal DAY0 + 80, entries[REPO][:recheck_on]
+    assert_difference -> { purge_jobs } => 2 do
+      apply({ REPO => :ok }, 51)
+    end
+    assert_nil @project.reload.broken_base_url_since(:repo_url)
+    assert_nil ApplicationController.helpers.broken_base_url_note(@project, :repo_url)
+  end
+
+  test 'entries for URLs no longer in use are dropped; others expire' do
+    apply({ DOC => :fail, REPO => :fail }, 0)
+    @project.update!(contribution_status: CriterionStatus::UNMET, crypto_published_status: CriterionStatus::UNMET)
+    apply({ DOC => :fail }, 3)
+    assert_equal [REPO], entries.keys
+    apply({}, 30)
+    assert_empty entries
+  end
+
+  test 'results apply to fresh data under a lock, and the owner gets a conflict' do
+    stale = Project.find(@project.id)
+    owner = Project.find(@project.id)
+    [0, 3, 6].each { |day| apply({ DOC => :fail }, day) }
+    owner.update!(contribution_justification: 'No links now.', crypto_published_justification: 'No crypto.')
+    assert_equal({ confirmed: {}, final: {} }, stale.apply_link_results({ DOC => :fail }, today: DAY0 + 20))
+    assert_equal 'No links now.', stale.contribution_justification
+    assert_equal 'No crypto.', stale.crypto_published_justification
+
+    # A Final while someone edits: their save gets the usual conflict.
+    editor = Project.find(@project.id)
+    fail_until_final(HOME) # Edits justifications citing it
+    editor.name = 'Changed'
+    assert_raises(ActiveRecord::StaleObjectError) { editor.save! }
+  end
+
+  test 'the check after a save starts with changed fields and only clears entries' do
+    apply({ REPO => :fail }, 0)
+    calls = []
+    checker = Object.new
+    checker.define_singleton_method(:url_status) do |url|
+      calls << url
+      url == DOC ? :fail : :ok
+    end
+    assert_equal ["#{DOC}#how"], @project.check_links_after_save!([:contribution_justification], checker: checker)
+    assert_equal [DOC, HOME, REPO], calls
+    assert_empty entries
+
+    stub_request(:get, DOC).to_return(status: 404)
+    stub_request(:get, HOME).to_return(status: 200)
+    stub_request(:get, REPO).to_return(status: 200)
+    assert_equal ["#{DOC}#how"], @project.check_links_after_save!([])
+    assert_nil @project.reload.pending_findings
+  end
+
+  test 'the batch: canary, due re-checks, rotation, summary' do
+    stub_request(:get, /./).to_return(status: 200)
+    stub_request(:get, DOC).to_return(status: 404)
+    @project.update_columns(
+      pending_findings: LinkFailureState.dump(nil, DOC => LinkFailureState.transition(nil, :fail, DAY0, base_url: false).first),
+      recheck_due_on: DAY0
+    )
+    summary = Project.check_projects_links(today: DAY0 + 3)
+    assert_nil summary[:aborted]
+    assert_equal 2, entries[DOC][:failures]
+    # Due projects aren't in that run's rotation.
+    assert_nil @project.last_link_check_at
+    assert_not_nil projects(:perfect).reload.last_link_check_at
+    assert_operator summary[:counts][:ok], :>, 0
+    assert_equal({ overdue: 0, oldest_overdue_days: nil }, summary.slice(:overdue, :oldest_overdue_days))
+    assert_empty summary[:inconclusive_hosts]
+
+    stub_request(:get, 'https://www.google.com/').to_return(status: 403)
+    assert_no_changes -> { @project.reload.pending_findings } do
+      assert_equal 'canary', Project.check_projects_links(today: DAY0 + 6)[:aborted]
+    end
+  end
+
+  test 'the batch: safeguard and a failing project change nothing else' do
+    stub_request(:get, /./).to_return(status: 200)
+    Project.stub(:link_safeguard_tripped?, true) do
+      assert_equal 'safeguard', Project.check_projects_links(today: DAY0)[:aborted]
+    end
+    assert_nil @project.reload.last_link_check_at
+    Project.stub(:find, ->(_id) { raise ActiveRecord::RecordNotFound }) do
+      assert_nil Project.check_projects_links(today: DAY0)[:aborted]
+    end
+
+    @project.update_columns(recheck_due_on: DAY0)
+    statistics = Project.send(:link_check_statistics, [], DAY0 + 4)
+    assert_equal({ overdue: 1, oldest_overdue_days: 4 }, statistics.slice(:overdue, :oldest_overdue_days))
+
+    fresh = { rotation: true, prior: [], results: (1..20).to_h { |n| ["u#{n}", :fail] } }
+    assert Project.send(:link_safeguard_tripped?, [fresh])
+    assert_not Project.send(:link_safeguard_tripped?, [fresh.merge(prior: fresh[:results].keys)])
+    assert_not Project.send(:link_safeguard_tripped?, [fresh.merge(rotation: false)])
+    assert_not Project.send(:link_safeguard_tripped?, [fresh.merge(results: fresh[:results].first(19).to_h)])
+  end
+
+  test 'one warning per Confirmed URL; recovered URLs are left out' do
+    owner = @project.user
+    owner.update!(important_notifications: true)
+    [0, 3, 6].each { |day| apply({ DOC => :fail, REPO => :fail }, day) }
+    stub_request(:get, DOC).to_return(status: 404)
+    stub_request(:get, REPO).to_return(status: 200)
+    assert_difference -> { ActionMailer::Base.deliveries.size } => 1 do
+      assert_equal 1, Project.send_broken_link_notifications
+    end
+    mail = ActionMailer::Base.deliveries.last
+    assert_equal [owner.email], mail.to
+    assert_includes mail.text_part.body.to_s, "#{DOC} (failing since 2026-12-01; we'll mark it broken on or after 2026-12-21)"
+    assert_not_includes mail.text_part.body.to_s, REPO
+    assert_equal [DOC], entries.keys
+    assert_equal DAY0, entries[DOC][:first_failed_on]
+    assert_not_nil entries[DOC][:notified_on]
+    assert_equal 0, @project.unreported_broken_link_warning
+    assert_equal 0, Project.send_broken_link_notifications
+
+    # All recovered: nothing to say.
+    @project.update_columns(unreported_broken_link_warning: 1)
+    @project.update_columns(pending_findings: LinkFailureState.dump(nil, entries.transform_values { |e| e.except(:notified_on) }))
+    stub_request(:get, DOC).to_return(status: 200)
+    assert_no_difference -> { ActionMailer::Base.deliveries.size } do
+      assert_equal 0, Project.send_broken_link_notifications
+    end
+    assert_equal 0, @project.reload.unreported_broken_link_warning
+    assert_empty entries
+  end
+
+  test 'opted-out owners get no warning; it stays pending' do
+    @project.user.update!(important_notifications: false)
+    [0, 3, 6].each { |day| apply({ DOC => :fail }, day) }
+    assert_no_difference -> { ActionMailer::Base.deliveries.size } do
+      assert_equal 0, Project.send_broken_link_notifications
+    end
+    assert_equal 1, @project.reload.unreported_broken_link_warning
+  end
+end

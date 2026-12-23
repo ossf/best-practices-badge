@@ -5,6 +5,7 @@
 # SPDX-License-Identifier: MIT
 
 require 'test_helper'
+require 'minitest/mock'
 
 # rubocop:disable-next Metrics/ClassLength
 class LinkCheckerTest < ActiveSupport::TestCase
@@ -34,46 +35,77 @@ class LinkCheckerTest < ActiveSupport::TestCase
     assert_equal [], LinkChecker.extract_urls('// https://www.example.org/comment')
   end
 
-  test 'extract_urls_including_flagged and marker helpers' do
-    flagged = LinkChecker.format_broken_prefix(
-      'See https://www.example.org/doc.', 'https://www.example.org/doc', '2026-10-01'
-    )
+  test 'markers: format, strip, and covered URLs' do
+    doc = 'https://www.example.org/doc'
+    once = LinkChecker.format_broken_prefix("See #{doc}#intro and https://x.org/y.", doc, '2026-10-01')
     assert_equal(
-      '// 🔗💥 Broken link (FAILED): ' \
-      '<https://www.example.org/doc>, detected 2026-10-01. ' \
-      'See https://www.example.org/doc.',
-      flagged
+      "// 🔗💥 Broken link (FAILED): <#{doc}>, detected 2026-10-01. " \
+      "See #{doc}#intro and https://x.org/y.",
+      once
     )
+    # A marker covers its URL anywhere in that justification (the text
+    # keeps the original), fragment or not; other URLs are still found.
+    assert_equal({ 'https://x.org/y' => 'https://x.org/y' }, LinkChecker.urls_in_justification(once))
+    twice = LinkChecker.format_broken_prefix(once, 'https://x.org/y', '2026-10-02')
+    assert_empty LinkChecker.urls_in_justification(twice)
+    assert_equal "See #{doc}#intro and https://x.org/y.", LinkChecker.strip_broken_link_markers(twice)
+    assert_match LinkChecker::BROKEN_LINK_PREFIX_REGEX, twice
     assert_equal(
-      ['https://www.example.org/doc'],
-      LinkChecker.extract_urls_including_flagged(flagged)
+      "// 🔗💥 Broken link (FAILED): <#{doc}>, detected 2026-10-01.",
+      LinkChecker.format_broken_prefix('', doc, '2026-10-01')
     )
-    assert_equal(
-      'See https://www.example.org/doc.',
-      LinkChecker.strip_broken_link_markers(flagged)
-    )
+  end
 
-    grace_text = LinkChecker.format_grace_warning(
-      'See https://www.example.org/doc.', 'https://www.example.org/doc',
-      '2026-10-01', 14
-    )
-    assert_equal Date.iso8601('2026-10-01'), LinkChecker.grace_detected_date(grace_text)
+  test 'normalize_url removes fragments and converts non-ASCII' do
+    assert_equal 'https://x.org/doc', LinkChecker.normalize_url('https://x.org/doc#FOO')
     assert_equal(
-      'See https://www.example.org/doc.',
-      LinkChecker.strip_broken_link_markers(grace_text)
+      'https://xn--r8jz45g.jp/%E3%83%91?q=%C3%A9',
+      LinkChecker.normalize_url('https://例え.jp/パ?q=é#frag')
     )
-    # The grace marker names the deadline: detected date plus grace_days.
-    assert_includes grace_text, 'fix by 2026-10-15)'
-    # A grace marker with an invalid date parses to nil, not an exception.
-    assert_nil LinkChecker.grace_detected_date(
-      'See https://www.example.org/doc. (// 🔗💥 Broken link (grace): ' \
-      '<https://www.example.org/doc>, detected 2026-99-99, fix by 2026-10-15)'
-    )
-    assert_equal(
-      '// 🔗💥 Broken link (FAILED): ' \
-      '<https://www.example.org/doc>, detected 2026-10-01.',
-      LinkChecker.format_broken_prefix('', 'https://www.example.org/doc', '2026-10-01')
-    )
+    [nil, '', 'ftp://x.org/f', 'https://exa mple.org/', 'https:///nohost'].each do |url|
+      assert_nil LinkChecker.normalize_url(url), url.inspect
+    end
+  end
+
+  test 'one fetch serves URLs that differ only in their fragment' do
+    stub = stub_request(:get, 'https://www.example.org/doc').to_return(status: 200)
+    checker = LinkChecker.new
+    assert_equal :ok, checker.url_status('https://www.example.org/doc#FOO')
+    assert_equal :ok, checker.url_status('https://www.example.org/doc#BAR')
+    assert_requested stub, times: 1
+  end
+
+  test 'a URL that will not parse is inconclusive' do
+    assert_equal :inconclusive, LinkChecker.new.url_status('https://exa mple.org/')
+    # url_status normalizes first, so only this backstop sees such a URL.
+    assert_not LinkChecker.new.send(:valid_http_url?, 'https://[::1]:badport/')
+  end
+
+  test 'refusals are inconclusive without retries; other 4xx fail' do
+    checker = LinkChecker.new(retries: 2)
+    [401, 403, 407, 451].each do |code|
+      url = "https://www.example.org/refused-#{code}"
+      stub = stub_request(:get, url).to_return(status: code)
+      assert_equal :inconclusive, checker.url_status(url), code
+      assert_requested stub, times: 1
+    end
+    stub_request(:get, 'https://www.example.org/gone').to_return(status: 410)
+    assert_equal :fail, checker.url_status('https://www.example.org/gone')
+  end
+
+  test 'after a 429, the run sends that host nothing more' do
+    stopped = {}
+    stub_request(:get, 'https://www.example.org/a').to_return(status: 429)
+    later = stub_request(:get, 'https://www.example.org/b')
+    other = stub_request(:get, 'https://public.example.org/c').to_return(status: 200)
+    assert_equal :inconclusive, LinkChecker.new(stopped_hosts: stopped).url_status('https://www.example.org/a')
+    # A fresh checker in the same run shares stopped_hosts.
+    checker = LinkChecker.new(stopped_hosts: stopped)
+    assert_equal :inconclusive, checker.url_status('https://www.example.org/b')
+    assert_equal :ok, checker.url_status('https://public.example.org/c')
+    assert_not_requested later
+    assert_requested other
+    assert_equal({ 'www.example.org' => 1 }, stopped)
   end
 
   test 'shared_status_cache seeds from Rails.cache and mirrors new statuses' do
@@ -87,17 +119,18 @@ class LinkCheckerTest < ActiveSupport::TestCase
 
     # A seeded status avoids a network request entirely.
     checker = LinkChecker.new(cache: cache)
-    assert checker.url_ok?(cached_url)
+    assert_equal :ok, checker.url_status(cached_url)
     assert_not_requested :get, cached_url
 
     # New statuses are mirrored into Rails.cache for later requests.
-    cache[uncached_url] = :broken
-    assert_equal :broken, Rails.cache.read(LinkChecker.status_cache_key(uncached_url))
+    cache[uncached_url] = :fail
+    assert_equal :fail, Rails.cache.read(LinkChecker.status_cache_key(uncached_url))
 
-    # :skipped means the check never ran; it must not overwrite a real
-    # status in the shared cache.
-    cache[uncached_url] = :skipped
-    assert_equal :broken, Rails.cache.read(LinkChecker.status_cache_key(uncached_url))
+    # An inconclusive result isn't cached at all.
+    blocked_url = 'https://www.example.org/inconclusive'
+    stub_request(:get, blocked_url).to_return(status: 403)
+    assert_equal :inconclusive, checker.url_status(blocked_url)
+    assert_not cache.key?(blocked_url)
   end
 
   test 'status_cache_key is stable and URL-safe' do
@@ -107,27 +140,27 @@ class LinkCheckerTest < ActiveSupport::TestCase
     assert_match(%r{\Alink-checker/status/[0-9a-f]{64}\z}, key)
   end
 
-  test 'url_ok? returns true for 200 OK and caches result' do
+  test 'url_status returns true for 200 OK and caches result' do
     url = 'https://www.example.org/working'
     stub = stub_request(:get, url).to_return(status: 200, body: 'ok')
 
     checker = LinkChecker.new
-    assert checker.url_ok?(url)
-    assert checker.url_ok?(url)
+    assert_equal :ok, checker.url_status(url)
+    assert_equal :ok, checker.url_status(url)
     assert_requested stub, times: 1
   end
 
-  test 'url_ok? does not read response bodies' do
+  test 'url_status does not read response bodies' do
     response = Net::HTTPOK.new('1.1', '200', 'OK')
     response.define_singleton_method(:read_body) { raise IOError, 'body read' }
     request = ->(_url, **_options, &block) { block.call(response) }
 
     SsrfFilter.stub(:get, request) do
-      assert LinkChecker.new.url_ok?('https://www.example.org/large')
+      assert_equal :ok, LinkChecker.new.url_status('https://www.example.org/large')
     end
   end
 
-  test 'url_ok? follows redirects including relative Location headers' do
+  test 'url_status follows redirects including relative Location headers' do
     start_url = 'https://www.example.org/old-doc'
     dest_url = 'https://www.example.org/new-doc'
     stub_request(:get, start_url)
@@ -136,56 +169,52 @@ class LinkCheckerTest < ActiveSupport::TestCase
       .to_return(status: 200, body: 'moved content')
 
     checker = LinkChecker.new
-    assert checker.url_ok?(start_url)
+    assert_equal :ok, checker.url_status(start_url)
   end
 
-  test 'url_ok? returns false for 404 Not Found without retrying' do
+  test 'url_status returns false for 404 Not Found without retrying' do
     url = 'https://www.example.org/missing'
     stub = stub_request(:get, url).to_return(status: 404, body: 'not found')
 
     checker = LinkChecker.new(retries: 2)
-    assert_not checker.url_ok?(url)
+    assert_equal :fail, checker.url_status(url)
     assert_requested stub, times: 1
   end
 
-  test 'url_ok? retries on transient 500 error and succeeds if recovered' do
+  test 'url_status retries on transient 500 error and succeeds if recovered' do
     url = 'https://www.example.org/flaky'
     stub = stub_request(:get, url)
            .to_return(status: 503)
            .then.to_return(status: 200, body: 'recovered')
 
     checker = LinkChecker.new(retries: 2)
-    assert checker.url_ok?(url)
+    assert_equal :ok, checker.url_status(url)
     assert_requested stub, times: 2
   end
 
-  test 'url_ok? returns false when transient errors persist past retries' do
+  test 'url_status returns false when transient errors persist past retries' do
     url = 'https://www.example.org/down'
     stub = stub_request(:get, url).to_return(status: 502)
 
     checker = LinkChecker.new(retries: 1)
-    assert_not checker.url_ok?(url)
+    assert_equal :fail, checker.url_status(url)
     assert_requested stub, times: 2
   end
 
-  test 'url_ok? rejects invalid URLs and private/local addresses' do
+  test 'url_status fails private/local addresses and credentials without a request' do
     checker = LinkChecker.new
-    assert_not checker.url_ok?('')
-    assert_not checker.url_ok?(nil)
-    assert_not checker.url_ok?('ftp://example.org/file')
-    assert_not checker.url_ok?('https://[::1]:badport/secret')
-    assert_not checker.url_ok?('https://user:pass@example.org/secret')
-    assert_not checker.url_ok?('http://localhost/admin')
-    assert_not checker.url_ok?('http://127.0.0.1/admin')
-    assert_not checker.url_ok?('http://169.254.169.254/latest/meta-data/')
-    assert_not checker.url_ok?('http://192.168.1.1/status')
-    assert_not checker.url_ok?('http://[::1]/status')
+    assert_equal :fail, checker.url_status('https://user:pass@example.org/secret')
+    assert_equal :fail, checker.url_status('http://localhost/admin')
+    assert_equal :fail, checker.url_status('http://127.0.0.1/admin')
+    assert_equal :fail, checker.url_status('http://169.254.169.254/latest/meta-data/')
+    assert_equal :fail, checker.url_status('http://192.168.1.1/status')
+    assert_equal :fail, checker.url_status('http://[::1]/status')
   end
 
   test 'DNS names resolving to private addresses are rejected without a request' do
     url = 'https://private.example.org/secret'
     checker = LinkChecker.new(resolver: ->(_host) { [IPAddr.new('127.0.0.1')] })
-    assert_not checker.url_ok?(url)
+    assert_equal :fail, checker.url_status(url)
     assert_not_requested :get, url
   end
 
@@ -195,7 +224,7 @@ class LinkCheckerTest < ActiveSupport::TestCase
     resolver = ->(host) { [IPAddr.new(host.start_with?('private') ? '10.0.0.1' : '1.1.1.1')] }
     stub_request(:get, url).to_return(status: 302, headers: { 'Location' => target })
     checker = LinkChecker.new(resolver: resolver)
-    assert_not checker.url_ok?(url)
+    assert_equal :fail, checker.url_status(url)
     assert_requested :get, url
     assert_not_requested :get, target
   end
@@ -204,13 +233,13 @@ class LinkCheckerTest < ActiveSupport::TestCase
     url = 'https://public.example.org/loop'
     stub = stub_request(:get, url).to_return(status: 302, headers: { 'Location' => url })
     checker = LinkChecker.new(redirect_limit: 2, resolver: ->(_host) { [IPAddr.new('1.1.1.1')] })
-    assert_not checker.url_ok?(url)
+    assert_equal :fail, checker.url_status(url)
     assert_requested stub, times: 2
 
     bad_redirect_url = 'https://public.example.org/bad-redirect'
     stub_request(:get, bad_redirect_url)
       .to_return(status: 302, headers: { 'Location' => 'http://[::1]:badport' })
-    assert_not checker.url_ok?(bad_redirect_url)
+    assert_equal :fail, checker.url_status(bad_redirect_url)
   end
 
   test 'network errors and test-harness blocks are handled' do
@@ -219,11 +248,10 @@ class LinkCheckerTest < ActiveSupport::TestCase
 
     err_url = 'https://public.example.org/socket-error'
     stub_request(:get, err_url).to_raise(SocketError.new('connection reset'))
-    assert_not checker.url_ok?(err_url)
+    assert_equal :fail, checker.url_status(err_url)
 
     blocked_url = 'https://public.example.org/unstubbed'
-    assert_equal :skipped, checker.url_status(blocked_url)
-    assert_not checker.url_ok?(blocked_url)
+    assert_equal :inconclusive, checker.url_status(blocked_url)
 
     # Verify fatal exceptions still propagate outside the retry handler.
     # rubocop:disable-next Lint/InheritException
@@ -233,19 +261,11 @@ class LinkCheckerTest < ActiveSupport::TestCase
     assert_raises(fatal_exception) { checker.url_status(fatal_url) }
   end
 
-  test 'WebMock blocks are skipped when VCR is disabled' do
+  test 'WebMock blocks are inconclusive when VCR is disabled' do
     VCR.turned_off do
       checker = LinkChecker.new
-      assert_equal :skipped, checker.url_status('https://public.example.org/blocked')
+      assert_equal :inconclusive, checker.url_status('https://public.example.org/blocked')
     end
-  end
-
-  test 'url_status distinguishes skipped checks from verified success' do
-    checker = LinkChecker.new(max_total_duration: -1)
-    skipped_url = 'https://www.example.org/skipped'
-
-    assert_equal :skipped, checker.url_status(skipped_url)
-    assert_not checker.url_ok?(skipped_url)
   end
 
   test 'max_total_duration bounds link checks and stops when deadline is exceeded' do
@@ -253,12 +273,12 @@ class LinkCheckerTest < ActiveSupport::TestCase
     stub = stub_request(:get, url).to_return(status: 200, body: 'ok')
 
     active_checker = LinkChecker.new(max_total_duration: 5)
-    assert active_checker.url_ok?(url)
+    assert_equal :ok, active_checker.url_status(url)
     assert_requested stub, times: 1
 
     expired_checker = LinkChecker.new(max_total_duration: -1)
     skipped_url = 'https://www.example.org/never-called'
-    assert_equal :skipped, expired_checker.url_status(skipped_url)
+    assert_equal :inconclusive, expired_checker.url_status(skipped_url)
     assert_not_requested :get, skipped_url
     assert_in_delta 0.001, expired_checker.send(:request_timeout_budget), 0.0001
   end

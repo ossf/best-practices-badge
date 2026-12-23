@@ -614,6 +614,8 @@ en:
         on your project page (see the "how to embed it" text just
         below if you don't know how to do that).
       lost_badge: Project has lost a badge.
+      broken_links: "We couldn't reach these links just now; please check
+        them: %{urls}"
       new_owner: Owner id (a positive integer), change to change ownership
       new_owner_repeat: Repeated new owner id (to confirm an ownership change)
       current_owner: "Current owner ID:"
@@ -830,6 +832,7 @@ en:
           and criterion justification text. This helps browser
           translation tools correctly identify the language of
           this content. Most projects use English.
+      broken_link: "Broken link (failing since %{date})"
       homepage_url:
         description: What is the URL for the project (as a whole)?
         placeholder: Project Website URL
@@ -1013,23 +1016,36 @@ en:
     subject_broken_links: Broken links detected in %{project_name}
       badge entry
     broken_links_body_html: |-
-      <h1>Broken Links Detected for %{project_name}</h1>
+      <h1>Broken links in %{project_name}</h1>
       <p>
-      An automated check detected broken links in your OpenSSF Best Practices
-      badge entry for "%{project_name}" at
-      <a href="%{project_info_url}">%{project_info_url}</a>.
-      </p>
-      <p>
-      Please update these links within %{grace_days} days so that the
-      corresponding criteria remain passing:
+      Our automated checks have found that these links in your OpenSSF
+      Best Practices badge entry for "%{project_name}" at
+      <a href="%{project_info_url}">%{project_info_url}</a>
+      have failed repeatedly over several days. We haven't changed
+      anything yet.
       </p>
     broken_links_body_text: |-
-      An automated check detected broken links in your OpenSSF Best Practices
-      badge entry for "%{project_name}" at
+      Our automated checks have found that these links in your OpenSSF
+      Best Practices badge entry for "%{project_name}" at
       %{project_info_url}
-
-      Please update these links within %{grace_days} days so that the
-      corresponding criteria remain passing:
+      have failed repeatedly over several days. We haven't changed
+      anything yet.
+    broken_link_item: "%{url} (failing since %{first_failed_on}; we'll mark
+      it broken on or after %{deadline})"
+    broken_links_after_html: |-
+      <p>
+      If a link works again, or you replace it, nothing more happens.
+      Otherwise, for a link in a justification, we'll mark it broken there
+      and change that criterion from Met to "?". For your home page or
+      repository URL, we'll show a broken-link note next to it; we never
+      change those ourselves.
+      </p>
+    broken_links_after_text: |-
+      If a link works again, or you replace it, nothing more happens.
+      Otherwise, for a link in a justification, we'll mark it broken there
+      and change that criterion from Met to "?". For your home page or
+      repository URL, we'll show a broken-link note next to it; we never
+      change those ourselves.
     new_project_heading: >-
       Thanks for adding your project to the Best Practices Badging
       Program

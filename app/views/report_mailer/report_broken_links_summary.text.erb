@@ -1,19 +1,23 @@
-This is an automated summary of broken links detected in project badge entries.
+Broken-link check summary (see docs/broken_link_checking_plan.md).
+<% if @summary[:aborted] %>
 
-<% @affected_entries.each do |entry| %>
-* Project <%= entry[:project].id %> (<%= entry[:project].name %>):
-<% if entry[:result][:newly_detected].any? %>
-  Newly detected broken links (grace period started):
-<% entry[:result][:newly_detected].each do |field, url| %>
-    - <%= field %>: <%= url %>
+ABORTED by the <%= @summary[:aborted] %>: we changed nothing this run.
 <% end %>
-<% end %>
-<% if entry[:result][:expired].any? %>
-  Expired broken links (marked as not passing):
-<% entry[:result][:expired].each do |field, url| %>
-    - <%= field %>: <%= url %>
+<% { confirmed: 'Newly Confirmed (owner will be warned)',
+     final: 'Newly Final (marked broken)' }.each do |event, heading| %>
+
+<%= heading %>:
+<% @summary[event].each do |project_id, urls| %>
+* Project <%= project_id %>:
+<% urls.each do |url, base_field| %>
+  - <%= url %><%= " (#{base_field})" if base_field %>
 <% end %>
 <% end %>
 <% end %>
+
+Results: <%= @summary[:counts].map { |result, count| "#{result} #{count}" }.join(', ') %>
+Hosts most often inconclusive: <%= @summary[:inconclusive_hosts].map { |host, count| "#{host} (#{count})" }.join(', ') %>
+Hosts stopped after a 429: <%= @summary[:stopped_hosts].map { |host, skipped| "#{host} (#{skipped} URLs skipped)" }.join(', ') %>
+Overdue re-checks: <%= @summary[:overdue] %><%= ", oldest #{@summary[:oldest_overdue_days]} days" if @summary[:oldest_overdue_days] %>
 
 <%= t 'report_mailer.ending' %>

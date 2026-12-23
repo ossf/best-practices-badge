@@ -1,0 +1,373 @@
+# frozen_string_literal: true
+
+# Copyright the Linux Foundation and the
+# OpenSSF Best Practices badge contributors
+# SPDX-License-Identifier: MIT
+
+# Broken-link checking for Project: which URLs matter, applying check
+# results to pending_findings, the daily batch, the check after a save, and
+# the owner's warning email. docs/broken_link_checking_plan.md is the
+# design and explains the why; LinkFailureState has the per-URL rules.
+# rubocop:disable-next Metrics/ModuleLength
+module ProjectLinkChecking
+  extend ActiveSupport::Concern
+
+  using SymbolRefinements
+
+  BASE_URL_FIELDS = %i[homepage_url repo_url].freeze
+
+  # Criteria that summarize other criteria; we don't check their links.
+  PREREQUISITE_CRITERIA = %i[achieve_passing achieve_silver].freeze
+  LINK_CRITERIA = (Criteria.all - PREREQUISITE_CRITERIA).freeze
+  LINK_FIELDS = (BASE_URL_FIELDS + LINK_CRITERIA.map(&:justification)).freeze
+  IN_USE_STATUSES = [CriterionStatus::MET, CriterionStatus::NA].freeze
+
+  # PaperTrail's whodunnit for our automated edits. No user has this ID
+  # (PostgreSQL IDs start at 1), and it keeps whodunnit a numeric string.
+  SYSTEM_USER_ID = 0
+
+  MAX_LINK_CHECKS = (ENV['BADGEAPP_MAX_LINK_CHECKS'] || 50).to_i
+  MAX_LINK_RECHECKS = (ENV['BADGEAPP_MAX_LINK_RECHECKS'] || 20).to_i
+  MAX_BROKEN_LINK_NOTIFICATIONS =
+    (ENV['BADGEAPP_MAX_BROKEN_LINK_NOTIFICATIONS'] || 10).to_i
+  LINK_ABORT_MIN_URLS = (ENV['BADGEAPP_LINK_ABORT_MIN_URLS'] || 20).to_i
+  LINK_ABORT_PERCENT = (ENV['BADGEAPP_LINK_ABORT_PERCENT'] || 50).to_i
+
+  # Seconds to spend checking one project's URLs (or one warning's).
+  LINK_CHECK_MAX_DURATION = 30
+  # The check after a save must keep saves fast: one short try per URL.
+  LINK_CHECK_SAVE_TIMEOUT = 3
+  LINK_CHECK_SAVE_MAX_DURATION = 10
+
+  # Known-good URLs on unrelated infrastructure. If either fails, our own
+  # network is probably the problem, so the batch changes nothing.
+  LINK_CANARY_URLS = %w[
+    https://github.com/ossf/best-practices-badge https://www.google.com/
+  ].freeze
+
+  # The rotation's order. Migration 20261212000000 indexes exactly this
+  # (PostgreSQL-specific; see docs/design.md), so change both together.
+  LINK_CHECK_ORDER =
+    'last_link_check_at ASC NULLS FIRST, tiered_percentage DESC, ' \
+    'updated_at ASC, id ASC'
+
+  # What send_broken_link_warning and NOTIFICATION_SERIES need; see the
+  # warning on LOSS_NOTIFY_PROJECT_FIELDS before trimming it.
+  BROKEN_LINK_NOTIFY_PROJECT_FIELDS =
+    'id, user_id, name, pending_findings, unreported_broken_link_warning, ' \
+    'broken_link_notification_send_attempts'
+
+  # @return [Hash{String=>String}] normalized URL => URL as written
+  def urls_in_field(field)
+    if BASE_URL_FIELDS.include?(field)
+      { LinkChecker.normalize_url(self[field]) => self[field] }.except(nil)
+    else
+      LinkChecker.urls_in_justification(self[field])
+    end
+  end
+
+  # @return [Hash{String=>Symbol}] normalized URL => base URL field
+  def base_link_urls
+    BASE_URL_FIELDS.each_with_object({}) do |field, urls|
+      urls_in_field(field).each_key { |url| urls[url] ||= field }
+    end
+  end
+
+  # The URLs whose failure would matter now; see the plan's "URLs in use".
+  # @return [Set<String>] normalized URLs
+  def link_urls_in_use
+    urls = base_link_urls.keys
+    LINK_CRITERIA.each do |criterion|
+      next if IN_USE_STATUSES.exclude?(self[criterion.status])
+
+      urls.concat(urls_in_field(criterion.justification).keys)
+    end
+    urls.to_set
+  end
+
+  # @param field [Symbol] :homepage_url or :repo_url
+  # @return [Date, nil] when the field's URL first failed, if it's Final
+  #   (the form shows a note next to it)
+  def broken_base_url_since(field)
+    entry = LinkFailureState.parse(pending_findings)[LinkChecker.normalize_url(self[field])]
+    entry[:first_failed_on] if entry&.dig(:final_on)
+  end
+
+  # Apply check results under a row lock, on freshly reloaded data (the
+  # owner may have edited the project meanwhile), so concurrent writers
+  # can't undo each other. See the plan's "Data" and "Entering Final".
+  # @param results [Hash{String=>Symbol}] normalized URL => :ok, :fail,
+  #   or :inconclusive
+  # @param today [Date]
+  # @param rotation [Boolean] true for the batch's whole-project check
+  # @return [Hash{Symbol=>Hash}] :confirmed and :final, each mapping a
+  #   URL to its base URL field (nil if it isn't one)
+  # rubocop:disable-next Metrics/MethodLength, Metrics/AbcSize
+  def apply_link_results(results, today: Time.now.utc.to_date, rotation: false)
+    events = { confirmed: {}, final: {} }
+    edited = false
+    old_levels = nil
+    purge =
+      with_lock do
+        old_levels = [badge_level, baseline_badge_level]
+        old_entries = LinkFailureState.parse(pending_findings)
+        in_use = link_urls_in_use
+        base = base_link_urls
+        entries = old_entries.slice(*in_use)
+        results.slice(*in_use).each do |url, result|
+          old = entries[url]
+          entry, event = LinkFailureState.transition(
+            old, result, today, base_url: base.key?(url)
+          )
+          entry ? entries[url] = entry : entries.delete(url)
+          next if event == :none
+
+          events[event][url] = base[url]
+          edited |= mark_broken_link(url, old[:first_failed_on]) if event == :final
+        end
+        entries.reject! { |_url, entry| LinkFailureState.expired?(entry, today) }
+        write_link_failures(entries, edited, events[:confirmed].any?, rotation, old_levels)
+        events[:final].any? || final_urls(old_entries) != final_urls(entries)
+      end
+    self.class.__send__(:purge_project_cdn_data, self) if purge
+    notify_if_levels_changed(*old_levels) if edited
+    events
+  end
+
+  # The check after a save; see the plan's "The check after a save".
+  # Only a success changes anything (it clears the URL's entry): one quick
+  # try is too weak to count as a failure.
+  # @param changed_fields [Array<Symbol>] fields the save changed; their
+  #   URLs are checked first
+  # @param checker [LinkChecker, nil] injectable for testing
+  # @return [Array<String>] the URLs (as written) that failed
+  def check_links_after_save!(changed_fields, checker: nil)
+    urls = save_check_urls(changed_fields)
+    checker ||= LinkChecker.new(
+      retries: 0, timeout: LINK_CHECK_SAVE_TIMEOUT,
+      max_total_duration: LINK_CHECK_SAVE_MAX_DURATION,
+      cache: LinkChecker.shared_status_cache(urls.keys)
+    )
+    results = urls.keys.index_with { |url| checker.url_status(url) }
+    apply_link_results(results.select { |_url, r| r == :ok }) if pending_findings.present?
+    urls.values_at(*results.keys.select { |url| results[url] == :fail })
+  end
+
+  # Record that the owner's warning covered these URLs (or was skipped).
+  def mark_links_notified(urls, today)
+    with_lock do
+      entries = LinkFailureState.parse(pending_findings)
+      urls.each { |url| entries[url] &&= entries[url].merge(notified_on: today) }
+      write_link_columns(pending_findings: LinkFailureState.dump(pending_findings, entries))
+    end
+  end
+
+  # Check URLs for the batch.
+  # @return [Hash] the project id, URL => result, whether it's the
+  #   whole-project rotation, and the URLs that had entries before
+  def link_check(checker, urls, rotation)
+    {
+      id: id, rotation: rotation,
+      results: urls.index_with { |url| checker.url_status(url) },
+      prior: LinkFailureState.parse(pending_findings).keys
+    }
+  end
+
+  # @return [Set<String>] URLs in use whose re-check is due
+  def due_link_urls(today)
+    due = LinkFailureState.parse(pending_findings).select { |_url, e| e[:recheck_on] <= today }
+    link_urls_in_use & due.keys
+  end
+
+  private
+
+  # Every URL in the project, those in changed fields first.
+  # @return [Hash{String=>String}] normalized URL => URL as written
+  def save_check_urls(changed_fields)
+    ((changed_fields & LINK_FIELDS) + LINK_FIELDS).uniq.reduce({}) do |all, field|
+      all.merge(urls_in_field(field)) { |_url, written, _again| written }
+    end
+  end
+
+  # Final for a justification URL: mark each justification that cites
+  # it, and change Met to "?" (we've lost the evidence, not shown it's
+  # unmet). @return [Boolean] true if anything changed
+  # It changes the project, so it isn't a predicate despite the Boolean.
+  # rubocop:disable-next Naming/PredicateMethod
+  def mark_broken_link(url, first_failed_on)
+    LINK_CRITERIA.map do |criterion|
+      written = urls_in_field(criterion.justification)[url]
+      next false unless written
+
+      self[criterion.justification] = LinkChecker.format_broken_prefix(
+        self[criterion.justification], written, first_failed_on.iso8601
+      )
+      self[criterion.status] = CriterionStatus::UNKNOWN if self[criterion.status] == CriterionStatus::MET
+      true
+    end.any?
+  end
+
+  # Save the new pending_findings and its derived columns. An edit to the
+  # owner's text is a real content change, so it's a normal save that
+  # PaperTrail records; touch: false keeps updated_at, which inactivity
+  # reminders use. Otherwise it's only bookkeeping.
+  # rubocop:disable-next Metrics/MethodLength, Metrics/ParameterLists
+  def write_link_failures(entries, edited, confirmed, rotation, old_levels)
+    columns = {
+      pending_findings: LinkFailureState.dump(pending_findings, entries),
+      # Only links have re-checks so far; another kind must fold in its own.
+      recheck_due_on: LinkFailureState.recheck_due(entries)
+    }
+    columns[:last_link_check_at] = Time.now.utc if rotation
+    if confirmed
+      columns[:unreported_broken_link_warning] = 1
+      columns[:broken_link_notification_send_attempts] = 0
+    end
+    unless edited
+      changed = columns.any? { |column, value| self[column] != value }
+      write_link_columns(columns) if changed
+      return
+    end
+    assign_attributes(columns)
+    update_badge_percentages
+    self.class.__send__(:record_pending_losses, self, *old_levels)
+    PaperTrail.request(whodunnit: SYSTEM_USER_ID) { save!(touch: false) }
+  end
+
+  # Write bookkeeping columns, and keep this object in step with them.
+  def write_link_columns(columns)
+    self.class.write_bookkeeping_columns(self, columns)
+    assign_attributes(columns)
+    clear_attribute_changes(columns.keys)
+  end
+
+  def final_urls(entries)
+    entries.select { |_url, entry| entry[:final_on] }.keys
+  end
+
+  # Tell the log list when an automated edit changed a badge level.
+  def notify_if_levels_changed(old_metal_level, old_baseline_level)
+    [[old_metal_level, badge_level], [old_baseline_level, baseline_badge_level]]
+      .each do |old_level, new_level|
+        next if new_level == old_level
+
+        ReportMailer.project_status_change(self, old_level, new_level).deliver_now
+      end
+  end
+
+  # Class methods (ActiveSupport::Concern extends Project with these).
+  module ClassMethods
+    # The daily batch; see the plan's "The batch". If the canary or the
+    # safeguard says our own network is the problem, it changes nothing.
+    # @param today [Date]
+    # @return [Hash] the run's summary, also emailed to the log list
+    # rubocop:disable-next Metrics/MethodLength, Metrics/AbcSize
+    def check_projects_links(today: Time.now.utc.to_date)
+      stopped_hosts = {}
+      cache = {} # Per run; never the save check's shared cache
+      new_checker =
+        lambda do
+          LinkChecker.new(
+            max_total_duration: LINK_CHECK_MAX_DURATION,
+            cache: cache, stopped_hosts: stopped_hosts
+          )
+        end
+      summary = { confirmed: {}, final: {}, stopped_hosts: stopped_hosts }
+      checks = []
+      canary = new_checker.call
+      if LINK_CANARY_URLS.all? { |url| canary.url_status(url) == :ok }
+        checks = link_checks(today, new_checker)
+        summary[:aborted] = 'safeguard' if link_safeguard_tripped?(checks)
+      else
+        summary[:aborted] = 'canary'
+      end
+      apply_link_checks(checks, today, summary) unless summary[:aborted]
+      summary.merge!(link_check_statistics(checks, today))
+      ReportMailer.report_broken_links_summary(summary).deliver_now
+      summary
+    end
+
+    # Send warnings for Confirmed broken links, reusing the badge-loss
+    # sending loop (cap, retries, and outcomes; see send_notifications).
+    # @return [Integer] number of emails sent
+    def send_broken_link_notifications
+      send_notifications(
+        select(BROKEN_LINK_NOTIFY_PROJECT_FIELDS)
+          .where('unreported_broken_link_warning > 0').reorder(:id),
+        MAX_BROKEN_LINK_NOTIFICATIONS, Project::NOTIFICATION_SERIES[:broken_link]
+      ) { |project, user| send_broken_link_warning(project, user) }
+    end
+
+    private
+
+    # Re-checks that are due, then the rotation. A project is checked
+    # once per run.
+    def link_checks(today, new_checker)
+      due = where(recheck_due_on: ..today)
+            .reorder(:recheck_due_on, :id).limit(MAX_LINK_RECHECKS).to_a
+      rotation = where.not(id: due.map(&:id))
+                      .reorder(Arel.sql(LINK_CHECK_ORDER)).limit(MAX_LINK_CHECKS)
+      due.map { |p| p.link_check(new_checker.call, p.due_link_urls(today), false) } +
+        rotation.map { |p| p.link_check(new_checker.call, p.link_urls_in_use, true) }
+    end
+
+    # Did too many rotation URLs fail that hadn't failed before? Then our
+    # network or DNS probably broke mid-run.
+    def link_safeguard_tripped?(checks)
+      fresh =
+        checks.select { |check| check[:rotation] }
+              .flat_map { |check| check[:results].except(*check[:prior]).values }
+      fresh.size >= LINK_ABORT_MIN_URLS &&
+        fresh.count(:fail) * 100 > fresh.size * LINK_ABORT_PERCENT
+    end
+
+    def apply_link_checks(checks, today, summary)
+      checks.each do |check|
+        events = find(check[:id]).apply_link_results(
+          check[:results], today: today, rotation: check[:rotation]
+        )
+        events.each { |event, urls| summary[event][check[:id]] = urls if urls.any? }
+      rescue StandardError => e # Don't let one project stop the run
+        Rails.logger.error("Link check of project #{check[:id]} failed: #{e.class}: #{e.message}")
+        Sentry.capture_exception(e)
+      end
+    end
+
+    # @return [Hash] result counts, the hosts that most often wouldn't
+    #   answer, and the overdue re-check backlog
+    def link_check_statistics(checks, today)
+      results = checks.flat_map { |check| check[:results].to_a }
+      inconclusive =
+        results.filter_map { |url, r| URI.parse(url).host if r == :inconclusive }
+      overdue = where(recheck_due_on: ...today)
+      oldest = overdue.minimum(:recheck_due_on)
+      {
+        counts: results.map(&:last).tally,
+        inconclusive_hosts: inconclusive.tally.max_by(5, &:last),
+        overdue: overdue.count, oldest_overdue_days: oldest && (today - oldest).to_i
+      }
+    end
+
+    # Warn about this project's Confirmed URLs not yet warned about,
+    # leaving out any that work again. See the plan's "Sending the warning".
+    # @return [Symbol] :sent, or :not_relevant if there's nothing to say
+    def send_broken_link_warning(project, user)
+      today = Time.now.utc.to_date
+      checker = LinkChecker.new(max_total_duration: LINK_CHECK_MAX_DURATION)
+      results = unwarned_links(project).keys.index_with { |url| checker.url_status(url) }
+      # This reloads project, so unwarned_links below sees the result.
+      project.apply_link_results(results.select { |_url, r| r == :ok }, today: today)
+      links = unwarned_links(project)
+      return :not_relevant if links.empty?
+
+      ReportMailer.email_broken_links_owner(project, user, links).deliver_now!
+      project.mark_links_notified(links.keys, today)
+      :sent
+    end
+
+    def unwarned_links(project)
+      LinkFailureState.parse(project.pending_findings)
+                      .select { |_url, entry| entry[:confirmed_on] && !entry[:notified_on] }
+    end
+  end
+end

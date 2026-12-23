@@ -14,6 +14,22 @@ module ProjectsHelper
   # Only allow lowercase letters, digits, underscore, and hyphen
   SECTION_ID_INVALID_CHARS = /[^a-z0-9_-]/
 
+  # A note next to a broken homepage_url or repo_url; see
+  # docs/broken_link_checking_plan.md, "Showing broken base URLs".
+  # @param project [Project] the project
+  # @param field [Symbol] :homepage_url or :repo_url
+  # @return [String, nil] the note's HTML, nil if the URL isn't broken
+  def broken_base_url_note(project, field)
+    since = project.broken_base_url_since(field)
+    return unless since
+
+    tag.span(
+      "#{LinkChecker::BROKEN_LINK_EMOJI} " \
+      "#{t('projects.form_basics.broken_link', date: since.iso8601)}",
+      class: 'text-danger'
+    )
+  end
+
   # Invoke markdown processor, which is in its own module.
   # @param content [String] the content to render as Markdown
   # @return [String] rendered HTML

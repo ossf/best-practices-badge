@@ -292,51 +292,37 @@ class ReportMailer < ApplicationMailer
     end
   end
 
-  # Notify project owner that broken links were detected on their badge entry
-  # and that they have a grace period to fix them before criteria fail.
-  # rubocop:disable-next Metrics/AbcSize, Metrics/CyclomaticComplexity
-  def email_broken_links_owner(
-    project,
-    broken_links,
-    grace_days = Project::BROKEN_LINK_GRACE_DAYS
-  )
-    return if project.nil? || project.id.nil? || project.user_id.nil?
-    return if broken_links.blank?
+  # Warn a project owner about Confirmed broken links, using a pre-fetched
+  # user (send_notifications has already checked they want such email).
+  # @param project [Project] the project
+  # @param user [User] the project owner (already loaded)
+  # @param links [Hash{String=>Hash}] URL => LinkFailureState entry
+  def email_broken_links_owner(project, user, links)
+    return unless user&.deliverable_email?
 
     @project = project
-    user = User.find_by(id: project.user_id)
-    return unless user&.important_notifications? && user.deliverable_email?
-
-    @broken_links = broken_links
-    @grace_days = grace_days
+    @links = links
     @project_info_url =
       project_url(@project, locale: user.preferred_locale.to_sym)
-    @email_destination = user.email
     set_standard_headers
     I18n.with_locale(user.preferred_locale.to_sym) do
       mail(
-        to: @email_destination,
-        subject: t(
-          'report_mailer.subject_broken_links',
-          project_name: project.name,
-          default: "Broken links detected in #{project.name} badge entry"
-        ).strip
+        to: user.email,
+        subject: t('report_mailer.subject_broken_links', project_name: project.name).strip
       )
     end
   end
 
-  # Report summary of broken links detected/expired across projects.
-  def report_broken_links_summary(affected_entries)
-    return if REPORT_LOG_EMAIL.blank? || affected_entries.blank?
+  # Report one broken-link batch run to the log list.
+  # @param summary [Hash] from Project.check_projects_links
+  def report_broken_links_summary(summary)
+    return if REPORT_LOG_EMAIL.blank?
 
-    @report_destination = REPORT_LOG_EMAIL
-    @affected_entries = affected_entries
+    @summary = summary
     set_standard_headers
-    I18n.with_locale(I18n.default_locale) do
-      mail(
-        to: @report_destination,
-        subject: 'Summary of broken links detected in project badge entries'
-      )
-    end
+    mail(
+      to: REPORT_LOG_EMAIL,
+      subject: 'Broken-link check summary'
+    )
   end
 end

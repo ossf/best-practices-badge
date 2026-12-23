@@ -46,8 +46,8 @@ task daily: %i[environment record_daily_stat] do
   puts "Purged #{purged_resubmissions} stale pending resubmission(s)."
   day_for_monthly = (ENV['BADGEAPP_DAY_FOR_MONTHLY'] || '5').to_i
   Rake::Task['monthly'].invoke if Time.now.utc.day == day_for_monthly
-  # Check links so broken links are detected and the grace period advances.
-  # Run last: it is slow, and a failure here must not skip the tasks above.
+  # Check links (docs/broken_link_checking_plan.md). Run last: it is
+  # slow, and a failure here must not skip the tasks above.
   # Owner warning emails are sent separately by the daily 'reminders' task,
   # which calls Project.send_broken_link_notifications.
   Rake::Task['check_broken_links'].invoke
