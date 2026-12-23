@@ -370,9 +370,13 @@ commands:
       - run:
           name: Install Bundle
           # Note: --path=vendor/bundle removed, we don't need it.
+          # --jobs=2, not 4: when the cache misses, every native gem
+          # compiles, and with Ruby 4 four at once ran out of the 4GiB
+          # that "resource_class: medium" shares among all containers
+          # (see PR #2947).
           command: >
             bundle check ||
-            bundle install --jobs=4 --retry=3
+            bundle install --jobs=2 --retry=3
 
   # docs/login-session-18.md step 20: extracted from the deploy job so
   # rotate-db-credentials (below) doesn't carry a second copy of a
