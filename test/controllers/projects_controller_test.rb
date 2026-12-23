@@ -572,6 +572,8 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     get "/en/projects/#{@project.id}/passing.md"
     assert_response :success
     assert_includes @response.body, 'The project website MUST provide information on how'
+    # Agents read this before proposing answers; ask for evidence, unescaped.
+    assert_includes @response.body, "that's specific to this project"
     assert_includes @response.body, 'Passing'
     assert_not_includes @response.body, 'Silver'
     assert_not_includes @response.body, 'Gold'
