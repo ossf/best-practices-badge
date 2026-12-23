@@ -2305,6 +2305,39 @@ A pull request bumping `.ruby-version` needs no other change: the
 `build` job reads that file and downloads the matching interpreter, so
 the tests genuinely run on the Ruby being proposed.
 
+## Ruby 4 compiles native gems in parallel, so set MAKEFLAGS
+
+RubyGems 4, which ships with Ruby 4, runs `make -j(CPUs+1)` for every
+native gem unless `MAKEFLAGS` is set (see `Gem::Installer#build_jobs`
+and `Gem::Ext::Builder.make`). The RubyGems with Ruby 3.4 ran `make`
+serially. On top of `bundle install -j4`, that compiles libsass (in
+`sassc`) too many files at once. In CircleCI's "medium" class (4GiB
+shared by all of a job's containers), memory pegged at 100% and every
+run of the Ruby 4 upgrade (PR #2947) was killed while installing
+`sassc`. Lowering `bundle install --jobs` didn't help: it limits how
+many gems build at once, not how many compilers run within one gem.
+
+This only bites when gems compile from scratch, which happens when the
+cache misses, e.g., after a Ruby upgrade. Setting `MAKEFLAGS=-j1`
+restores Ruby 3.4's serial compiles:
+
+* **CircleCI:** the "Install Bundle" step in `.circleci/config.yml`
+  sets it.
+* **Heroku:** set it as a config var on *both* apps before deploying
+  Ruby 4, since Heroku's build also has limited memory:
+
+  ```sh
+  heroku config:set MAKEFLAGS=-j1 -a staging-bestpractices
+  heroku config:set MAKEFLAGS=-j1 -a production-bestpractices
+  ```
+
+  The `heroku/ruby` buildpack passes config vars to its
+  `bundle install -j4` (its `pipe(..., user_env: true)`), and
+  `MAKEFLAGS` isn't on its denylist. Nothing in the repository can do
+  this; it has to come from the environment. The running app also sees
+  `MAKEFLAGS`, which is harmless, since nothing runs `make` at runtime.
+  Leave it set: it matters again at every Ruby upgrade.
+
 ## Deploying without a development environment
 
 **DONE 2026-08-08.** Deploying needs `git` and the right to push, and
