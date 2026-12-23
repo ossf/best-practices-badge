@@ -161,10 +161,12 @@ class CriteriaTest < ActiveSupport::TestCase
     assert_equal '', key_with_nil_value(Criteria.for_js)
   end
 
-  test 'criteria caches are filled at boot and frozen' do
-    # Threads share these; see config/initializers/zzz_eager_load_helpers.rb
-    %i[@criteria @criteria_levels @active].each do |name|
-      assert Criteria.instance_variable_get(name).frozen?, name
+  test 'criteria are built once and frozen' do
+    # Threads share these; see Criteria::LOADED
+    loaded = Criteria.const_get(:LOADED)
+    assert loaded.frozen?
+    %i[criteria criteria_levels active].each do |name|
+      assert loaded.public_send(name).frozen?, name
     end
     assert Criteria['0'].frozen?
     assert Criteria.active('0').frozen?

@@ -26,11 +26,11 @@ module ApplicationHelper
   # Pre-computed section dropdown data for project show navigation.
   # Lazy-initialized (memoized) to avoid I18n initialization order issues.
   # Eagerly triggered during app boot
-  # (see config/initializers/zz_eager_load_helpers.rb) to ensure
+  # (see config/initializers/zzz_eager_load_helpers.rb) to ensure
   # single-threaded initialization before Puma starts its thread pool.
   # @return [Hash{Symbol => Array<Hash>}] frozen hash keyed by locale;
   #   each value is an array of {name:, level:} section descriptors
-  # rubocop:disable-next Metrics/MethodLength, Style/MethodCalledOnDoEndBlock
+  # rubocop:disable-next Metrics/MethodLength, Style/MethodCalledOnDoEndBlock, ThreadSafety/ClassInstanceVariable
   def self.project_nav_sections
     @project_nav_sections ||= {}.tap do |hash|
       I18n.available_locales.each do |locale|
