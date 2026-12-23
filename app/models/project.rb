@@ -9,7 +9,6 @@ require 'security_utils'
 # rubocop:disable-next Metrics/ClassLength
 class Project < ApplicationRecord
   has_many :additional_rights, dependent: :destroy
-  cattr_accessor :skip_callbacks
   # We could add something like this:
   # + has_many :users, through: :additional_rights
   # but we don't, because we don't use the other information about those users.
@@ -375,7 +374,7 @@ class Project < ApplicationRecord
   has_paper_trail
 
   before_validation :normalize_entry_locale
-  before_save :update_badge_percentages, unless: :skip_callbacks
+  before_save :update_badge_percentages
 
   # Invalidate the cached unfiltered index count whenever a project is added
   # or removed (edits never change the total). Best-effort per process: with
@@ -834,7 +833,6 @@ class Project < ApplicationRecord
     levels.each do |l|
       raise ArgumentError, "Invalid level: #{l}" unless l.in? Criteria.keys
     end
-    Project.skip_callbacks = true
     changed = 0
     Project.find_each(batch_size: BULK_RECALC_BATCH_SIZE) do |project|
       modified = false
@@ -887,7 +885,6 @@ class Project < ApplicationRecord
       changed += 1
       purge_project_cdn_data(project)
     end
-    Project.skip_callbacks = false
     # Say what we did.  purge_all logged nothing on success, so its
     # effect could never be confirmed from the log afterward; see
     # docs/warning_failures.md.
@@ -988,10 +985,8 @@ class Project < ApplicationRecord
     levels.each do |l|
       raise ArgumentError, "Invalid level: #{l}" unless l.in? Criteria.keys
     end
-    # No skip_callbacks here: we never call project.save!, so the
-    # before_save callback cannot fire.  update_columns bypasses callbacks
-    # unconditionally, making skip_callbacks both unnecessary and risky
-    # (an exception would leave it true for the process lifetime).
+    # We never call project.save!, so the before_save callback can't fire;
+    # update_columns bypasses callbacks.
     Project.find_each(batch_size: BULK_RECALC_BATCH_SIZE) do |project|
       apply_badge_warning_for_project(project, levels,
                                       effective_date: effective_date,
