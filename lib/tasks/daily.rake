@@ -44,6 +44,10 @@ task daily: %i[environment record_daily_stat] do
   puts "Purged #{purged_sessions} stale login session(s)."
   purged_resubmissions = PendingResubmission.purge_stale
   puts "Purged #{purged_resubmissions} stale pending resubmission(s)."
+  # A killed worker can't requeue the fill, so retry it here; see
+  # FillGithubAccountIdsJob.retry_if_failed.
+  retried_fill = FillGithubAccountIdsJob.retry_if_failed
+  puts 'Retried the failed GitHub account ID fill.' if retried_fill
   day_for_monthly = (ENV['BADGEAPP_DAY_FOR_MONTHLY'] || '5').to_i
   Rake::Task['monthly'].invoke if Time.now.utc.day == day_for_monthly
   # Check links (docs/broken_link_checking_plan.md). Run last: it is

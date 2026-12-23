@@ -1830,7 +1830,7 @@ desc 'Count projects lacking a GitHub account ID, show the latest fill job'
 task github_account_ids_status: :environment do
   puts "#{Project.lacking_github_account_id.count} GitHub repo URLs have " \
        'no recorded GitHub account ID.'
-  job = SolidQueue::Job.where(class_name: 'FillGithubAccountIdsJob').order(:created_at).last
+  job = FillGithubAccountIdsJob.latest
   if job
     puts "Latest fill job: #{job.status || 'unknown'}, " \
          "resumed #{job.arguments['resumptions'] || 0} times, created #{job.created_at}"

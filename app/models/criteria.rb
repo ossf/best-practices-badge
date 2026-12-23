@@ -24,6 +24,11 @@ class Criteria
 
   FIELDS_TO_OMIT = %w[description details rationale autofill].freeze
 
+  # All the criteria (see LOADED): criteria by level and then name, the
+  # levels of each criterion name, and each level's active (neither future
+  # nor obsolete) criteria.
+  Loaded = Data.define(:criteria, :criteria_levels, :active)
+
   attr_accessor(*ACCESSORS)
 
   class << self
@@ -34,77 +39,52 @@ class Criteria
     # @param key [String, Symbol] the criteria level key
     # @return [Hash] criteria hash for the specified level
     def [](key)
-      instantiate if @criteria.blank?
-      @criteria[key]
+      LOADED.criteria[key]
     end
 
     # Returns active (non-future) criteria for a specific level.
     # @param level [String, Integer] the badge level
     # @return [Array<Criteria>] array of active criteria for the level
     def active(level)
-      instantiate if @criteria.blank?
-      @active ||= {}
-      @active[level] ||=
-        @criteria[level].values.reject { |c| c.future? || c.obsolete? }
+      LOADED.active[level]
     end
 
     # Returns all unique criteria names across all levels.
     # @return [Array<Symbol>] array of all criteria names
     def all
-      instantiate if @criteria.blank?
-      @criteria.values.map(&:keys).flatten.uniq
+      LOADED.criteria.values.map(&:keys).flatten.uniq
     end
 
     # Iterates over each [level, criteria_hash] pair.
     # @yield [Array(String, Hash)] level key and its criteria hash
     # @return [void]
     def each
-      instantiate if @criteria.blank?
-      @criteria.each { |level| yield level }
+      LOADED.criteria.each { |level| yield level }
     end
 
     # Iterates over each level's criteria hash.
     # @yield [Hash] criteria hash for one level
     # @return [void]
     def each_value
-      instantiate if @criteria.blank?
-      @criteria.each_value { |level_data| yield level_data }
+      LOADED.criteria.each_value { |level_data| yield level_data }
     end
 
     # No longer needed. Instead use "Project::LEVEL_IDS.each"
     # def each_key
-    #   instantiate if @criteria.blank?
-    #   @criteria.each_key { |level_key| yield level_key }
+    #   LOADED.criteria.each_key { |level_key| yield level_key }
     # end
 
     # Returns all levels where a particular criterion is present.
     # @param criterion [String, Symbol] the criterion name
     # @return [Array<String>] array of levels containing this criterion
     def get_levels(criterion)
-      instantiate if @criteria.blank?
-      @criteria_levels[criterion]
-    end
-
-    # Creates class instances from CriteriaHash on first use.
-    # Populates @criteria and @criteria_levels class variables.
-    # @return [void]
-    def instantiate
-      # Creates class instances on first use and after reload! in rails console
-      CriteriaHash.each do |level, level_hash|
-        level_hash.each do |criterion|
-          name = criterion.first.to_sym
-          ((@criteria ||= {})[level] ||= {})[name] =
-            new({ name: name, level: level }.merge(criterion[1]))
-          ((@criteria_levels ||= {})[name] ||= []).append(level)
-        end
-      end
+      LOADED.criteria_levels[criterion]
     end
 
     # Returns all level keys defined in the criteria.
     # @return [Array<String>] level keys, e.g. ['passing', 'silver', 'gold']
     def keys
-      instantiate if @criteria.blank?
-      @criteria.keys
+      LOADED.criteria.keys
     end
 
     # Returns the raw CriteriaHash used to populate criteria instances.
@@ -156,6 +136,41 @@ class Criteria
 
       nested = backend.nested_hash(locale, path)
       nested ? nested.keys.sort : []
+    end
+
+    private
+
+    # @return [Loaded] the criteria, built from CriteriaHash and frozen
+    def build_loaded
+      criteria, criteria_levels = build_criteria
+      Loaded.new(
+        criteria: criteria.transform_values(&:freeze).freeze,
+        criteria_levels: criteria_levels.transform_values(&:freeze).freeze,
+        active: criteria.transform_values { |by_name| active_only(by_name) }.freeze
+      )
+    end
+
+    # Builds (without publishing) the criteria from CriteriaHash.
+    # @return [Array(Hash, Hash)] criteria by level and then name, and
+    #   the levels of each criterion name
+    def build_criteria
+      criteria = {}
+      criteria_levels = {}
+      CriteriaHash.each do |level, level_hash|
+        level_hash.each do |criterion|
+          name = criterion.first.to_sym
+          (criteria[level] ||= {})[name] =
+            new({ name: name, level: level }.merge(criterion[1]))
+          (criteria_levels[name] ||= []).append(level)
+        end
+      end
+      [criteria, criteria_levels]
+    end
+
+    # @param by_name [Hash{Symbol => Criteria}] one level's criteria
+    # @return [Array<Criteria>] frozen list of those neither future nor obsolete
+    def active_only(by_name)
+      by_name.values.reject { |c| c.future? || c.obsolete? }.freeze
     end
   end
 
@@ -294,4 +309,10 @@ class Criteria
     level_num2 = level_to_number(level2)
     level_num1 > level_num2
   end
+
+  # All the criteria, built once as the class loads. This is last because it
+  # calls the methods above. Threads share it, and that's safe for the same
+  # reasons as Badge::BADGES: the class loads only once, and it's frozen.
+  LOADED = build_loaded
+  private_constant :LOADED
 end

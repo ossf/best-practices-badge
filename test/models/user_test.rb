@@ -5,6 +5,7 @@
 # SPDX-License-Identifier: MIT
 
 require 'test_helper'
+require 'minitest/mock'
 
 # rubocop:disable-next Metrics/ClassLength
 class UserTest < ActiveSupport::TestCase
@@ -522,5 +523,31 @@ class UserTest < ActiveSupport::TestCase
     User.where(id: user.id).update_all(
       ['original_email = ?, email = ?', ciphertext, ciphertext]
     )
+  end
+
+  def github_auth(uid, name)
+    {
+      provider: 'github', uid: uid,
+      info: { name: name, email: "#{name}@example.org", nickname: name }
+    }
+  end
+
+  test 'overlapping GitHub signups each get their own user' do
+    second = nil
+    # While the first signup sends its welcome email, a second signup
+    # completes, as another thread could. Only the first call overlaps.
+    overlap =
+      lambda do |user|
+        unless second
+          second = :running
+          second = User.create_with_omniauth(github_auth('9002', 'bob'))
+        end
+        ActionMailer::MessageDelivery.new(UserMailer, :github_welcome, user)
+      end
+    UserMailer.stub(:github_welcome, overlap) do
+      first = User.create_with_omniauth(github_auth('9001', 'alice'))
+      assert_equal '9001', first.uid
+    end
+    assert_equal '9002', second.uid
   end
 end

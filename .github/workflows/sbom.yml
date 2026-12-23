@@ -135,7 +135,7 @@ jobs:
       # Sigstore's own first-party installer action. cosign fetches its
       # binary at runtime, so the harden-runner egress log above records it.
       - name: Install cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       # Sign the SBOM with cosign KEYLESS (Sigstore) signing. This is fully
       # automatic in CI, with no stored private key. cosign obtains a

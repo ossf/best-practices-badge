@@ -33,7 +33,9 @@ fi
 # enable Heroku Exec and read our piped input as the answer), so show
 # everything we hid and fail, instead of silently printing nothing.
 filter_output() {
+  # The remote side is a pty, so lines may end in CR; strip it first.
   awk '
+    { sub(/\r$/, "") }
     NR <= 2 { head[NR] = $0 }
     NR > 3 { print prev }
     { prev = $0 }

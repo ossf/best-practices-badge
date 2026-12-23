@@ -213,7 +213,9 @@ class User < ApplicationRecord
   # @return [User] the created and saved user instance
   def self.create_with_omniauth(auth)
     # We'll enforce some limits to prevent serious bugs in the GitHub response
-    @user = User.new(
+    # Use a local variable, never `@user` in a class method that's shared
+    # by every thread, else overlapping signups could get each other's user.
+    user = User.new(
       provider: auth[:provider], uid: auth[:uid],
       name: auth[:info][:name]&.slice(0, 255),
       email: auth[:info][:email]&.slice(0, 255),
@@ -222,11 +224,11 @@ class User < ApplicationRecord
     )
     # GitHub is a trusted service for us, so not validating its info
     # isn't a problem. If GitHub becomes malicious, validations
-    # won't save us. We did a few slides to prevent
-    # some of the worst nonsense earlier in this method.
-    @user.save!(validate: false)
-    @user.send_github_welcome_email if @user.email
-    @user
+    # won't save us. The calls above to `slice` limit the
+    # length of what GitHub sends that we accept.
+    user.save!(validate: false)
+    user.send_github_welcome_email if user.email
+    user
   end
 
   # Activates an account by setting activated flag and timestamp.

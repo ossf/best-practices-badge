@@ -104,19 +104,17 @@ class BadgeTest < ActiveSupport::TestCase
     assert(widths.values.all? { |w| w.is_a?(Integer) && w.positive? })
   end
 
-  test 'Badge.reset_widths! clears cached widths' do
-    # Access widths to cache them
-    Badge.badge_widths
-    # Reset the cache
-    Badge.reset_widths!
-    # Access again - should still work (rebuilds cache)
-    widths = Badge.badge_widths
-    assert_equal 206, widths.length
-  end
-
   test 'read_svg_file returns empty string for non-existent file' do
     # Test the rescue clause for missing files
     result = Badge.send(:read_svg_file, 'nonexistent-badge-level')
     assert_equal '', result
+  end
+
+  test 'badges are built once and frozen' do
+    # Threads share these; see Badge::BADGES
+    assert Badge.const_get(:BADGES).frozen?
+    assert Badge.badge_widths.frozen?
+    assert_same Badge['passing'], Badge['passing']
+    assert_equal 206, Badge.all.length
   end
 end

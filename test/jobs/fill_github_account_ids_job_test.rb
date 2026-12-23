@@ -33,4 +33,16 @@ class FillGithubAccountIdsJobTest < ActiveJob::TestCase
       assert_no_enqueued_jobs
     end
   end
+
+  test 'retry_if_failed retries only a failed job' do
+    assert_not FillGithubAccountIdsJob.retry_if_failed # No job yet
+    job = SolidQueue::Job.create!(
+      queue_name: 'default', class_name: 'FillGithubAccountIdsJob', arguments: {}
+    )
+    assert_not FillGithubAccountIdsJob.retry_if_failed # Ready, not failed
+    job.ready_execution.destroy!
+    job.failed_with(SolidQueue::Processes::ProcessPrunedError.new(Time.current))
+    assert FillGithubAccountIdsJob.retry_if_failed
+    assert_equal :ready, job.reload.status
+  end
 end

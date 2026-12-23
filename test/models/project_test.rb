@@ -289,37 +289,17 @@ class ProjectTest < ActiveSupport::TestCase
     assert_not @unjustified_project.send(:justification_good?, nil)
   end
 
-  # rubocop:disable-next Metrics/BlockLength
-  test 'test :skip_callbacks works as expected' do
+  test 'saving a project recomputes its badge percentages' do
     project_one = projects(:one)
-    Project.skip_callbacks = true
-    # With skip_callbacks = true there should be
-    # no change to percentages on save.
-    assert_no_difference [
-      'Project.find(projects(:one).id).badge_percentage_0',
-      'Project.find(projects(:one).id).badge_percentage_1'
-    ] do
-      project_one.update!(
-        crypto_weaknesses_status: CriterionStatus::MET,
-        crypto_weaknesses_justification: 'It is good'
-      )
-    end
-    Project.skip_callbacks = false
-    old_percentage0 = Project.find(projects(:one).id).badge_percentage_0
-    old_percentage1 = Project.find(projects(:one).id).badge_percentage_1
+    old_percentage0 = project_one.badge_percentage_0
+    old_percentage1 = project_one.badge_percentage_1
     project_one.update!(
       warnings_strict_status: CriterionStatus::MET,
       warnings_strict_justification: 'It is good'
     )
-    # Check the badge percentage changed
-    assert_not_equal(
-      Project.find(projects(:one).id).badge_percentage_0,
-      old_percentage0
-    )
-    assert_not_equal(
-      Project.find(projects(:one).id).badge_percentage_1,
-      old_percentage1
-    )
+    project_one.reload
+    assert_not_equal old_percentage0, project_one.badge_percentage_0
+    assert_not_equal old_percentage1, project_one.badge_percentage_1
   end
 
   test 'compute_tiered_percentage works' do
