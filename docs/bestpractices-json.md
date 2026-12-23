@@ -17,11 +17,14 @@ You can then download its status as
 Edit the result to record just what's true, and put it in your other project.
 
 In a `.bestpractices.json` file,
-a status `?` or `"unknown"` means **"I don't know the answer"**
-and are **ignored entirely**.
-This lets you safely reuse JSON files containing placeholder `?` values
+a status `?` or `"unknown"` means **"I don't know the answer"**,
+so it's **ignored entirely**, along with its paired justification.
+This lets you safely reuse JSON files containing placeholder `?` values.
 That means that if you forget to remove a `?` placeholder, no problem,
 it will be ignored.
+We also ignore a blank or unrecognized status and its paired
+justification; see
+[Status Value `?` Is Ignored](automation-proposals.md#status-value--is-ignored).
 
 ## Triggering automation
 

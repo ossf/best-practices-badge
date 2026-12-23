@@ -3185,6 +3185,25 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert_not divergent.key?(:contribution_status), 'proposed ? should not be divergent'
   end
 
+  # A justification paired with *any* ignored status ('?', blank, or
+  # unrecognized) is ignored too, even when forced; it was written for an
+  # answer we aren't using. (A justification with no status is still used;
+  # see 'apply_query_string_automation maps justification to status field'.)
+  test 'apply_query_string_automation: justification ignored with ignored status' do
+    ['?', 'unknown', '', 'Mett'].each do |status|
+      controller = setup_automation_controller
+      @project.contribution_status = CriterionStatus::MET
+      @project.contribution_justification = 'Has CONTRIBUTING.md'
+      run_automation(controller,
+                     'contribution_status' => status,
+                     'contribution_justification' => 'Proposed text',
+                     'overrides' => 'contribution_*')
+      assert_equal 'Has CONTRIBUTING.md', @project.contribution_justification,
+                   "justification should be ignored with status #{status.inspect}"
+      assert_empty controller.instance_variable_get(:@overridden_fields)
+    end
+  end
+
   test 'apply_query_string_automation: invalid proposed status skipped entirely' do
     controller = setup_automation_controller
     @project.contribution_status = CriterionStatus::UNMET

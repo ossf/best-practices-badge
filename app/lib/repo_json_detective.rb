@@ -98,11 +98,20 @@ class RepoJsonDetective < Detective
       field_sym = CriterionFieldValidator.validate_field_name(key)
       next unless field_sym && CriterionFieldValidator.status_field?(field_sym)
 
+      just_field = CriterionFieldValidator.status_to_justification_field(field_sym)
+      # Mark the paired justification as handled even if we ignore this
+      # status, so the second pass won't use it on its own. This deliberately
+      # covers *every* ignored status, not just '?' (unknown): also blank,
+      # non-text, and unrecognized values. The justification was written for
+      # an answer we aren't using, so it could mislead next to a different,
+      # real answer. ProjectsController#unusable_status_proposed? does the
+      # same for URL proposals. See docs/automation-proposals.md.
+      processed_justifications.add(just_field)
+
       parsed = CriterionFieldValidator.parse_status_value(value)
       next if parsed.nil? # Ignores '?', empty, and invalid
 
       # Get corresponding justification from JSON if present
-      just_field = CriterionFieldValidator.status_to_justification_field(field_sym)
       json_justification = json_data[just_field.to_s]
       validated_just = json_justification ? CriterionFieldValidator.validate_justification(json_justification) : nil
 
@@ -111,8 +120,6 @@ class RepoJsonDetective < Detective
         confidence: 3.5,
         explanation: validated_just || I18n.t('detectives.repo_json.field_from_file')
       }
-
-      processed_justifications.add(just_field) # Mark as handled
     end
 
     # Second pass: standalone justifications (no corresponding status)

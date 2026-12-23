@@ -286,7 +286,8 @@ Status fields (`*_status`) accept the following string values
 | `Met` | Criterion is met |
 
 Blank or invalid status values are silently rejected;
-the field keeps its previous value.
+the field keeps its previous value. We also ignore the justification
+paired with them (see [Status Value `?` Is Ignored](#status-value--is-ignored)).
 
 **Note:** Not all criteria allow `N/A`.
 The `na_allowed` attribute in the criteria YAML files controls whether
@@ -307,6 +308,13 @@ unknown", such a tool would erase answers that people or other tools
 had already provided. This also lets projects copy `.bestpractices.json`
 files from templates or other projects that are filled with `?`
 placeholders, without clearing their existing answers.
+
+When we ignore a proposed status, we also ignore the justification
+proposed with it. This applies to *every* status we ignore, not just `?`:
+it also applies to a blank or unrecognized status (e.g., `Yes` or a typo
+like `Mett`). That justification was written for an answer we aren't
+using, so it could mislead if shown next to a different, existing answer.
+A justification proposed without any status is still used.
 
 ## Justification Values
 

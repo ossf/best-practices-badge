@@ -1885,7 +1885,8 @@ class ProjectsController < ApplicationController
 
   # Normalize URL params into the proposals format used by classify_status_pass
   # and classify_non_status_pass. Only valid fields for the current section are
-  # included; unparsable or UNKNOWN status values are pre-screened out.
+  # included. Statuses we can't use ('?', blank, or unrecognized) are
+  # pre-screened out, and so are the justifications paired with them.
   # @param valid_fields [Set<Symbol>]
   # @param forced_fields [Set<Symbol>]
   # @return [Hash{Symbol => Hash}] { value:, forced:, explanation:, ... }
@@ -1898,8 +1899,8 @@ class ProjectsController < ApplicationController
 
       field_name = field_sym.to_s
       if field_name.end_with?('_status')
-        parsed = parse_status_value(value)
-        next if parsed.nil? || parsed == CriterionStatus::UNKNOWN
+        parsed = usable_status_value(value)
+        next if parsed.nil?
 
         justification_key = field_name.sub('_status', '_justification')
         proposals[field_sym] = {
@@ -1915,7 +1916,30 @@ class ProjectsController < ApplicationController
         }
       end
     end
-    proposals
+    proposals.delete_if { |field_sym, _| paired_status_ignored?(field_sym, proposals) }
+  end
+
+  # Is this a justification whose paired status was also proposed, but
+  # ignored? We check after building proposals, so each status is parsed
+  # only once: a status that was sent but isn't in proposals was ignored.
+  # This deliberately covers *every* ignored status, not just '?' (unknown):
+  # it also covers a blank status and an unrecognized one (e.g., "Yes" or a
+  # typo like "Mett"). In each case the justification was written for an
+  # answer we aren't using, so we ignore it along with its status; otherwise
+  # it could fill in, or (if forced) replace, the justification of a
+  # different, real answer. A justification proposed with no status
+  # parameter at all is still used.
+  # RepoJsonDetective does the same for .bestpractices.json.
+  # See docs/automation-proposals.md.
+  # @param field_sym [Symbol] a proposed field's name
+  # @param proposals [Hash{Symbol => Hash}] the proposals built so far
+  # @return [Boolean] true iff it's a justification to ignore
+  def paired_status_ignored?(field_sym, proposals)
+    field_name = field_sym.to_s
+    return false unless field_name.end_with?('_justification')
+
+    status_name = field_name.delete_suffix('_justification') + '_status'
+    params.key?(status_name) && !proposals.key?(status_name.to_sym)
   end
 
   # Read URL query-string params and apply them as automation proposals to
@@ -2167,13 +2191,15 @@ class ProjectsController < ApplicationController
     original
   end
 
-  # Parse a status value from URL parameter
+  # Parse a proposed status value from a URL parameter, returning nil for
+  # any value a proposal can't use: '?' (unknown), blank, or unrecognized.
   # External status values are always strings: '?', 'Unmet', 'N/A', 'Met'
   # (case-insensitive, with whitespace stripped)
   # @param value [String] Value from URL parameter
-  # @return [Integer, nil] Status integer or nil if invalid
-  def parse_status_value(value)
-    CriterionStatus.parse(value)
+  # @return [Integer, nil] Status integer, or nil if it's to be ignored
+  def usable_status_value(value)
+    parsed = CriterionStatus.parse(value)
+    parsed unless parsed == CriterionStatus::UNKNOWN
   end
 
   # Classify Chief proposals into @automated_fields, @overridden_fields, and
