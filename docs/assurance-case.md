@@ -2327,8 +2327,9 @@ in seconds, where that limit is not to be exceeded).
 If unspecified they have the default values specified in the code.
 General per-IP limits are implemented by Rack::Attack in
 `config/initializers/rack_attack.rb`.
-Limits on specific actions (logins, signups, and password reset requests)
-are implemented in their controllers by `rate_limit_create`
+Limits on specific actions (logins, signups, password reset requests,
+and profile updates) are implemented in their controllers by
+`rate_limit_action` (or `rate_limit_create`, its shorthand for create)
 (in `app/controllers/application_controller.rb`), which uses Rails'
 `rate_limit`. We do these in the controllers, not in Rack::Attack, so
 every path that routes to the action counts (e.g., `/en/login.html` and
@@ -2353,6 +2354,12 @@ These settings are
   tests check it does.
 - signup/ip (`UsersController`)
 - password_resets/ip (`PasswordResetsController`)
+- user_update/id and user_update/email (`UsersController`). Every profile
+  update emails the account, and an email change also emails the old and
+  new addresses, so we limit updates per account and per submitted email
+  (normalized like logins/email). That keeps anyone from using us to
+  flood an address with mail. They count only updates by someone allowed
+  to make them, so others can't use up an account's allowance.
 
 Both Rack::Attack and `rate_limit` keep their counts in `Rails.cache`,
 which we configure as an in-memory store in each process. So each

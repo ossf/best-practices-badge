@@ -36,8 +36,7 @@ class PasswordResetsController < ApplicationController
   # going to go beyond what some might see as the minimum, and instead
   # do what we can to maximize our users' privacy.
   def create
-    @user = User.find_by(email: hash_param(:password_reset)[:email],
-                         provider: 'local')
+    @user = User.find_local_by_email(hash_param(:password_reset)[:email])
     if @user
       # NOTE: We send the password reset to the email address originally
       # created by the *original* user, and *not* to the requester
@@ -117,7 +116,7 @@ class PasswordResetsController < ApplicationController
 
   # Obtain User information
   def obtain_user
-    @user = User.find_by(email: params[:email])
+    @user = User.find_local_by_email(params[:email])
   end
 
   # Confirms a valid user.

@@ -21,6 +21,15 @@ class UsersController < ApplicationController
   # Counter automated account creation (signup).
   rate_limit_create 'ip', env: 'RATE_SIGNUP_IP', limit: 20, period: 10.seconds
 
+  # Every profile update emails the account (and, on an email change, the
+  # old and new addresses), so limit updates per account and per submitted
+  # email. These run after the checks above, so only updates by someone
+  # allowed to make them are counted. Normal users rarely hit these.
+  rate_limit_action 'id', only: :update, env: 'RATE_USER_UPDATE_ID',
+                          limit: 10, period: 1.hour, by: :updated_user_id
+  rate_limit_action 'email', only: :update, env: 'RATE_USER_UPDATE_EMAIL',
+                             limit: 5, period: 1.hour, by: :update_email_key
+
   # These are the permitted parameters in compute_user_params.
   PERMITTED_PARAMS = %i[
     name email password password_confirmation
@@ -262,7 +271,7 @@ class UsersController < ApplicationController
       return
     end
     user_parameter_values = compute_user_params
-    @user = User.find_by(email: user_parameter_values[:email])
+    @user = User.find_local_by_email(user_parameter_values[:email])
     if @user
       # If user exists but is not activated, retry activation unless too soon
       if !@user.activated
@@ -459,6 +468,20 @@ class UsersController < ApplicationController
     return false unless current_user
 
     user == current_user || current_user.admin?
+  end
+
+  # Key for the per-account update rate limit. We use the id of the user
+  # redir_unless_current_user_can_edit loaded, not params[:id], since
+  # several spellings of params[:id] (e.g., "7" and "07") find one user.
+  # @return [Integer] the id of the user being updated
+  def updated_user_id
+    @user.id
+  end
+
+  # Key for the per-email update rate limit; see email_param_key.
+  # @return [String, nil] the normalized email, or nil if there isn't one
+  def update_email_key
+    email_param_key(:user)
   end
 
   # Confirm that this user can edit; sets @user to the user to process
