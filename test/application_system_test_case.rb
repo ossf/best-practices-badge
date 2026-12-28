@@ -143,12 +143,18 @@ module SystemTestChromedriver
   end
 end
 
+HEADLESS = ENV.fetch('DRIVER', 'headless_chrome').start_with?('headless')
+
 # Even headless, Chrome's GPU process connects to any display it's told
 # about, which can open an empty window (e.g., compart's weston). Headed
 # runs (e.g., DRIVER=chrome) need the display, so leave it alone for them.
-if ENV.fetch('DRIVER', 'headless_chrome').start_with?('headless')
-  %w[WAYLAND_DISPLAY DISPLAY].each { |name| ENV.delete(name) }
-end
+%w[WAYLAND_DISPLAY DISPLAY].each { |name| ENV.delete(name) } if HEADLESS
+
+# Browser window's width and height. The width must keep our header from
+# collapsing into the hamburger menu, which hides links that tests click on.
+# Headed, the height must also fit on a typical screen, or GNOME may shrink
+# the window.
+SCREEN_SIZE = [1400, HEADLESS ? 1400 : 800].freeze
 
 if SELENIUM_REMOTE_URL.nil?
   explicit = ENV.fetch('SE_CHROMEDRIVER', nil)
@@ -235,8 +241,11 @@ class ApplicationSystemTestCase < ActionDispatch::SystemTestCase
   # headed, in a container as well as here. See docs/testing.md.
   driver = ENV['DRIVER'].try(:to_sym)
   driven_by :selenium, using: driver || :headless_chrome,
-            screen_size: [1400, 1400], options: SELENIUM_OPTIONS do |option|
+            screen_size: SCREEN_SIZE, options: SELENIUM_OPTIONS do |option|
     option.add_argument('no-sandbox')
+    # Rails resizes the window only after it opens, and GNOME on Wayland
+    # often ignores that, so also open it at the right size.
+    option.add_argument("window-size=#{SCREEN_SIZE.join(',')}") unless HEADLESS
     # Use /tmp instead of /dev/shm for Chrome's shared memory. /dev/shm is
     # often capped at 64MB in containers/CI; when it fills under load the
     # renderer process crashes, killing the browser session and cascading into
