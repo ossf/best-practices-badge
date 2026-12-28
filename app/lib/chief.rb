@@ -74,17 +74,17 @@ class Chief
   # Given two changesets, produce merged "best" version
   # When confidence is the same, c1 wins.
   # Adds a :forced flag based on confidence level (internal detail not exposed)
-  def merge_changeset(c1, c2)
+  # @param limit [Numeric] maximum confidence allowed for anything from c2
+  def merge_changeset(c1, c2, limit: MAX_CONFIDENCE)
     result = c1.dup
     c2.each do |field, data|
-      next if result.key?(field) &&
-              (data[:confidence] <= result[field][:confidence])
+      confidence = [data[:confidence], limit].min
+      next if result.key?(field) && confidence <= result[field][:confidence]
 
       # Add forced flag based on confidence (hide confidence from callers)
-      enhanced_data = data.dup
-      enhanced_data[:forced] =
-        data[:confidence].present? && data[:confidence] >= CONFIDENCE_OVERRIDE
-      result[field] = enhanced_data
+      result[field] = data.merge(
+        confidence: confidence, forced: confidence >= CONFIDENCE_OVERRIDE
+      )
     end
     result
   end
@@ -137,17 +137,41 @@ class Chief
     I18n.locale = original_locale
   end
 
+  # Return the lowest confidence of the guesses in current_data, that is,
+  # of the values that aren't also in solid_data. Return nil if none.
+  def guess_confidence(current_data, solid_data, current_proposal)
+    current_data.filter_map do |field, value|
+      current_proposal[field][:confidence] if value != solid_data[field]
+    end.min
+  end
+
   # Invoke one "Detective", which will
   # analyze the project and reply with an updated changeset in the form
   # { fieldname1: { value: value, confidence: 1..5, explanation: text}, ...}
+  #
+  # A conclusion can't be more certain than a guess it depends on; otherwise
+  # we could override a user's answer using a guess we wouldn't even save.
+  # So we first analyze using only solid inputs (the project's own values and
+  # forced proposals). If there are also guesses (unforced proposals), we
+  # analyze again with them, and limit the confidence of *those* results.
+  # Merging keeps the more confident result, so adding a weak guess
+  # never weakens a conclusion that the solid inputs already justify.
   # rubocop:disable-next Metrics/MethodLength
   def propose_one_change(detective, current_proposal)
     begin
-      current_data = compute_current(
-        detective.class::INPUTS, @evidence.project, current_proposal
+      inputs = detective.class::INPUTS
+      current_data = compute_current(inputs, @evidence.project, current_proposal)
+      solid_data = compute_current(
+        inputs, @evidence.project, current_proposal.select { |_, data| data[:forced] }
       )
-      result = detective.analyze(@evidence, current_data)
+      limit = guess_confidence(current_data, solid_data, current_proposal)
+
+      result = detective.analyze(@evidence, solid_data)
       current_proposal = merge_changeset(current_proposal, result)
+      if limit
+        result = detective.analyze(@evidence, current_data)
+        current_proposal = merge_changeset(current_proposal, result, limit: limit)
+      end
     # If we're in production, ignore exceptions from detectives.
     # That way we just autofill less, instead of completely failing.
     rescue @intercept_exception => e

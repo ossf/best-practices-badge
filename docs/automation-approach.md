@@ -78,6 +78,11 @@ the hash exposed to the controller, keeping that detail internal.
 Currently confidence scales from 0..5 and `CONFIDENCE_OVERRIDE` is 4;
 these confidence values are never shown publicly (so we can change them).
 
+A conclusion is never more certain than a guess (unforced proposal) it
+depends on. For example, if we only guessed the license, we don't force
+answers based on that license. Chief first runs each detective without any
+guesses, so a guess never weakens a conclusion that didn't need it.
+
 The public Chief methods used by the controller are:
 
 - `propose_changes(needed_fields:, changed_fields:, only_consider_overrides:)`:

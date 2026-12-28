@@ -421,4 +421,48 @@ class ChiefTest < ActiveSupport::TestCase
     assert_equal project1[:contribution_status],
                  project2[:contribution_status]
   end
+
+  # Guesses a license and a home page, but isn't sure enough to force them.
+  class GuessDetective < Detective
+    INPUTS = [].freeze
+    OUTPUTS = %i[license homepage_url].freeze
+
+    def analyze(_evidence, _current)
+      {
+        license: { value: 'MIT', confidence: 3, explanation: 'Guess' },
+        homepage_url: { value: 'https://example.com', confidence: 1, explanation: 'Guess' }
+      }
+    end
+  end
+
+  # @return [Hash] what detective_class proposes after GuessDetective runs
+  def proposals_after_guesses(detective_class)
+    chief = Chief.new(@sample_project, proc {})
+    guesses = chief.propose_one_change(GuessDetective.new, {})
+    chief.propose_one_change(detective_class.new, guesses)
+  end
+
+  test 'a conclusion based on a guess is no more certain than the guess' do
+    result = proposals_after_guesses(FlossLicenseDetective)[:floss_license_status]
+    assert_equal CriterionStatus::MET, result[:value]
+    assert_equal 3, result[:confidence]
+    assert_not result[:forced], 'A guess must not override the user'
+  end
+
+  test 'a conclusion based on the user-provided value is still forced' do
+    @sample_project.license = 'MIT'
+    result = proposals_after_guesses(FlossLicenseDetective)[:floss_license_status]
+    assert_equal 5, result[:confidence]
+    assert result[:forced]
+  end
+
+  test 'a guess does not weaken a conclusion that did not need it' do
+    # The project's own http: URL is enough to reject a claim to use https,
+    # even though we also have a weak guess about its home page.
+    @sample_project.repo_url = 'http://example.com/repo'
+    result = proposals_after_guesses(ProjectSitesHttpsDetective)[:sites_https_status]
+    assert_equal CriterionStatus::UNMET, result[:value]
+    assert_equal 5, result[:confidence]
+    assert result[:forced]
+  end
 end
