@@ -143,6 +143,13 @@ module SystemTestChromedriver
   end
 end
 
+# Even headless, Chrome's GPU process connects to any display it's told
+# about, which can open an empty window (e.g., compart's weston). Headed
+# runs (e.g., DRIVER=chrome) need the display, so leave it alone for them.
+if ENV.fetch('DRIVER', 'headless_chrome').start_with?('headless')
+  %w[WAYLAND_DISPLAY DISPLAY].each { |name| ENV.delete(name) }
+end
+
 if SELENIUM_REMOTE_URL.nil?
   explicit = ENV.fetch('SE_CHROMEDRIVER', nil)
   # Snap's launcher needs snap-confine's file capabilities, which the

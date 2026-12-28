@@ -35,7 +35,7 @@ class StaticPagesControllerTest < ActionDispatch::IntegrationTest
     #
     # There's a weird test environment artifact I haven't been
     # able to track down.  The view response sometimes has an original url of
-    # http://127.0.0.1:31337 and other times it's http://www.example.com.
+    # http://127.0.0.1:PORT and other times it's http://www.example.com.
     # Values such as "request.host" are consistently the second value.
     # This doesn't happen when we only test this file, but instead happens
     # when there's a full "rails test" - which means some other test
