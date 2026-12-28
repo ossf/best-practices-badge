@@ -418,10 +418,10 @@ A single standalone container serves one session at a time
 We never need more than one. `lib/tasks/default.rake:25` says
 `test:optimized` "runs regular tests (parallelized) then system tests
 (serial)", and `test/test_helper.rb:148` gives the reason: system tests
-are serial because `Capybara.server_port` is fixed at 31337. The scale
-is 22 test cases in 10 files. Parallel system tests are blocked today by
+are serial because `Capybara.server_port` was fixed at 31337. The scale
+is 22 test cases in 10 files. Parallel system tests were blocked then by
 that fixed port, not by the browser, so this decision forecloses
-nothing.
+nothing. (Since 2026-12-28 the kernel picks Capybara's port.)
 
 Checked, and we use none of the APIs a remote browser complicates: no
 `attach_file` and therefore no file-detector problem, no `within_window`
@@ -3007,7 +3007,7 @@ the merged report lists five command names, exactly as a healthy run
 does, and the count of covered lines is the only thing that changed.
 
 **And the system tests should never have been parallel anyway.**
-`Capybara.server_port` is fixed at 31337, which is why they are serial.
+`Capybara.server_port` was fixed at 31337, which is why they were serial.
 Run locally with the variable set, they fail: 1 failure and 2 errors,
 against 0 on the same commit without it. CI got away with it, probably
 because the single Selenium session serialises the browser work, so the
@@ -3496,9 +3496,9 @@ cause.
   the count: `should_parallelize?` is
   `(ENV["PARALLEL_WORKERS"] || tests_count > threshold) && many_workers?`,
   so setting it also suppresses the threshold that keeps our 23 system
-  tests serial. Parallel system tests then collide on
-  `Capybara.server_port` 31337 and overwrite each other's SimpleCov
-  results. Tune with `parallelize(workers:)` instead.
+  tests serial. Parallel system tests then overwrite each other's
+  SimpleCov results (and, until 2026-12-28, collided on
+  `Capybara.server_port` 31337). Tune with `parallelize(workers:)` instead.
 * On two processors the test suite is fastest at **about twice** that
   many workers, not at exactly that many, because much of it waits on
   PostgreSQL. Measured: 85.5s at 2, 74.8s at 4, 89.0s at 8.
