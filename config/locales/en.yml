@@ -1000,9 +1000,9 @@ en:
       future_criterion: Future criterion
       obsolete_criterion: Obsolete criterion
       url_required_warning: 'Warning: URL required, but no URL
-        found.'
+        found. If a justification starts with "// ", all its lines are ignored.'
       justification_required_warning: 'Warning: Requires lengthier
-        justification.'
+        justification. If a justification starts with "// ", all its lines are ignored.'
       in_development_warning_html: >-
         <strong>Warning!</strong> This is not the production system;
         this is a test tier.
