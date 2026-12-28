@@ -1550,9 +1550,9 @@ workflows:
     # ~4-minute static+build (and, on the production schedule, a deploy)
     # on every scheduled rotation for no reason: rotation touches no
     # code, so nothing here needs rebuilding or redeploying. Excluding
-    # "scheduled_pipeline" leaves this workflow running for every other
-    # trigger (push, API, "Trigger Pipeline" in the UI) exactly as before.
-    when: pipeline.trigger_source != "scheduled_pipeline"
+    # "schedule" leaves this workflow running for every other trigger
+    # (push, API, "Trigger Pipeline" in the UI) exactly as before.
+    when: pipeline.trigger.type != "schedule"
     jobs:
       # "build" and "static" have no "requires", so CircleCI starts them
       # at the same time. That is the entire point: they are independent
@@ -1594,10 +1594,10 @@ workflows:
   # fires the whole pipeline, and by default every workflow in it would
   # run. Without these conditions, an ordinary push-triggered pipeline
   # would also try to run both rotations on every commit. Gating each
-  # on its own pipeline.schedule.name means a normal push runs only
-  # build-deploy above (neither pipeline.trigger_source nor
-  # pipeline.schedule.name match), and each scheduled trigger runs only
-  # its own rotation, never the other's.
+  # on its own pipeline.schedule.name (which CircleCI leaves empty unless
+  # a schedule started the pipeline) means a normal push runs only
+  # build-deploy above, and each scheduled trigger runs only its own
+  # rotation, never the other's.
   #
   # The triggers themselves (name, schedule, target branch) are
   # configured outside this file, via the CircleCI UI or API (Project
@@ -1607,13 +1607,13 @@ workflows:
   # fast-forwarding it, so its config is what actually runs regardless
   # of which branch's history the pipeline lists).
   rotate-staging-db:
-    when: pipeline.trigger_source == "scheduled_pipeline" and pipeline.schedule.name == "rotate-staging-db"
+    when: pipeline.schedule.name == "rotate-staging-db"
     jobs:
       - rotate-db-credentials:
           app: staging-bestpractices
           context: bestpractices-heroku-deploy
   rotate-production-db:
-    when: pipeline.trigger_source == "scheduled_pipeline" and pipeline.schedule.name == "rotate-production-db"
+    when: pipeline.schedule.name == "rotate-production-db"
     jobs:
       - rotate-db-credentials:
           app: production-bestpractices

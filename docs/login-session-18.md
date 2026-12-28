@@ -421,13 +421,13 @@ jobs:
 workflows:
   # ... existing build-deploy workflow, unchanged ...
   rotate-staging-db:
-    when: pipeline.trigger_source == "scheduled_pipeline" and pipeline.schedule.name == "rotate-staging-db"
+    when: pipeline.schedule.name == "rotate-staging-db"
     jobs:
       - rotate-db-credentials:
           app: staging-bestpractices
           context: bestpractices-heroku-deploy
   rotate-production-db:
-    when: pipeline.trigger_source == "scheduled_pipeline" and pipeline.schedule.name == "rotate-production-db"
+    when: pipeline.schedule.name == "rotate-production-db"
     jobs:
       - rotate-db-credentials:
           app: production-bestpractices
@@ -439,10 +439,9 @@ a Scheduled Pipeline trigger fires the whole pipeline, and by default
 every workflow in it would run. Without these conditions, an ordinary
 push-triggered pipeline would *also* try to run both rotation
 workflows on every commit. Gating each on its own
-`pipeline.schedule.name` means a normal push runs only `build-deploy`
-(neither `pipeline.trigger_source` nor `pipeline.schedule.name` match),
-and each scheduled trigger runs only its own rotation, never the
-other's.
+`pipeline.schedule.name` (which is empty unless a schedule started the
+pipeline) means a normal push runs only `build-deploy`, and each
+scheduled trigger runs only its own rotation, never the other's.
 
 ### Implementation notes
 
