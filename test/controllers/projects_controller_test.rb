@@ -649,6 +649,25 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert_includes @response.body, 'Edit Project Badge Status'
   end
 
+  test 'silver edit explains why justifications are not enough' do
+    # Skip callbacks; we only need these answers to be in the database.
+    @project.update_columns(
+      installation_common_status: CriterionStatus::NA,
+      installation_common_justification: "// Comment\nLater lines don't count",
+      governance_status: CriterionStatus::MET,
+      governance_justification: 'This has no URL'
+    )
+    log_in_as(@project.user)
+    get "/en/projects/#{@project.id}/silver/edit"
+    assert_response :success
+    assert_select '#installation_common p.bg-warning',
+                  text: I18n.t('projects.misc.justification_required_warning')
+    assert_select '#governance p.bg-warning',
+                  text: I18n.t('projects.misc.url_required_warning')
+    # Unanswered criteria have an empty warning, for JavaScript to fill in.
+    assert_select '#bus_factor p.bg-warning', text: '', count: 1
+  end
+
   test 'should get edit for gold' do
     log_in_as(@project.user)
     get "/en/projects/#{@project.id}/gold/edit"
