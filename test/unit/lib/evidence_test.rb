@@ -14,6 +14,9 @@ class EvidenceTest < ActiveSupport::TestCase
   setup do
     @project = projects(:perfect)
     @evidence = Evidence.new(@project)
+    # Pre-cache this so replaying a cassette needs no DNS, which may be
+    # unavailable (e.g., in a sandbox). It's one of GitHub's real addresses.
+    Rails.cache.write('dns:raw.githubusercontent.com', ['185.199.108.133'])
   end
 
   test 'initialize sets project' do

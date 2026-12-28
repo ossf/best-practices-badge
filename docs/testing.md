@@ -18,6 +18,16 @@ Use your web browser to view `localhost:3000`.
 See the file `db/seed.rb` to see the starting dummy test data for development.
 For testing see the `test/fixtures/` directory.
 
+## Database
+
+Tests use your usual PostgreSQL server if you can log in to it.
+If you can't (e.g., you're in a sandbox that hides it), they print a
+message and start a private, disposable server under `tmp/`, which is
+deleted when the run ends. It never contains your `development` data.
+This needs PostgreSQL's server programs and `pg_config` installed.
+If `CI`, `DATABASE_URL`, or `PGHOST` is set, we never start one, so a
+broken server causes an error instead. See `test/test_postgres.rb`.
+
 ## Testing infrastructure summary
 
 We use **MiniTest** as the core testing framework, which
