@@ -370,6 +370,15 @@ commands:
       - run:
           name: Install Bundle
           # Note: --path=vendor/bundle removed, we don't need it.
+          #
+          # MAKEFLAGS=-j1 compiles each native gem one file at a time.
+          # RubyGems 4 (with Ruby 4) otherwise runs "make -j(CPUs+1)" for
+          # every native gem, unless MAKEFLAGS is set. On a cache miss,
+          # that with --jobs=4 compiled libsass (in sassc) too many files
+          # at once, exceeding the 4GiB that "resource_class: medium"
+          # shares among all containers, so the job was killed (PR #2947).
+          environment:
+            MAKEFLAGS: -j1
           command: >
             bundle check ||
             bundle install --jobs=4 --retry=3
