@@ -18,6 +18,7 @@ class Project < ApplicationRecord
 
   include PgSearch::Model # PostgreSQL-specific text search
   include LevelConversion # Shared level name/number conversion
+  include ProjectLinkChecking # Broken-link checking
 
   # Cache key for the total (unfiltered) number of projects shown on the
   # projects index. The count is cached to avoid a COUNT(*) on every
@@ -191,11 +192,14 @@ class Project < ApplicationRecord
   BOOKKEEPING_FIELDS = (
     %w[
       lock_version
+      last_link_check_at pending_findings recheck_due_on
       last_reminder_at disabled_reminders
       unreported_badge_loss unreported_baseline_badge_loss
       unreported_badge_warning unreported_baseline_badge_warning
       last_loss_sent_at last_warning_sent_at
       loss_send_attempts warning_send_attempts
+      unreported_broken_link_warning broken_link_notification_send_attempts
+      last_broken_link_warning_sent_at
       badge_warning_effective_date repo_github_account_id
     ] + Sections::LEVEL_SAVED_FLAGS.values.map(&:to_s)
   ).to_set.freeze
@@ -448,7 +452,14 @@ class Project < ApplicationRecord
         validates criterion.name.status, inclusion: IN_STATUS_CHOICE_WITHOUT_NA
       end
       validates criterion.name.justification,
-                length: MAXIMUM_IS_MAX_TEXT_LENGTH,
+                length: {
+                  maximum: MAX_TEXT_LENGTH,
+                  if: lambda { |project|
+                    project.justification_exceeds_max_length?(
+                      criterion.name.justification
+                    )
+                  }
+                },
                 text: true
     end
   end
@@ -1381,8 +1392,9 @@ class Project < ApplicationRecord
   end
   private_class_method :report_failed_bookkeeping_write
 
-  # Everything that differs between the four notification kinds: two
-  # series, loss and warning, each with a metal kind and a baseline kind.
+  # Everything that differs between the notification kinds: the loss and
+  # warning series, each with a metal kind and a baseline kind, and the
+  # broken-link warning (see ProjectLinkChecking), which has no level.
   # send_notifications below is driven entirely by these entries, so
   # adding a kind is a data change rather than another copy of the loop.
   # :flag names the column holding the rank of the level involved,
@@ -1416,6 +1428,13 @@ class Project < ApplicationRecord
           levels: BASELINE_BADGE_LEVELS, suffix: 'baseline'
         }
       ]
+    },
+    # The flag is 1 when a Confirmed broken link awaits a warning; the
+    # email isn't about a level, so its block ignores level and suffix.
+    broken_link: {
+      sent_at: :last_broken_link_warning_sent_at,
+      attempts: :broken_link_notification_send_attempts,
+      kinds: [{ flag: :unreported_broken_link_warning, levels: [], suffix: nil }]
     }
   }.freeze
 
@@ -1713,7 +1732,8 @@ class Project < ApplicationRecord
           :suppressed
         end
       sent += 1 if outcome == :sent
-      still_pending ||= record_outcome(project, kind, series, outcome, now)
+      # Record every series even when an earlier notification remains pending.
+      still_pending = record_outcome(project, kind, series, outcome, now) || still_pending
     end
     [sent, still_pending]
   end
@@ -1745,12 +1765,11 @@ class Project < ApplicationRecord
         project.badge_level
       end
     # The level is back, so there is no loss left to report.
-    unless Sections.badge_level_lost?(old_level, new_level)
-      return :not_relevant
-    end
+    return :not_relevant unless Sections.badge_level_lost?(old_level, new_level)
 
-    ReportMailer.email_owner_with_user(project, user, old_level, new_level,
-                                       true, badge_suffix).deliver_now
+    ReportMailer.email_owner_with_user(
+      project, user, old_level, new_level, true, badge_suffix
+    ).deliver_now!
     :sent
   end
   private_class_method :send_loss_email
@@ -1858,6 +1877,11 @@ class Project < ApplicationRecord
 
   WHAT_IS_ENOUGH = %i[criterion_passing criterion_barely].freeze
 
+  def justification_exceeds_max_length?(just_key)
+    val = self[just_key]
+    val && !CriterionFieldValidator.justification_within_max_length?(val)
+  end
+
   private
 
   # Clear the cached unfiltered index count (see INDEX_COUNT_CACHE_KEY).
@@ -1906,8 +1930,9 @@ class Project < ApplicationRecord
   # This method is mirrored in assets/project-form.js as getMetResult
   # If you change this method, change getMetResult accordingly.
   def get_met_result(criterion, justification)
-    return :criterion_url_required if criterion.met_url_required? &&
-                                      !contains_url?(justification)
+    return :criterion_url_required if
+      (criterion.met_url_required? && !contains_url?(justification)) ||
+      broken_link_comment?(justification)
     return :criterion_justification_required if
       criterion.met_justification_required? &&
       !justification_good?(justification)
@@ -1918,11 +1943,20 @@ class Project < ApplicationRecord
   # This method is mirrored in assets/project-form.js as getNAResult
   # If you change this method, change getNAResult accordingly.
   def get_na_result(criterion, justification)
+    return :criterion_url_required if broken_link_comment?(justification)
     return :criterion_justification_required if
       criterion.na_justification_required? &&
       !justification_good?(justification)
 
     :criterion_passing
+  end
+
+  # Match against the same regex LinkChecker uses to write the marker, so
+  # this stays in sync if the format changes.
+  def broken_link_comment?(justification)
+    return false if justification.blank?
+
+    LinkChecker::BROKEN_LINK_PREFIX_REGEX.match?(justification)
   end
 
   # This method is mirrored in assets/project-form.js as getUnmetResult

@@ -30,12 +30,14 @@ class ReportMailer < ApplicationMailer
   include SessionsHelper
   include UnsubscribeHelper
 
+  helper ProjectsHelper # For link_places
+
   # Destinations for internal reports, read once at startup from the
   # environment. If a variable is unset or blank, its constant is nil and
   # we don't send that report. We don't hardcode an address: the old
   # hardcoded list silently stopped archiving for years.
   # BADGEAPP_REPORT_LOG_EMAIL receives the log reports (status changes,
-  # project deletions, and reminder summaries).
+  # project deletions, reminder summaries, and broken-link summaries).
   REPORT_LOG_EMAIL = ENV['BADGEAPP_REPORT_LOG_EMAIL'].presence&.freeze
   # REPORT_MONTHLY_EMAIL receives the monthly announcement.
   REPORT_MONTHLY_EMAIL = ENV['REPORT_MONTHLY_EMAIL'].presence&.freeze
@@ -290,5 +292,40 @@ class ReportMailer < ApplicationMailer
         ).strip
       )
     end
+  end
+
+  # Warn a project owner about Confirmed broken links, using a pre-fetched
+  # user (send_notifications has already checked they want such email).
+  # @param project [Project] the project
+  # @param user [User] the project owner (already loaded)
+  # @param links [Hash{String=>Hash}] URL => LinkFailureState entry
+  def email_broken_links_owner(project, user, links)
+    return unless user&.deliverable_email?
+
+    @project = project
+    @links = links
+    @link_locations = project.link_locations
+    @project_info_url =
+      project_url(@project, locale: user.preferred_locale.to_sym)
+    set_standard_headers
+    I18n.with_locale(user.preferred_locale.to_sym) do
+      mail(
+        to: user.email,
+        subject: t('report_mailer.subject_broken_links', project_name: project.name).strip
+      )
+    end
+  end
+
+  # Report one broken-link batch run to the log list.
+  # @param summary [Hash] from Project.check_projects_links
+  def report_broken_links_summary(summary)
+    return if REPORT_LOG_EMAIL.blank?
+
+    @summary = summary
+    set_standard_headers
+    mail(
+      to: REPORT_LOG_EMAIL,
+      subject: 'Broken-link check summary'
+    )
   end
 end

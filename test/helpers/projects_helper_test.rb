@@ -251,6 +251,14 @@ class ProjectsHelperTest < ActionView::TestCase
     assert_equal [[], []], empty_result
   end
 
+  test 'link_places names criteria and base URL fields, up to a limit' do
+    fields = %i[homepage_url sites_https_justification osps_ac_03_01_justification]
+    assert_equal 'homepage_url, sites_https, OSPS-AC-03.01', link_places(fields)
+    many = Project::LINK_FIELDS.first(ProjectsHelper::MAX_LINK_PLACES + 1)
+    assert link_places(many).end_with?(', …')
+    assert_equal ProjectsHelper::MAX_LINK_PLACES, link_places(many).scan(',').size
+  end
+
   test 'baseline_id_to_display converts internal to display form' do
     assert_equal 'OSPS-AC-03.01', baseline_id_to_display('osps_ac_03_01')
     assert_equal 'OSPS-BR-01.02', baseline_id_to_display(:osps_br_01_02)

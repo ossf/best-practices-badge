@@ -74,6 +74,7 @@
                                placeholder: t('projects.form_basics.homepage_url.placeholder'),
                                disabled: view_only %>
             <% end %>
+            <%= broken_base_url_note(project, :homepage_url) %>
             </div>
 
             <div class="hidable-text-entry">
@@ -88,6 +89,7 @@
                                placeholder:t('projects.form_basics.repo_url.placeholder'),
                                disabled: view_only %>
             <% end %>
+            <%= broken_base_url_note(project, :repo_url) %>
             </div>
 
             <div class="hidable-text-entry <%= license_class %>">

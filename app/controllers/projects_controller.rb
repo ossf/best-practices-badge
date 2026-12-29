@@ -231,7 +231,7 @@ class ProjectsController < ApplicationController
   PROJECT_BASE_FIELDS = (
     %i[
       id user_id name description homepage_url repo_url
-      repo_github_account_id license
+      repo_github_account_id pending_findings license
       implementation_languages cpe general_comments entry_locale
       created_at updated_at tiered_percentage
       achieved_passing_at achieved_silver_at achieved_gold_at
@@ -828,6 +828,9 @@ class ProjectsController < ApplicationController
         # percentage values (via a `before_save`), so we can depend on them
         # after saving.
         if @project.save
+          # Check links after the edits are safely persisted, those in
+          # changed fields first. See check_saved_links.
+          check_saved_links(@project.saved_changes.keys.map(&:to_sym))
           successful_update(format, old_badge_level, @criteria_level)
           # Final immediate purge after the commit, so the freshest data
           # evicts any stale copy as soon as possible. The delayed re-purge
@@ -935,6 +938,11 @@ class ProjectsController < ApplicationController
   # We have had past reports of problems when 80 repos are available, so
   # set this to a lower number.
   MAX_GITHUB_REPOS_FROM_USER = 50
+
+  # Limits on the broken links named in a warning; see broken_links_warning.
+  BROKEN_LINKS_SHOWN = 3
+  BROKEN_LINK_MAX_BYTES = 400
+  BROKEN_LINKS_MAX_JSON_BYTES = 1350
 
   # Database fields for HTML index display (performance optimization)
   HTML_INDEX_FIELDS = 'projects.id, projects.name, description, entry_locale, ' \
@@ -1720,12 +1728,8 @@ class ProjectsController < ApplicationController
       @project, old_badge_level, new_badge_level
     ).deliver_now
     # Determine if this represents a gain or loss of badge status.
-    # Use flash.now when the response will be a render (override/continue/failure),
-    # flash when the response will be a redirect (clean save-and-exit).
-    # This mirrors the branch logic in perform_html_redirect_after_save.
     lost_level = badge_level_lost?(old_badge_level, new_badge_level)
-    will_render = @chief_failed || @overridden_fields&.any? || params[:continue]
-    badge_flash = will_render ? flash.now : flash
+    badge_flash = update_flash
     if lost_level
       badge_flash[:danger] = t('projects.edit.lost_badge')
     else
@@ -1741,6 +1745,14 @@ class ProjectsController < ApplicationController
   end
   # rubocop:enable Metrics/AbcSize, Metrics/MethodLength
   # rubocop:enable Metrics/CyclomaticComplexity, Metrics/PerceivedComplexity
+
+  # The flash for a save's response: flash.now when the response will be
+  # a render (override/continue/failure), flash when it will be a
+  # redirect (clean save-and-exit). This mirrors the branch logic in
+  # perform_html_redirect_after_save.
+  def update_flash
+    @chief_failed || @overridden_fields&.any? || params[:continue] ? flash.now : flash
+  end
 
   # Determines the current working level based on criteria level or badge level.
   # For baseline levels, returns the project's actual achieved baseline badge level
@@ -2218,6 +2230,40 @@ class ProjectsController < ApplicationController
                                      track_automated: track_automated)
     classify_non_status_pass(proposals, original_values, divergent,
                              track_automated: track_automated)
+  end
+
+  # After the save persisted the user's edits, check the project's links
+  # and tell the owner which failed. Running after the save (not during
+  # Chief) keeps a slow or failed check from ever losing the user's edits.
+  # See Project#check_links_after_save!.
+  # @param changed_fields [Array<Symbol>] Fields whose values the save changed
+  # @return [void]
+  def check_saved_links(changed_fields)
+    broken = @project.check_links_after_save!(changed_fields)
+    return if broken.empty?
+
+    update_flash[:warning] = broken_links_warning(broken)
+  rescue StandardError => e
+    Rails.logger.error("Post-save link check failed: #{e.class} #{e.message}")
+    # The check mutates in-memory attributes; drop anything it did not
+    # persist so later steps see only what is actually in the database.
+    @project.reload
+  end
+
+  # Name only the first few links, shortened, and where each is. The flash is stored in the
+  # session cookie, and a cookie over 4 KB makes the request fail. Each byte
+  # of JSON takes about 1.9 bytes of cookie, and JSON escapes some characters
+  # (e.g., "&" takes 6 bytes), so limit the total size as JSON too. That
+  # leaves about 900 bytes of the cookie for everything else.
+  # @param broken [Array<Array>] from Project#check_links_after_save!
+  # @return [String] the warning to show
+  def broken_links_warning(broken)
+    urls =
+      broken.first(BROKEN_LINKS_SHOWN)
+            .map { |field, url| "#{url.truncate_bytes(BROKEN_LINK_MAX_BYTES)} (#{link_places([field])})" }
+    urls.pop while urls.to_json.bytesize > BROKEN_LINKS_MAX_JSON_BYTES
+    urls << '…' if broken.size > urls.size
+    t('projects.edit.broken_links', total: broken.size, urls: urls.join(', '))
   end
 
   # Run Chief automation during save with override detection

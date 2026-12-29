@@ -5,6 +5,7 @@
 # SPDX-License-Identifier: MIT
 
 require 'test_helper'
+require 'minitest/mock'
 require 'ostruct'
 
 # rubocop:disable-next Metrics/ClassLength
@@ -1420,6 +1421,67 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert_equal 'Project was successfully deleted.', flash['success']
     assert_redirected_to projects_path
     assert_equal num + 1, ActionMailer::Base.deliveries.size
+  end
+
+  test 'a failing link after a save shows a warning, and nothing else' do
+    stub_link_check_dns
+    broken_url = 'https://www.example.org/broken'
+    stub_request(:get, /www\.example\.org/).to_return(status: 200)
+    stub_request(:get, broken_url).to_return(status: 404)
+    log_in_as(@project.user)
+    assert_no_emails do
+      patch "/en/projects/#{@project.id}", params: {
+        project: { contribution_justification: "See #{broken_url}" }
+      }
+    end
+    assert_redirected_to project_section_path(assigns(:project), 'passing')
+    assert_includes flash[:warning], broken_url
+    @project.reload
+    assert_equal "See #{broken_url}", @project.contribution_justification
+    assert_nil @project.pending_findings
+  end
+
+  test 'a failing post-save link check does not fail the save' do
+    log_in_as(@project.user)
+    new_name = @project.name + '_linkcheck-failed'
+    # Make the link checker blow up; the user's edits, already persisted
+    # before the check runs, must survive.
+    LinkChecker.stub(:new, ->(*) { raise StandardError, 'boom' }) do
+      patch "/en/projects/#{@project.id}", params: {
+        project: { name: new_name, homepage_url: 'https://example.org/linkcheck' }
+      }
+    end
+    assert_redirected_to project_section_path(assigns(:project), 'passing')
+    @project.reload
+    assert_equal new_name, @project.name
+  end
+
+  # Save with 20 links that all fail, and return the warning shown.
+  # @param query [String] the end of every link
+  def broken_links_warning_for(query)
+    log_in_as(@project.user)
+    links = Array.new(20) { |i| "https://www.example.org/#{i}?#{query}" }
+    checker = Struct.new(:url_status_result) { def url_status(_url) = url_status_result }
+    LinkChecker.stub(:new, ->(*) { checker.new(:fail) }) do
+      patch "/en/projects/#{@project.id}",
+            params: { project: { contribution_justification: links.join(' ') } }
+    end
+    assert_response :redirect
+    flash[:warning]
+  end
+
+  # The flash is in the session cookie, so an unlimited list of links
+  # overflows it and the user gets an error page.
+  test 'many long broken links do not overflow the session cookie' do
+    warning = broken_links_warning_for('a' * 370)
+    assert_match(/\AWe couldn't reach \d{2} of your links/, warning)
+    assert_equal ProjectsController::BROKEN_LINKS_SHOWN, warning.scan(' (contribution)').size
+    assert warning.end_with?(', …')
+  end
+
+  # JSON escapes "&" as 6 bytes, so these need more room; show fewer.
+  test 'broken links that expand in the session cookie are limited' do
+    assert_equal 1, broken_links_warning_for('&' * 150).scan('https://').size
   end
 
   test 'should NOT destroy own project if rationale too short' do

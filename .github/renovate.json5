@@ -102,7 +102,7 @@
   // Gem::Version rejects outright, so Renovate has no version to
   // compare and proposes nothing. "\d+\.\d+\.\d+" would instead
   // capture a clean "3.4.0" there and rewrite just that, leaving
-  // "ruby 3.4.10.preview1" behind. Unparseable is the better failure.
+  // "ruby 3.4.10.preview1" behind. Unparsable is the better failure.
   //
   // THE LOCK'S PATTERN ANCHORS ON "RUBY VERSION", NOT ON "^".
   // Renovate compiles every matchString with the "g" flag and nothing

@@ -5,6 +5,7 @@
 # SPDX-License-Identifier: MIT
 
 require 'test_helper'
+require 'minitest/mock'
 
 # rubocop:disable-next Metrics/ClassLength
 class ProjectTest < ActiveSupport::TestCase
@@ -745,6 +746,32 @@ class ProjectTest < ActiveSupport::TestCase
     assert_equal 'en', @project_built.entry_locale, 'Empty locale normalized to en'
     @project_built.entry_locale = 'english'
     assert_not @project_built.valid?, 'Full language name should be rejected'
+  end
+
+  test 'a failed metal loss email does not prevent recording a successful baseline email' do
+    project = projects(:one)
+    project.user.update_column(:important_notifications, true)
+    project.update_columns(
+      tiered_percentage: 0, baseline_tiered_percentage: 0,
+      unreported_badge_loss: 1, unreported_baseline_badge_loss: 1,
+      loss_send_attempts: 0
+    )
+    delivery = Minitest::Mock.new
+    delivery.expect :deliver_now!, nil
+    mailer =
+      lambda do |_project, _user, _old, _new, _lost, suffix|
+        raise Net::SMTPServerBusy, 'busy' if suffix == 'badge'
+
+        delivery
+      end
+    ReportMailer.stub(:email_owner_with_user, mailer) do
+      assert_equal 1, Project.send_loss_notifications
+    end
+    delivery.verify
+    project.reload
+    assert_equal 1, project.unreported_badge_loss
+    assert_equal 0, project.unreported_baseline_badge_loss
+    assert_equal 1, project.loss_send_attempts
   end
 
   test 'github_path accepts only GitHub repo URLs' do

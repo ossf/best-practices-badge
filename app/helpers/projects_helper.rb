@@ -21,6 +21,22 @@ module ProjectsHelper
   # Only allow lowercase letters, digits, underscore, and hyphen
   SECTION_ID_INVALID_CHARS = /[^a-z0-9_-]/
 
+  # A note next to a broken homepage_url or repo_url; see
+  # docs/broken_link_checking_plan.md, "Showing broken base URLs".
+  # @param project [Project] the project
+  # @param field [Symbol] :homepage_url or :repo_url
+  # @return [String, nil] the note's HTML, nil if the URL isn't broken
+  def broken_base_url_note(project, field)
+    since = project.broken_base_url_since(field)
+    return unless since
+
+    tag.span(
+      "#{LinkChecker::BROKEN_LINK_EMOJI} " \
+      "#{t('projects.form_basics.broken_link', date: since.iso8601)}",
+      class: 'text-danger'
+    )
+  end
+
   # Invoke markdown processor, which is in its own module.
   # @param content [String] the content to render as Markdown
   # @return [String] rendered HTML
@@ -330,6 +346,22 @@ module ProjectsHelper
     elsif value >= 300
       I18n.t 'projects.form_early.level.2'
     end
+  end
+
+  # The most places link_places lists for one link.
+  MAX_LINK_PLACES = 10
+
+  # Say where a link is: criterion IDs, as the form shows them, or the name
+  # of a base URL field. Some links are in dozens of criteria, so limit it.
+  # @param fields [Array<Symbol>] project fields, e.g., :sites_https_justification
+  # @return [String] e.g., "homepage_url, sites_https, OSPS-AC-03.01"
+  def link_places(fields)
+    names =
+      fields.first(MAX_LINK_PLACES).map do |field|
+        baseline_id_to_display(field.to_s.delete_suffix('_justification'))
+      end
+    names << '…' if fields.size > names.size
+    names.join(', ')
   end
 
   # We sometimes insert <wbr> after sequences of these characters.

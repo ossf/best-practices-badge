@@ -11,6 +11,11 @@
 
 var MIN_SHOULD_LENGTH = 5;
 
+// Matches the automated broken-link failure prefix. This is hand-mirrored
+// from LinkChecker::BROKEN_LINK_PREFIX_REGEX in app/lib/link_checker.rb;
+// if that format changes, change this too.
+var BROKEN_LINK_FAIL_RE = /^\/\/ 🔗💥 Broken link \(FAILED\):/;
+
 // Global - name of criterion we last selected as 'met' or 'N/A'.
 // Don't hide this criterion (yet), so that users can enter a justification.
 var globalLastSelectedMetNA = '';
@@ -124,8 +129,9 @@ function justificationGood(justification) {
 // This function is mirrored in app/models/project.rb by "get_met_result"
 // If you change this function change "get_met_result" accordingly.
 function getMetResult(criterion, justification) {
-  if (criterionHashTrue(criterion, 'met_url_required') &&
-      !containsURL(justification)) {
+  if ((criterionHashTrue(criterion, 'met_url_required') &&
+      !containsURL(justification)) ||
+      BROKEN_LINK_FAIL_RE.test(justification)) {
     return 'criterion_url_required';
   } else if (criterionHashTrue(criterion, 'met_justification_required') &&
          !justificationGood(justification)) {
@@ -138,7 +144,9 @@ function getMetResult(criterion, justification) {
 // This function is mirrored in app/models/project.rb by "get_na_result"
 // If you change this function change "get_na_result" accordingly.
 function getNAResult(criterion, justification) {
-  if (criterionHashTrue(criterion, 'na_justification_required') &&
+  if (BROKEN_LINK_FAIL_RE.test(justification)) {
+    return 'criterion_url_required';
+  } else if (criterionHashTrue(criterion, 'na_justification_required') &&
       !justificationGood(justification)) {
     return 'criterion_justification_required';
   } else {

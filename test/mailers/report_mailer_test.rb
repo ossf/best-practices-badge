@@ -39,15 +39,51 @@ class ReportMailerTest < ActionMailer::TestCase
     silence_warnings { ReportMailer.const_set(name, original) }
   end
 
+  # Every report that goes to REPORT_LOG_EMAIL. Add new log reports here
+  # so the tests below check both their destination and that they're
+  # suppressed when there's no destination.
+  def log_reports
+    [
+      ReportMailer.project_status_change(@perfect_project, 'in_progress', 'passing'),
+      ReportMailer.report_reminder_summary([@perfect_project]),
+      ReportMailer.report_project_deleted(
+        @perfect_project, users(:test_user), 'No longer maintained here.'
+      ),
+      ReportMailer.report_broken_links_summary(broken_links_summary)
+    ]
+  end
+
+  # @return [Hash] like the summary Project.check_projects_links returns
+  def broken_links_summary(**changes)
+    {
+      confirmed: { 1 => { 'https://example.org/doc' => nil } },
+      final: { 2 => { 'https://example.org/gone' => :homepage_url } },
+      stopped_hosts: { 'busy.example.org' => 4 },
+      counts: { ok: 9, fail: 2 }, inconclusive_hosts: [['slow.example.org', 3]],
+      overdue: 5, oldest_overdue_days: 2
+    }.merge(changes)
+  end
+
+  test 'broken-link summary lists what happened' do
+    with_report_mailer_const(:REPORT_LOG_EMAIL, 'log-list@example.org') do
+      body = ReportMailer.report_broken_links_summary(broken_links_summary).body.to_s
+      [
+        "* Project 1:\n  - https://example.org/doc\n",
+        '- https://example.org/gone (homepage_url)', 'Results: ok 9, fail 2',
+        'slow.example.org (3)', 'busy.example.org (4 URLs skipped)',
+        'Overdue re-checks: 5, oldest 2 days'
+      ].each { |text| assert_includes body, text }
+      assert_not_includes body, 'ABORTED'
+      aborted = broken_links_summary(aborted: 'canary', oldest_overdue_days: nil, overdue: 0)
+      body = ReportMailer.report_broken_links_summary(aborted).body.to_s
+      assert_includes body, 'ABORTED by the canary'
+      assert_includes body, "Overdue re-checks: 0\n"
+    end
+  end
+
   test 'Log reports go to REPORT_LOG_EMAIL' do
     with_report_mailer_const(:REPORT_LOG_EMAIL, 'log-list@example.org') do
-      [
-        ReportMailer.project_status_change(@perfect_project, 'in_progress', 'passing'),
-        ReportMailer.report_reminder_summary([@perfect_project]),
-        ReportMailer.report_project_deleted(
-          @perfect_project, users(:test_user), 'No longer maintained here.'
-        )
-      ].each do |mail|
+      log_reports.each do |mail|
         assert_equal ['log-list@example.org'], mail.deliver_now.to
       end
     end
@@ -58,15 +94,7 @@ class ReportMailerTest < ActionMailer::TestCase
   test 'Log reports are not sent when REPORT_LOG_EMAIL is blank' do
     [nil, '', '  '].each do |value|
       with_report_mailer_const(:REPORT_LOG_EMAIL, value) do
-        assert_no_emails do
-          ReportMailer.project_status_change(
-            @perfect_project, 'in_progress', 'passing'
-          ).deliver_now
-          ReportMailer.report_reminder_summary([@perfect_project]).deliver_now
-          ReportMailer.report_project_deleted(
-            @perfect_project, users(:test_user), 'No longer maintained here.'
-          ).deliver_now
-        end
+        assert_no_emails { log_reports.each(&:deliver_now) }
       end
     end
   end
