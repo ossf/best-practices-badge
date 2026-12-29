@@ -92,13 +92,18 @@ class LinkChecker
   BROWSER_LIKE_HEADERS =
     HEADERS.merge('User-Agent' => "Mozilla/5.0 (compatible; #{USER_AGENT})").freeze
 
-  # GitHub pages that only a project's maintainers can see. GitHub answers
-  # 404 to everyone else, so we can't tell if they're there.
-  GITHUB_MAINTAINER_PAGE = %r{
-    \Ahttps?://(?:www\.)?github\.com/[^/?]+/[^/?]+/
-    (?:security/(?:code-scanning|secret-scanning|dependabot|quality)|
-       network/alerts|settings)(?:[/?]|\z)
-  }x
+  # Pages where we know that even a 404 wouldn't tell us anything, so we
+  # don't request them. To add a case, add a pattern that matches its
+  # normalized URLs, and say why.
+  KNOWN_INCONCLUSIVE_URLS = Regexp.union(
+    # GitHub pages that only a project's maintainers can see. GitHub answers
+    # 404 to everyone else, so we can't tell if they're there.
+    %r{
+      \Ahttps?://(?:www\.)?github\.com/[^/?]+/[^/?]+/
+      (?:security/(?:code-scanning|secret-scanning|dependabot|quality)|
+         network/alerts|settings)(?:[/?]|\z)
+    }x
+  )
 
   # SsrfFilter options that are the same for every request. We follow
   # redirects ourselves, so that each hop is checked.
@@ -363,7 +368,7 @@ class LinkChecker
 
     uri = URI.parse(url)
     return :fail unless valid_http_url?(url)
-    return :inconclusive if GITHUB_MAINTAINER_PAGE.match?(url)
+    return :inconclusive if KNOWN_INCONCLUSIVE_URLS.match?(url)
 
     response = http_link_check(uri, headers)
     classify_response(uri, response, limit, headers)

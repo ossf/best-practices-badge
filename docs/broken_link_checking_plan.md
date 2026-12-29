@@ -82,7 +82,7 @@ retries). The final result of a check is:
 | ------ | --------- |
 | OK | 2xx after following redirects, unless it's a bot challenge |
 | FAIL | 404 or 410, unless asking again with a browser-like user agent gets the page; no answer at all (timeout, DNS failure, connection refused or reset, or TLS error); a URL we refuse to fetch because it's invalid or its host name has a private address; a redirect to a URL that's invalid, local, or private |
-| INCONCLUSIVE | a local URL (`localhost`, `.local`, or a private or loopback address); a GitHub page that only maintainers can see; a bot challenge sent with 2xx; every other 4xx or 5xx; too many redirects or a redirect loop; a redirect with no `Location`; no answer from a site that has only IPv6 addresses; an error in our own DNS lookup; our own time budget for the run ran out before we checked it; a URL we still can't parse after normalizing it |
+| INCONCLUSIVE | a local URL (`localhost`, `.local`, or a private or loopback address); a page whose 404 is known to tell us nothing (`KNOWN_INCONCLUSIVE_URLS`); a bot challenge sent with 2xx; every other 4xx or 5xx; too many redirects or a redirect loop; a redirect with no `Location`; no answer from a site that has only IPv6 addresses; an error in our own DNS lookup; our own time budget for the run ran out before we checked it; a URL we still can't parse after normalizing it |
 
 The principle is that **we must not take away a badge merely because we
 couldn't get an answer**. An error response other than 404 or 410 shows
@@ -115,7 +115,8 @@ was misleading:
   user agent because Anubis's default rules challenge it. We don't use it
   after other refusals (e.g., 403), because that would be evading a block.
 * **GitHub** answers 404 for pages that only a project's maintainers can
-  see (e.g., `/security/code-scanning`). See `GITHUB_MAINTAINER_PAGE`.
+  see (e.g., `/security/code-scanning`), so those are in
+  `KNOWN_INCONCLUSIVE_URLS`. Add other such cases there.
 
 The cost is that a site that returns, e.g., 500 forever is never marked
 broken. We retry a 5xx within one check, since it's often brief.
