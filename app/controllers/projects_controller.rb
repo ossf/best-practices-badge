@@ -939,6 +939,10 @@ class ProjectsController < ApplicationController
   # set this to a lower number.
   MAX_GITHUB_REPOS_FROM_USER = 50
 
+  # Limits on the broken links named in a warning; see broken_links_warning.
+  BROKEN_LINKS_SHOWN = 3
+  BROKEN_LINK_MAX_BYTES = 100
+
   # Database fields for HTML index display (performance optimization)
   HTML_INDEX_FIELDS = 'projects.id, projects.name, description, entry_locale, ' \
                       'homepage_url, repo_url, license, projects.user_id, ' \
@@ -2237,12 +2241,24 @@ class ProjectsController < ApplicationController
     broken = @project.check_links_after_save!(changed_fields)
     return if broken.empty?
 
-    update_flash[:warning] = t('projects.edit.broken_links', urls: broken.join(', '))
+    update_flash[:warning] = broken_links_warning(broken)
   rescue StandardError => e
     Rails.logger.error("Post-save link check failed: #{e.class} #{e.message}")
     # The check mutates in-memory attributes; drop anything it did not
     # persist so later steps see only what is actually in the database.
     @project.reload
+  end
+
+  # Name only the first few links, shortened. The flash is stored in the
+  # session cookie, and a cookie over 4 KB makes the request fail.
+  # @param broken [Array<String>] the URLs that failed
+  # @return [String] the warning to show
+  def broken_links_warning(broken)
+    urls =
+      broken.first(BROKEN_LINKS_SHOWN)
+            .map { |url| url.truncate_bytes(BROKEN_LINK_MAX_BYTES) }
+    urls << '…' if broken.size > urls.size
+    t('projects.edit.broken_links', total: broken.size, urls: urls.join(', '))
   end
 
   # Run Chief automation during save with override detection

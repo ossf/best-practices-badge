@@ -150,14 +150,24 @@ class LinkCheckerTest < ActiveSupport::TestCase
     assert_requested stub, times: 1
   end
 
+  # Use a real connection: Net::HTTP itself is what reads bodies, and
+  # WebMock replaces it. The server never sends the body it promises, so
+  # trying to read it times out, and that isn't :ok.
   test 'url_status does not read response bodies' do
-    response = Net::HTTPOK.new('1.1', '200', 'OK')
-    response.define_singleton_method(:read_body) { raise IOError, 'body read' }
-    request = ->(_url, **_options, &block) { block.call(response) }
+    server = TCPServer.new('127.0.0.1', 0)
+    client = TCPSocket.new('127.0.0.1', server.addr[1])
+    connection = server.accept
+    connection.write("HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\n")
+    WebMock.disable!
 
-    SsrfFilter.stub(:get, request) do
-      assert_equal :ok, LinkChecker.new.url_status('https://www.example.org/large')
+    TCPSocket.stub(:open, client) do
+      checker = LinkChecker.new(retries: 0, timeout: 1)
+      assert_equal :ok, checker.url_status('http://www.example.org/large')
     end
+    assert_predicate client, :closed?
+  ensure
+    WebMock.enable!
+    [connection, client, server].compact.each(&:close)
   end
 
   test 'url_status follows redirects including relative Location headers' do

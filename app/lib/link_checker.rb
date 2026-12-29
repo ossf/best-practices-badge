@@ -53,6 +53,15 @@ class LinkChecker
   DEFAULT_TIMEOUT = 10
   USER_AGENT = 'OpenSSF-Best-Practices-Badge-LinkChecker/1.0'
 
+  # SsrfFilter options that are the same for every request. We follow
+  # redirects ourselves, so that each hop is checked.
+  REQUEST_OPTIONS = {
+    scheme_whitelist: %w[http https].freeze,
+    max_redirects: 0,
+    allow_unfollowed_redirects: true,
+    headers: { 'User-Agent' => USER_AGENT }.freeze
+  }.freeze
+
   # Seconds a verified URL status stays in the shared cross-request cache.
   # Kept short on purpose: the cached status is a latency optimization, and
   # the background batch still does the thorough periodic pass.
@@ -289,20 +298,27 @@ class LinkChecker
     :transient_failure
   end
 
+  # GET the URL, but stop once the headers arrive. Net::HTTP reads the
+  # rest of the body into memory when the block returns, even if we don't
+  # want it, and a small compressed body can expand hugely. Throwing out of
+  # the block skips that read, and Net::HTTP then closes the connection.
+  # @return [Net::HTTPResponse] the response; do not read its body
   def http_get(uri)
     req_timeout = request_timeout_budget
     # Pin a public DNS result for each hop; checking the hostname alone
     # permits DNS rebinding and redirects into internal services.
-    Timeout.timeout(req_timeout) do
-      SsrfFilter.get(
-        uri.to_s,
-        resolver: @resolver,
-        scheme_whitelist: %w[http https],
-        max_redirects: 0,
-        allow_unfollowed_redirects: true,
-        http_options: { open_timeout: req_timeout, read_timeout: req_timeout },
-        headers: { 'User-Agent' => USER_AGENT }
-      ) { |response| response }
+    catch(:headers_received) do
+      Timeout.timeout(req_timeout) do
+        # Use GET, not HEAD, even though we only want the status. Some servers
+        # reject or mishandle HEAD for pages that work with GET, so HEAD would
+        # report good links as broken.
+        SsrfFilter.get(
+          uri.to_s,
+          **REQUEST_OPTIONS,
+          resolver: @resolver,
+          http_options: { open_timeout: req_timeout, read_timeout: req_timeout }
+        ) { |response| throw :headers_received, response }
+      end
     end
   end
 

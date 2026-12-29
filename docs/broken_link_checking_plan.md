@@ -518,8 +518,10 @@ just the URLs in use:
 * FAIL is shown to the owner but never creates, advances, confirms, or
   finalizes an entry, because one 3-second attempt is weak evidence.
 * It never writes markers or queues email.
-* The controller shows a flash message (new locale key) listing the URLs
-  that failed, so the owner can fix a typo or a moved page.
+* The controller shows a flash message (new locale key) saying how many
+  URLs failed and listing the first few, so the owner can fix a typo or a
+  moved page. It's limited because the flash is stored in the session
+  cookie, which can't exceed 4 KB.
 
 The cost is up to 10 seconds added to a save on a project with many
 URLs. If that's too slow in practice, an alternative is an asynchronous

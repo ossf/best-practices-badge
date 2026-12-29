@@ -615,8 +615,8 @@ en:
         on your project page (see the "how to embed it" text just
         below if you don't know how to do that).
       lost_badge: Project has lost a badge.
-      broken_links: "We couldn't reach these links just now; please check
-        them: %{urls}"
+      broken_links: "We couldn't reach %{total} of your links just now;
+        please check them: %{urls}"
       new_owner: Owner id (a positive integer), change to change ownership
       new_owner_repeat: Repeated new owner id (to confirm an ownership change)
       current_owner: "Current owner ID:"

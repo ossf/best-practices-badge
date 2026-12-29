@@ -1456,6 +1456,27 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert_equal new_name, @project.name
   end
 
+  # The flash is in the session cookie, so an unlimited list of links
+  # overflows it and the user gets an error page. "&" is a worst case: the
+  # cookie's JSON escapes it as 6 bytes.
+  test 'many long broken links do not overflow the session cookie' do
+    log_in_as(@project.user)
+    links = Array.new(40) { |i| "https://www.example.org/#{i}?#{'&' * 300}" }
+    checker = Object.new
+    checker.define_singleton_method(:url_status) { |_url| :fail }
+    LinkChecker.stub(:new, ->(*) { checker }) do
+      patch "/en/projects/#{@project.id}", params: {
+        project: {
+          contribution_justification: links.first(20).join(' '),
+                   discussion_justification: links.last(20).join(' ')
+        }
+      }
+    end
+    assert_redirected_to project_section_path(assigns(:project), 'passing')
+    assert_match(/\AWe couldn't reach \d{2} of your links/, flash[:warning])
+    assert flash[:warning].end_with?(', …')
+  end
+
   test 'should NOT destroy own project if rationale too short' do
     log_in_as(@project.user)
     assert_no_difference('Project.count',
