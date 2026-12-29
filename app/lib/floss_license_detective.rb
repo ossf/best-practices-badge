@@ -134,6 +134,29 @@ class FlossLicenseDetective < Detective
     FlossLicenseDetective::KNOWN_OSI_LICENSES_DOWNCASED.include?(s.downcase)
   end
 
+  # Well-known licenses that are NOT open source software (OSS) licenses.
+  # This must match the *entire* license field, so that we never miscategorize
+  # an expression such as "Proprietary OR GPL-2.0-only", which *is* OSS.
+  # "Proprietary" isn't an SPDX identifier. We accept it because we only
+  # support SPDX license expressions, not full SPDX files, so projects can't
+  # define a "LicenseRef-..." for their own license.
+  # FSL and BUSL releases become OSS years later, but we evaluate the license
+  # that users get now. In an actively maintained project, the current
+  # version is never OSS.
+  # This isn't a complete list; only add licenses that clearly aren't OSS.
+  # Beware: BUSL-1.1 is the Business Source License, but BSL-1.0 is the Boost
+  # Software License, which is OSI-approved. Don't add BSL-1.1: some people
+  # use it to mean BUSL-1.1, but it could be a future Boost license.
+  NOT_OSS_LICENSE = /\A(?:
+    proprietary |
+    busl-1\.1 |
+    sspl(?:-1\.0)? |
+    elastic-2\.0 |
+    fsl-1\.1-(?:alv2|mit) |
+    polyform-[a-z-]+-1\.0\.0 |
+    cc-by-n[cd]-[a-z0-9.-]+
+  )\z/ix
+
   # Individual detectives must implement "analyze"
   # rubocop:disable-next Metrics/MethodLength
   def analyze(_evidence, current)
@@ -144,32 +167,15 @@ class FlossLicenseDetective < Detective
     license = license.strip.chomp('+')
 
     if self.class.osi_license?(license)
-      {
-        floss_license_osi_status:
-                  {
-                    value: CriterionStatus::MET, confidence: 5,
-                    explanation: I18n.t('detectives.floss_license.osi_approved',
-                                        license: license)
-                  },
-        floss_license_status:
-          {
-            value: CriterionStatus::MET, confidence: 5,
-            explanation: I18n.t('detectives.floss_license.osi_approved',
-                                license: license)
-          },
-        osps_le_02_01_status:
-          {
-            value: CriterionStatus::MET, confidence: 5,
-            explanation: I18n.t('detectives.floss_license.osi_approved_repository',
-                                license: license)
-          },
-        # We can't know what the license of the *released* assets are
-        # looking only at the repository, as the LICENSE file is focused
-        # on the repository contents, so we can't do osps_le_02_02_status.
-        # Often they're the same, but they don't *have* to be (the project
-        # may choose to compile in some other components with different
-        # licenses and release *that* as released software assets).
-      }
+      # We can't know what the license of the *released* assets are
+      # looking only at the repository, as the LICENSE file is focused
+      # on the repository contents, so we can't do osps_le_02_02_status.
+      # Often they're the same, but they don't *have* to be (the project
+      # may choose to compile in some other components with different
+      # licenses and release *that* as released software assets).
+      certain_results(CriterionStatus::MET, license, 'osi_approved', 'osi_approved_repository')
+    elsif license.match?(NOT_OSS_LICENSE)
+      certain_results(CriterionStatus::UNMET, license, 'not_oss', 'not_oss')
     elsif license.match?(/\A[^(]/)
       {
         floss_license_osi_status:
@@ -182,5 +188,27 @@ class FlossLicenseDetective < Detective
       # We currently don't handle (...), so don't even guess.
       {}
     end
+  end
+
+  private
+
+  # Answer all of our criteria the same way, with high confidence.
+  # @param value [Integer] status for every criterion
+  # @param license [String] license to name in the explanations
+  # @param metal_key [String] translation key of the metal explanation
+  # @param baseline_key [String] translation key of the baseline explanation
+  # @return [Hash{Symbol => Hash}] changeset
+  def certain_results(value, license, metal_key, baseline_key)
+    metal, baseline =
+      [metal_key, baseline_key].map do |key|
+        {
+          value: value, confidence: 5,
+          explanation: I18n.t("detectives.floss_license.#{key}", license: license)
+        }
+      end
+    {
+      floss_license_osi_status: metal, floss_license_status: metal,
+      osps_le_02_01_status: baseline
+    }
   end
 end
