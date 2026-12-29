@@ -56,6 +56,15 @@ class LinkCheckerTest < ActiveSupport::TestCase
     )
   end
 
+  test 'a marker at the end covers its URL but keeps the justification counting' do
+    doc = 'https://example.org/doc'
+    text = LinkChecker.format_broken_suffix("See #{doc} ", doc, '2026-10-01')
+    assert_equal "See #{doc}\n\n// 🔗💥 Broken link (FAILED): <#{doc}>, detected 2026-10-01.", text
+    assert_no_match LinkChecker::BROKEN_LINK_PREFIX_REGEX, text
+    assert_empty LinkChecker.urls_in_justification(text)
+    assert_equal "See #{doc}", LinkChecker.strip_broken_link_markers(text)
+  end
+
   test 'normalize_url removes fragments and converts non-ASCII' do
     assert_equal 'https://x.org/doc', LinkChecker.normalize_url('https://x.org/doc#FOO')
     assert_equal(

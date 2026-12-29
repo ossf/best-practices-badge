@@ -423,10 +423,14 @@ For each criterion whose justification contains the URL outside a
 marker, whatever its status (so the skip rule covers every place it
 appears):
 
-1. Add the broken-link marker with the date of the first failure, using
-   the existing `LinkChecker.format_broken_prefix`.
-2. If that criterion's status is Met, change it to `?`. Leave N/A,
-   Unmet, and `?` as they are. (`?` is honest: we've lost the evidence;
+1. Decide if the justification still counts (`answer_lost?`). It does if
+   it cites another link that we haven't marked broken. It also does if
+   `BADGEAPP_BROKEN_LINK_ONLY_IF_URL_REQUIRED` is `true` and the criterion
+   doesn't require a URL.
+2. Add the broken-link marker with the date of the first failure: at the
+   end if the justification still counts, and otherwise at the start.
+3. If the justification no longer counts and that criterion's status is
+   Met, change it to `?`. Leave N/A, Unmet, and `?` as they are. (`?` is honest: we've lost the evidence;
    we haven't shown the project fails the criterion. It also counts as
    not met for the badge, the same as Unmet.)
 
@@ -471,12 +475,26 @@ correct: their form doesn't include our change.
 
 ### The broken-link marker
 
-The marker is the existing format from `LinkChecker.format_broken_prefix`,
-put at the start of the justification:
+The marker is the existing format from `LinkChecker.format_broken_prefix`:
 
 ```text
 // 🔗💥 Broken link (FAILED): <https://example.org/x>, detected 2026-12-01. ...
 ```
+
+**Its position matters.** At the start of the justification, it means the
+justification no longer counts, so a Met or N/A answer there doesn't count
+toward a badge. At the end, it only tells readers (human or AI) that the
+link broke. We put it at the end while the justification cites another
+link that we haven't marked broken, because a broken link is often only an
+extra example. In a check of 50 projects with badges on 2026-12-29, some
+answers cited both broken and working links. This can be wrong, e.g., if
+the text says "because of X and Y", but we'd rather err that way. If the
+last link breaks too, its marker goes at the start.
+
+We don't normally limit this to criteria that require a URL, because
+readers need the evidence either way.
+`BADGEAPP_BROKEN_LINK_ONLY_IF_URL_REQUIRED` turns on that limit in case we
+need it.
 
 The `🔗💥` emoji (`LinkChecker::BROKEN_LINK_EMOJI`, LINK plus
 COLLISION) is the language-neutral cue, so readers who don't read
@@ -654,6 +672,7 @@ and documented in `docs/implementation.md`:
 | `BADGEAPP_LINK_CONFIRM_FAILURES` | 3 | K: failures, on different days, needed to confirm |
 | `BADGEAPP_LINK_CONFIRM_DAYS` | 6 | D: minimum days from first failure to confirmation |
 | `BADGEAPP_BROKEN_LINK_GRACE_DAYS` | 14 | existing: G, days from confirmation to Final |
+| `BADGEAPP_BROKEN_LINK_ONLY_IF_URL_REQUIRED` | false | if `true`, broken links change an answer only if its criterion requires a URL |
 | `BADGEAPP_LINK_STALE_DAYS` | 30 | S: drop a Suspect or Confirmed entry with no counted failure for this many days; also the re-check interval for Final base URLs |
 | `BADGEAPP_LINK_ABORT_MIN_URLS` | 20 | M: safeguard applies only with at least this many URLs |
 | `BADGEAPP_LINK_ABORT_PERCENT` | 50 | X: abort if more than this percent FAIL |

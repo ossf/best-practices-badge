@@ -80,6 +80,10 @@ The application is configured by various environment variables:
   (and the owner warned) after at least K failures over at least D days.
 * BADGEAPP_BROKEN_LINK_GRACE_DAYS (G, default 14): Days after
   confirmation before a still-failing URL is marked broken.
+* BADGEAPP_BROKEN_LINK_ONLY_IF_URL_REQUIRED (default false): If "true",
+  broken links can change an answer only if its criterion requires a URL.
+  Either way, they never do while another link in the answer isn't marked
+  broken, and we always mark the broken links.
 * BADGEAPP_LINK_STALE_DAYS (S, default 30): Days without a counted
   failure before an entry expires; also how often a broken homepage or
   repository URL is re-checked.

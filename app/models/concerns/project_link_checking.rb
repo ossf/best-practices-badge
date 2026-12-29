@@ -39,6 +39,12 @@ module ProjectLinkChecking
   LINK_CHECK_SAVE_TIMEOUT = 3
   LINK_CHECK_SAVE_MAX_DURATION = 10
 
+  # If true, a broken link can change an answer only if the criterion
+  # requires a URL. It's normally off because readers, human and AI, need
+  # working links to the evidence even when we don't require one.
+  BROKEN_LINK_ONLY_IF_URL_REQUIRED =
+    ENV['BADGEAPP_BROKEN_LINK_ONLY_IF_URL_REQUIRED'] == 'true'
+
   # Known-good URLs on unrelated infrastructure. If either fails, our own
   # network is probably the problem, so the batch changes nothing.
   LINK_CANARY_URLS = %w[
@@ -178,6 +184,23 @@ module ProjectLinkChecking
     end
   end
 
+  # Do these broken links mean that a justification no longer counts? Not
+  # if it cites another link that we haven't marked broken. That can be
+  # wrong (e.g., "because of X and Y"), but we'd rather not take away a badge
+  # over what's often only an extra example.
+  # @param criterion [Symbol]
+  # @param urls [Array<String>] normalized URLs the justification cites,
+  #   except any already marked broken
+  # @param broken [Array<String>] the ones that are broken
+  # @param only_if_required [Boolean] see BROKEN_LINK_ONLY_IF_URL_REQUIRED
+  # @return [Boolean]
+  def answer_lost?(criterion, urls, broken, only_if_required: BROKEN_LINK_ONLY_IF_URL_REQUIRED)
+    return false if broken.empty? || (urls - broken).any?
+
+    !only_if_required ||
+      Criteria.get_levels(criterion).any? { |level| Criteria[level][criterion].met_url_required? }
+  end
+
   # Check URLs for the batch.
   # @return [Hash] the project id, URL => result, whether it's the
   #   whole-project rotation, and the URLs that had entries before
@@ -197,22 +220,31 @@ module ProjectLinkChecking
 
   private
 
-  # Final for a justification URL: mark each justification that cites
-  # it, and change Met to "?" (we've lost the evidence, not shown it's
-  # unmet). @return [Boolean] true if anything changed
+  # Final for a justification URL: mark each justification that cites it.
+  # @return [Boolean] true if anything changed
   # It changes the project, so it isn't a predicate despite the Boolean.
   # rubocop:disable-next Naming/PredicateMethod
   def mark_broken_link(url, first_failed_on)
     LINK_CRITERIA.map do |criterion|
-      written = urls_in_field(criterion.justification)[url]
-      next false unless written
+      urls = urls_in_field(criterion.justification)
+      next false unless urls.key?(url)
 
-      self[criterion.justification] = LinkChecker.format_broken_prefix(
-        self[criterion.justification], written, first_failed_on.iso8601
-      )
-      self[criterion.status] = CriterionStatus::UNKNOWN if self[criterion.status] == CriterionStatus::MET
+      mark_justification(criterion, urls, url, first_failed_on.iso8601)
       true
     end.any?
+  end
+
+  # If the justification no longer counts, put the marker at its start and
+  # change Met to "?" (we've lost the evidence, not shown it's unmet).
+  # Otherwise, put the marker at its end, which changes no answer.
+  def mark_justification(criterion, urls, url, date_str)
+    field = criterion.justification
+    if answer_lost?(criterion, urls.keys, [url])
+      self[field] = LinkChecker.format_broken_prefix(self[field], urls[url], date_str)
+      self[criterion.status] = CriterionStatus::UNKNOWN if self[criterion.status] == CriterionStatus::MET
+    else
+      self[field] = LinkChecker.format_broken_suffix(self[field], urls[url], date_str)
+    end
   end
 
   # Save the new pending_findings and its derived columns. An edit to the

@@ -102,6 +102,47 @@ class ProjectLinkCheckingTest < ActiveSupport::TestCase
     assert_equal 1, entries[DOC][:failures]
   end
 
+  test 'an answer survives until its last link is Final' do
+    other = 'https://public.example.org/other'
+    text = "See #{DOC} and #{other}"
+    @project.update_columns(contribution_justification: text)
+    fail_until_final(DOC)
+    @project.reload
+    marker = "// 🔗💥 Broken link (FAILED): <#{DOC}>, detected 2026-12-01."
+    assert_equal "#{text}\n\n#{marker}", @project.contribution_justification
+    assert_equal CriterionStatus::MET, @project.contribution_status
+    contribution = Criteria['0'][:contribution]
+    assert_equal :criterion_passing, @project.get_criterion_result(contribution)
+    assert_not_includes @project.link_urls_in_use, DOC
+
+    [30, 33, 36].each { |day| apply({ other => :fail }, day) }
+    assert_equal CriterionStatus::MET, @project.reload.contribution_status
+    apply({ other => :fail }, 50)
+    assert @project.reload.contribution_justification.start_with?("// 🔗💥 Broken link (FAILED): <#{other}>")
+    assert_equal CriterionStatus::UNKNOWN, @project.contribution_status
+  end
+
+  test 'an answer is lost if all its links become Final together' do
+    other = 'https://public.example.org/other'
+    @project.update_columns(contribution_justification: "See #{DOC} and #{other}")
+    fail_until_final(DOC, other)
+    assert_equal CriterionStatus::UNKNOWN, @project.reload.contribution_status
+    assert @project.contribution_justification.start_with?('// 🔗💥')
+  end
+
+  test 'optionally, only criteria that require a URL lose their answers' do
+    criteria = %i[contribution description_good]
+    [false, true].each do |only_if_required|
+      lost =
+        criteria.map do |criterion|
+          @project.answer_lost?(criterion, [DOC], [DOC], only_if_required: only_if_required)
+        end
+      assert_equal [true, !only_if_required], lost
+    end
+    assert_not @project.answer_lost?(:contribution, [DOC], [])
+    assert_not ProjectLinkChecking::BROKEN_LINK_ONLY_IF_URL_REQUIRED
+  end
+
   test 'an unrelated invalid field does not block Final' do
     # Stand in for an entry saved before we added or tightened a rule.
     @project.update_columns(name: 'x' * (Project::MAX_SHORT_STRING_LENGTH + 1)) # rubocop:disable Rails/SkipsModelValidations

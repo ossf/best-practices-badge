@@ -31,14 +31,15 @@ class LinkChecker
   # screen-reader support. English words accompany it for accessibility.
   BROKEN_LINK_EMOJI = '🔗💥'
 
-  # The broken-link marker we put at the start of a justification when a
-  # URL in it becomes Final; one per URL. See
+  # The broken-link marker we put in a justification when a URL in it
+  # becomes Final; one per URL. At the start, it means that the justification
+  # no longer counts; at the end, that it still does. See
   # docs/broken_link_checking_plan.md, "The broken-link marker".
   # Captures: [1]=url, [2]=date first found failing.
   BROKEN_LINK_MARKER =
     %r{// #{BROKEN_LINK_EMOJI} Broken link \(FAILED\): <(https?://[^>]+)>, detected (\d{4}-\d{2}-\d{2})\.\s*}
 
-  # A justification that starts with a marker. Mirrored in project-form.js.
+  # A justification that no longer counts. Mirrored in project-form.js.
   BROKEN_LINK_PREFIX_REGEX = /\A#{BROKEN_LINK_MARKER}/
 
   # The only responses that say the page isn't there (we believe them even if
@@ -199,10 +200,13 @@ class LinkChecker
     # @param date_str [String] ISO date the URL was first found failing
     # @return [String] text with the marker prefixed
     def format_broken_prefix(text, broken_url, date_str)
-      rest = text.to_s.strip
-      prefix = "// #{BROKEN_LINK_EMOJI} Broken link (FAILED): " \
-               "<#{broken_url}>, detected #{date_str}"
-      rest.present? ? "#{prefix}. #{rest}" : "#{prefix}."
+      "#{format_broken_marker(broken_url, date_str)} #{text.to_s.strip}".strip
+    end
+
+    # Like format_broken_prefix, but put the marker at the end, so readers
+    # know the link broke but the justification still counts.
+    def format_broken_suffix(text, broken_url, date_str)
+      "#{text.to_s.strip}\n\n#{format_broken_marker(broken_url, date_str)}"
     end
 
     # Normalize a URL so equivalent spellings share one check and one
@@ -222,6 +226,10 @@ class LinkChecker
     end
 
     private
+
+    def format_broken_marker(broken_url, date_str)
+      "// #{BROKEN_LINK_EMOJI} Broken link (FAILED): <#{broken_url}>, detected #{date_str}."
+    end
 
     def scan_urls(text)
       candidates = text.scan(URL_SCAN_REGEX).map { |u| trim_url_delimiters(u) }
