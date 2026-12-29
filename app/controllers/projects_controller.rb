@@ -51,6 +51,19 @@ class ProjectsController < ApplicationController
       fields_map.freeze
     end
 
+  # Every field a URL can propose in some section, as query parameter names.
+  PROPOSABLE_FIELDS = FIELDS_BY_SECTION.values.reduce(:|).map(&:to_s).freeze
+
+  # Proposed values that don't propose an answer.
+  NOT_AN_ANSWER = ['', CriterionStatus::STATUS_VALUES[CriterionStatus::UNKNOWN]].freeze
+
+  # Remind users to check URLs longer than this many bytes. This isn't our
+  # limit; we accept longer ones. But some tools cut off long URLs before
+  # they reach us (e.g., some terminals' "Copy Link" copies only the part of
+  # a URL that's displayed), and we can't tell. See
+  # docs/automation-proposals.md.
+  LONG_URL_BYTES = 2000
+
   # When editing a specific project there are instance variables to track
   # automation highlights: @automated_fields and @overridden_fields.
   # These instance variables track which project fields were changed by
@@ -670,6 +683,7 @@ class ProjectsController < ApplicationController
       # (Chief implements the built-in automation).
       # Results merge into @automated_fields for highlighting.
       apply_query_string_automation
+      warn_about_url_proposals
 
       if @project.notify_for_static_analysis?('0')
         flash.now[:danger] = t('.static_analysis_updated_html')
@@ -1974,6 +1988,39 @@ class ProjectsController < ApplicationController
     apply_url_proposals(proposals, original_values, divergent)
   end
 
+  # Tell the user about URL proposals that would otherwise silently vanish.
+  # We can't tell if a URL was cut off, so we warn about any long one.
+  def warn_about_url_proposals
+    ignored = ignored_url_proposals
+    warnings = [
+      (t('projects.edit.automation.proposals_ignored', fields: field_ids(ignored)) if ignored.any?),
+      (t('projects.edit.automation.long_url') if request.original_url.bytesize > LONG_URL_BYTES)
+    ].compact
+    flash.now[:warning] = warnings.join(' ') if warnings.any?
+  end
+
+  # @return [Array<String>] names of proposed fields we ignored silently
+  def ignored_url_proposals
+    (request.query_parameters.keys & PROPOSABLE_FIELDS).select { |name| proposal_ignored?(name) }
+  end
+
+  # Did we ignore this proposal without showing that on the form? Call this
+  # after apply_query_string_automation. Proposing "?" or a blank isn't
+  # proposing an answer (many tools send them), so those don't count.
+  # @param name [String] a query parameter in PROPOSABLE_FIELDS
+  # @return [Boolean]
+  # rubocop:disable-next Metrics/AbcSize, Metrics/CyclomaticComplexity
+  def proposal_ignored?(name)
+    status_name = name.sub(/_justification\z/, '_status')
+    return false if [name, status_name].any? { |key| params.key?(key) && NOT_AN_ANSWER.include?(params[key].to_s.strip) }
+    return true unless fields_for_current_section&.include?(name.to_sym)
+    return usable_status_value(params[name]).nil? if name.end_with?('_status')
+    return false if @divergent_fields.key?(status_name.to_sym) # The form shows it
+
+    # Browsers save line endings as CRLF; proposals usually have LF
+    params[name].to_s.strip.delete("\r") != @project[name].to_s.strip.delete("\r")
+  end
+
   # Pass 1: classify _status fields from a proposals hash into the three highlight
   # instance variables.  Returns the set of divergent status fields for Pass 2.
   #
@@ -2260,7 +2307,7 @@ class ProjectsController < ApplicationController
   def broken_links_warning(broken)
     urls =
       broken.first(BROKEN_LINKS_SHOWN)
-            .map { |field, url| "#{url.truncate_bytes(BROKEN_LINK_MAX_BYTES)} (#{link_places([field])})" }
+            .map { |field, url| "#{url.truncate_bytes(BROKEN_LINK_MAX_BYTES)} (#{field_ids([field])})" }
     urls.pop while urls.to_json.bytesize > BROKEN_LINKS_MAX_JSON_BYTES
     urls << '…' if broken.size > urls.size
     t('projects.edit.broken_links', total: broken.size, urls: urls.join(', '))

@@ -21,6 +21,10 @@ td.license {
 td.project_name {
   word-wrap: break-word;
 }
+// Sample URLs have no spaces, so without this they overflow their panel.
+tt {
+  overflow-wrap: anywhere;
+}
 
 .criteria-desc {
 }
