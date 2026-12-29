@@ -480,15 +480,14 @@ emails which differ only in case is exceedingly rare.
 
 A third allowed dependency is the broken-link batch's project ordering.
 Project.check_projects_links sorts projects with a raw PostgreSQL
-ORDER BY that uses NULLS FIRST ("last_link_check_at ASC NULLS FIRST,
-tiered_percentage DESC, updated_at ASC, id ASC"), and the composite
-index created by migration 20261212000000_add_link_check_order_index
+ORDER BY that uses NULLS FIRST and GREATEST (see LINK_CHECK_ORDER in
+app/models/concerns/project_link_checking.rb), and the composite
+index created by migration 20261229000000_change_link_check_order_index
 matches that ordering exactly, so the batch fetches its projects with
-an index scan instead of sorting the whole table.  Indexes can declare
-per-column directions and NULLS FIRST/LAST placement, but portable
-index definitions cannot express those (SQLite, for example, accepts
-only per-column ASC/DESC in CREATE INDEX), so a portable version of
-either the query or the index would lose the ordering benefit.  We
+an index scan instead of sorting the whole table.  Portable index
+definitions cannot express that ordering (SQLite, for example, has
+neither GREATEST nor NULLS FIRST in CREATE INDEX), so a portable version
+of either the query or the index would lose the ordering benefit.  We
 therefore keep both PostgreSQL specific.
 
 Using these PostgreSQL-specific capabilities makes the software much

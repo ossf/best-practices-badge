@@ -45,10 +45,15 @@ module ProjectLinkChecking
     https://github.com/ossf/best-practices-badge https://www.google.com/
   ].freeze
 
-  # The rotation's order. Migration 20261212000000 indexes exactly this
-  # (PostgreSQL-specific; see docs/design.md), so change both together.
+  # The rotation's order: least recently checked, then the higher of the
+  # metal and baseline levels (gold with baseline-3, and so on), then least
+  # recently edited. Dividing by 100 gives the level (see the columns'
+  # comments), so progress within a level doesn't matter.
+  # Migration 20261229000000 indexes exactly this (PostgreSQL-specific; see
+  # docs/design.md), so change both together.
   LINK_CHECK_ORDER =
-    'last_link_check_at ASC NULLS FIRST, tiered_percentage DESC, ' \
+    'last_link_check_at ASC NULLS FIRST, ' \
+    '(GREATEST(tiered_percentage, baseline_tiered_percentage) / 100) DESC, ' \
     'updated_at ASC, id ASC'
 
   # What send_broken_link_warning and NOTIFICATION_SERIES need; see the

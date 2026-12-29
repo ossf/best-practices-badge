@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_21_130000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_29_000000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "citext"
   enable_extension "pg_catalog.plpgsql"
@@ -585,6 +585,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_21_130000) do
     t.integer "unreported_broken_link_warning", default: 0, null: false, comment: "1 if a confirmed broken link awaits a warning email"
     t.integer "broken_link_notification_send_attempts", default: 0, null: false, comment: "Failed attempts to deliver the pending broken-link warning"
     t.datetime "last_broken_link_warning_sent_at", comment: "When we last delivered a broken-link warning"
+    t.index "last_link_check_at NULLS FIRST, ((GREATEST(tiered_percentage, baseline_tiered_percentage) / 100)) DESC, updated_at, id", name: "index_projects_on_link_check_order"
     t.index ["achieved_gold_at"], name: "index_projects_on_achieved_gold_at"
     t.index ["achieved_passing_at"], name: "index_projects_on_achieved_passing_at"
     t.index ["achieved_silver_at"], name: "index_projects_on_achieved_silver_at"
@@ -595,7 +596,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_21_130000) do
     t.index ["created_at"], name: "index_projects_on_created_at"
     t.index ["homepage_url"], name: "index_projects_on_homepage_url"
     t.index ["id"], name: "index_projects_on_unreported_broken_link_warning", where: "(unreported_broken_link_warning > 0)"
-    t.index ["last_link_check_at", "tiered_percentage", "updated_at", "id"], name: "index_projects_on_link_check_order", order: { last_link_check_at: "NULLS FIRST", tiered_percentage: :desc }
     t.index ["last_reminder_at"], name: "index_projects_on_last_reminder_at"
     t.index ["lost_gold_at"], name: "index_projects_on_lost_gold_at"
     t.index ["lost_passing_at"], name: "index_projects_on_lost_passing_at"

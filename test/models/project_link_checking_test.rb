@@ -220,6 +220,30 @@ class ProjectLinkCheckingTest < ActiveSupport::TestCase
     end
   end
 
+  test 'the rotation goes by the higher level, then least recently edited' do
+    # [metal percentage, baseline percentage, days since the last edit]
+    expected = [[0, 300, 9], [300, 0, 8], [299, 0, 1], [120, 210, 0], [100, 0, 7], [190, 0, 6], [0, 99, 5]]
+    projects = Project.limit(expected.size).to_a
+    Project.where.not(id: projects).update_all(last_link_check_at: Time.now.utc)
+    projects.zip(expected) do |project, (metal, baseline, days)|
+      project.update_columns(
+        tiered_percentage: metal, baseline_tiered_percentage: baseline,
+        updated_at: days.days.ago, last_link_check_at: nil
+      )
+    end
+    order = Project.reorder(Arel.sql(ProjectLinkChecking::LINK_CHECK_ORDER))
+    assert_equal projects.map(&:id), order.limit(expected.size).ids
+  end
+
+  test "the rotation's order matches its index, so it needs no sort" do
+    connection = Project.connection
+    connection.execute('SET LOCAL enable_seqscan = off')
+    order = ProjectLinkChecking::LINK_CHECK_ORDER
+    plan = connection.select_values("EXPLAIN SELECT * FROM projects ORDER BY #{order} LIMIT 5").join("\n")
+    assert_includes plan, 'Index Scan using index_projects_on_link_check_order'
+    assert_not_includes plan, 'Sort'
+  end
+
   test 'the batch: safeguard and a failing project change nothing else' do
     stub_request(:get, /./).to_return(status: 200)
     Project.stub(:link_safeguard_tripped?, true) do

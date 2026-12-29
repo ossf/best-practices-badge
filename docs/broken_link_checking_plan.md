@@ -521,8 +521,10 @@ for the broken-link marker.
    have their own cap instead of sharing the rotation's: each fetches
    only a few URLs, and at a low rotation limit (e.g., 3) a few failing
    projects would otherwise take every slot and stop the rotation.
-3. **Normal rotation**, up to `BADGEAPP_MAX_LINK_CHECKS` projects, in the
-   existing order (`last_link_check_at ASC NULLS FIRST, ...`): check
+3. **Normal rotation**, up to `BADGEAPP_MAX_LINK_CHECKS` projects, least
+   recently checked first (`LINK_CHECK_ORDER`). Ties, e.g., projects we've
+   never checked, go by the higher of the metal and baseline levels (gold
+   and baseline-3 first), then least recently edited. For each, check
    every URL in use and set `last_link_check_at`. A project selected in
    step 2 isn't selected again here.
 4. **Safeguard.** Collect the results for the whole run before applying
