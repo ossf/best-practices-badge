@@ -42,9 +42,10 @@ class LinkChecker
   BROKEN_LINK_PREFIX_REGEX = /\A#{BROKEN_LINK_MARKER}/
 
   # The only responses that say the page isn't there (we believe them even if
-  # the site uses bot challenges). Every other error response means "couldn't tell" (:inconclusive), because we must not take
-  # away a badge merely because a site wouldn't answer *us*. Bot blockers use
-  # many codes (e.g., Anubis lets each site choose), so we don't list them.
+  # the site uses bot challenges). Every other error response means "couldn't
+  # tell" (:inconclusive), because we must not take away a badge merely
+  # because a site wouldn't answer *us*. Bot blockers use many codes (e.g.,
+  # Anubis lets each site choose), so we don't list them.
   NOT_THERE_CODES = [404, 410].freeze
 
   # Headers and a cookie that show we got a bot challenge instead of the
@@ -66,15 +67,44 @@ class LinkChecker
   DEFAULT_REDIRECT_LIMIT = 10
   DEFAULT_RETRIES = 2
   DEFAULT_TIMEOUT = 10
+
+  # Don't add "Mozilla" here: by default, Anubis challenges any user agent
+  # with that in it, so we'd learn less about the many sites that use Anubis.
   USER_AGENT = 'OpenSSF-Best-Practices-Badge-LinkChecker/1.0'
+
+  # We must ask for HTML: GitLab answers 404 for a project's issue list if
+  # we accept just anything (Net::HTTP's default).
+  HEADERS = {
+    'User-Agent' => USER_AGENT,
+    'Accept' => 'text/html,application/xhtml+xml,*/*;q=0.8'
+  }.freeze
+
+  # Why we need a second user agent: some servers claim a page isn't there
+  # if the user agent doesn't look like a browser's. The case that made this
+  # necessary, seen 2026-12-29, is LibreOffice's repository,
+  # https://gerrit.libreoffice.org/gitweb?p=core.git, which redirects to
+  # https://git.libreoffice.org/?p=core.git. With USER_AGENT that gives 410
+  # ("gone"), but with this one it gives 200 and the page.
+  # So we don't believe a 404 or 410 until we've asked again this way, which
+  # still says who we are. We can't use only this one, because Anubis
+  # challenges it (see USER_AGENT).
+  BROWSER_LIKE_HEADERS =
+    HEADERS.merge('User-Agent' => "Mozilla/5.0 (compatible; #{USER_AGENT})").freeze
+
+  # GitHub pages that only a project's maintainers can see. GitHub answers
+  # 404 to everyone else, so we can't tell if they're there.
+  GITHUB_MAINTAINER_PAGE = %r{
+    \Ahttps?://(?:www\.)?github\.com/[^/?]+/[^/?]+/
+    (?:security/(?:code-scanning|secret-scanning|dependabot|quality)|
+       network/alerts|settings)(?:[/?]|\z)
+  }x
 
   # SsrfFilter options that are the same for every request. We follow
   # redirects ourselves, so that each hop is checked.
   REQUEST_OPTIONS = {
     scheme_whitelist: %w[http https].freeze,
     max_redirects: 0,
-    allow_unfollowed_redirects: true,
-    headers: { 'User-Agent' => USER_AGENT }.freeze
+    allow_unfollowed_redirects: true
   }.freeze
 
   # Seconds a verified URL status stays in the shared cross-request cache.
@@ -258,7 +288,11 @@ class LinkChecker
 
   # rubocop:disable-next Metrics/MethodLength
   def check_with_retries(url)
-    return :fail unless valid_http_url?(url)
+    unless valid_http_url?(url)
+      # A local URL is normally an instruction (e.g., "start it, then open
+      # http://localhost:3000"), not evidence, so it isn't a broken link.
+      return local_url?(url) ? :inconclusive : :fail
+    end
 
     host = URI.parse(url).host
     if @stopped_hosts.key?(host)
@@ -267,10 +301,25 @@ class LinkChecker
     end
     status = nil
     @retries.succ.times do
-      status = perform_request(url, @redirect_limit)
+      status = perform_request(url, @redirect_limit, HEADERS)
+      return confirm_not_there(url) if status == :not_there
       return status unless @conclusions.key?(status)
     end
     @conclusions[status]
+  end
+
+  # Ask again as BROWSER_LIKE_HEADERS explains. Only getting the page
+  # changes our conclusion; e.g., a bot challenge doesn't, because the first
+  # answer still says that the page isn't there.
+  def confirm_not_there(url)
+    return :inconclusive if deadline_exceeded?
+
+    perform_request(url, @redirect_limit, BROWSER_LIKE_HEADERS) == :ok ? :ok : :fail
+  end
+
+  # @param url [String] a normalized URL (so Addressable can parse it)
+  def local_url?(url)
+    private_or_local_host?(Addressable::URI.parse(url).host)
   end
 
   def valid_http_url?(url)
@@ -296,18 +345,20 @@ class LinkChecker
     false
   end
 
-  # @return [Symbol] :ok, :fail, :inconclusive, or a key of RETRYABLE
+  # @return [Symbol] :ok, :fail, :inconclusive, :not_there, or a key of
+  #   RETRYABLE
   # rubocop:disable-next Metrics/MethodLength, Metrics/AbcSize
-  def perform_request(url, limit)
+  def perform_request(url, limit, headers)
     return :inconclusive if deadline_exceeded?
     # Some sites redirect endlessly if you don't keep cookies, as we don't
     return :inconclusive if limit <= 0
 
     uri = URI.parse(url)
     return :fail unless valid_http_url?(url)
+    return :inconclusive if GITHUB_MAINTAINER_PAGE.match?(url)
 
-    response = http_link_check(uri)
-    classify_response(uri, response, limit)
+    response = http_link_check(uri, headers)
+    classify_response(uri, response, limit, headers)
   rescue SsrfFilter::Error
     :fail
   rescue *webmock_blocked_request_errors
@@ -338,8 +389,9 @@ class LinkChecker
   # compressed body can expand hugely. Throwing out of the block skips that
   # read, and Net::HTTP then closes the connection.
   # @param uri [URI::HTTP] the URL to check; we don't follow its redirects
+  # @param headers [Hash{String=>String}] the request headers to send
   # @return [Net::HTTPResponse] the response; do not read its body
-  def http_link_check(uri)
+  def http_link_check(uri, headers)
     req_timeout = request_timeout_budget
     # Pin a public DNS result for each hop; checking the hostname alone
     # permits DNS rebinding and redirects into internal services.
@@ -348,6 +400,7 @@ class LinkChecker
         SsrfFilter.get(
           uri.to_s,
           **REQUEST_OPTIONS,
+          headers: headers,
           resolver: @resolver,
           http_options: { open_timeout: req_timeout, read_timeout: req_timeout }
         ) { |response| throw :headers_received, response }
@@ -371,18 +424,18 @@ class LinkChecker
     [@timeout.to_f, @deadline - now].min.clamp(0.001, @timeout.to_f)
   end
 
-  def classify_response(uri, response, limit)
+  def classify_response(uri, response, limit, headers)
     case response
     when Net::HTTPSuccess
       bot_challenge?(response) ? :inconclusive : :ok
     when Net::HTTPRedirection
-      follow_redirect(uri, response['location'], limit)
+      follow_redirect(uri, response['location'], limit, headers)
     when Net::HTTPServerError
       :server_error
     else
       code = response.code.to_i
       @stopped_hosts[uri.host] ||= 0 if code == 429
-      NOT_THERE_CODES.include?(code) ? :fail : :inconclusive
+      NOT_THERE_CODES.include?(code) ? :not_there : :inconclusive
     end
   end
 
@@ -392,11 +445,11 @@ class LinkChecker
       CHALLENGE_COOKIE.match?(response['set-cookie'].to_s)
   end
 
-  def follow_redirect(base_uri, location, limit)
+  def follow_redirect(base_uri, location, limit, headers)
     return :inconclusive if location.blank?
 
     target_url = URI.join(base_uri.to_s, location).to_s
-    perform_request(target_url, limit - 1)
+    perform_request(target_url, limit - 1, headers)
   rescue URI::InvalidURIError
     :fail
   end

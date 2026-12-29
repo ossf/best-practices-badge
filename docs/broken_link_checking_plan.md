@@ -81,8 +81,8 @@ retries). The final result of a check is:
 | Result | Responses |
 | ------ | --------- |
 | OK | 2xx after following redirects, unless it's a bot challenge |
-| FAIL | 404; 410; no answer at all (timeout, DNS failure, connection refused or reset, or TLS error); a URL (or redirect target) we refuse to fetch because it's invalid, local, or private (`localhost`, `.local`, private or loopback addresses, anything the SSRF filter blocks) |
-| INCONCLUSIVE | a bot challenge sent with 2xx; every other 4xx or 5xx; too many redirects or a redirect loop; a redirect with no `Location`; no answer from a site that has only IPv6 addresses; an error in our own DNS lookup; our own time budget for the run ran out before we checked it; a URL we still can't parse after normalizing it |
+| FAIL | 404 or 410, unless asking again with a browser-like user agent gets the page; no answer at all (timeout, DNS failure, connection refused or reset, or TLS error); a URL we refuse to fetch because it's invalid or its host name has a private address; a redirect to a URL that's invalid, local, or private |
+| INCONCLUSIVE | a local URL (`localhost`, `.local`, or a private or loopback address); a GitHub page that only maintainers can see; a bot challenge sent with 2xx; every other 4xx or 5xx; too many redirects or a redirect loop; a redirect with no `Location`; no answer from a site that has only IPv6 addresses; an error in our own DNS lookup; our own time budget for the run ran out before we checked it; a URL we still can't parse after normalizing it |
 
 The principle is that **we must not take away a badge merely because we
 couldn't get an answer**. An error response other than 404 or 410 shows
@@ -99,9 +99,23 @@ to list all the ones that don't:
 * **AWS WAF** adds the header `x-amzn-waf-action`, and sends 202 for a
   challenge and 405 for a CAPTCHA.
 
-A 404 or 410 always means that the page isn't there, even if the site
-uses bot challenges. In theory a site could have Anubis send 404 with
-every challenge, but none of these systems normally does that.
+A 404 or 410 means that the page isn't there, even if the site uses bot
+challenges. In theory a site could have Anubis send 404 with every
+challenge, but none of these systems normally does that. We checked 100
+projects' links on 2026-12-29, and found these cases where a 404 or 410
+was misleading:
+
+* **GitLab** answers 404 for a project's issue list unless we ask for
+  HTML, so we send an `Accept` header that does.
+* **git.libreoffice.org** answers 410 if the user agent doesn't look like
+  a browser's. Other sites may do something similar, so after any 404 or
+  410 we ask once more with a user agent that starts with `Mozilla/5.0`
+  but still names us. If that gets the page, the result is OK. Anything
+  else, even a bot challenge, leaves it a FAIL. We don't start with that
+  user agent because Anubis's default rules challenge it. We don't use it
+  after other refusals (e.g., 403), because that would be evading a block.
+* **GitHub** answers 404 for pages that only a project's maintainers can
+  see (e.g., `/security/code-scanning`). See `GITHUB_MAINTAINER_PAGE`.
 
 The cost is that a site that returns, e.g., 500 forever is never marked
 broken. We retry a 5xx within one check, since it's often brief.
@@ -119,11 +133,12 @@ and where IPv6 doesn't work, trying it can use up the whole time limit.
 For the same reason, no answer from an IPv6-only site is INCONCLUSIVE: it
 may be our network's fault.
 
-A local or private URL can't serve as evidence for anyone on the
-internet, so it's a FAIL like any other unreachable link. We still never
-*fetch* it (that's the SSRF protection); we just record the failure.
-Like every FAIL, it has to repeat on later days before anything
-happens.
+We never *fetch* a local or private URL (that's the SSRF protection). If
+the URL itself is local, e.g., `http://localhost:3000`, it's
+INCONCLUSIVE, because it's normally part of an instruction ("start it,
+then open...") instead of evidence. If a public-looking URL turns out to
+be private (by its DNS address or a redirect), nobody on the internet can
+use it, so it's a FAIL like any other unreachable link.
 
 An unparsable URL is different: the fault may be ours. We extract URLs
 from free text with a regex, and our validity check
@@ -143,7 +158,8 @@ never sees the fragment either way.)
 
 Implementation in `app/lib/link_checker.rb`:
 
-* `classify_response`: return `:fail` for 404 and 410, and
+* `classify_response`: return `:not_there` for 404 and 410 (a `:fail`
+  if `confirm_not_there` doesn't get the page), and
   `:inconclusive` for other error responses (after retries, if 5xx).
 * Rename the result `:skipped` to `:inconclusive` throughout (its
   meaning is "couldn't tell"), and `:broken` to `:fail`. `url_status`
@@ -154,9 +170,8 @@ Implementation in `app/lib/link_checker.rb`:
   the host, and percent-encode other non-ASCII characters; return `nil`
   if the result still doesn't parse. `url_status` checks the normalized URL, returning
   `:inconclusive` when it's `nil`.
-* Local, private, and SSRF-blocked URLs (including redirect targets)
-  return `:fail` without a request to them, as `valid_http_url?` and the
-  SSRF filter already arrange today.
+* Local URLs return `:inconclusive`, and SSRF-blocked URLs and redirects
+  to local or private ones return `:fail`, all without a request to them.
 
 **Everything uses the normalized URL:** the per-run and shared caches
 (`status_cache_key`), the keys of `pending_findings`, the "URLs in use"
@@ -739,8 +754,10 @@ Unit tests for `LinkFailureState` (no database):
 * each response class maps to the right result (404, 410, and, after
   retries, timeouts as FAIL; bot challenges sent with 2xx, other 4xx,
   and, after retries, 5xx as INCONCLUSIVE);
-* local, private, and SSRF-blocked URLs (and redirects to them) return
-  `:fail` without a request to them;
+* local URLs return `:inconclusive`, and SSRF-blocked URLs and redirects
+  to local or private ones return `:fail`, without a request to them;
+* a 404 or 410 is `:ok` if the browser-like retry gets the page, and
+  otherwise `:fail`;
 * `normalize_url` converts non-ASCII host names and paths, and a URL
   that's still unparsable returns `:inconclusive`;
 * `normalize_url` removes fragments: `https://x/doc#FOO` and
