@@ -941,7 +941,8 @@ class ProjectsController < ApplicationController
 
   # Limits on the broken links named in a warning; see broken_links_warning.
   BROKEN_LINKS_SHOWN = 3
-  BROKEN_LINK_MAX_BYTES = 100
+  BROKEN_LINK_MAX_BYTES = 400
+  BROKEN_LINKS_MAX_JSON_BYTES = 1250
 
   # Database fields for HTML index display (performance optimization)
   HTML_INDEX_FIELDS = 'projects.id, projects.name, description, entry_locale, ' \
@@ -2250,13 +2251,17 @@ class ProjectsController < ApplicationController
   end
 
   # Name only the first few links, shortened. The flash is stored in the
-  # session cookie, and a cookie over 4 KB makes the request fail.
+  # session cookie, and a cookie over 4 KB makes the request fail. Each byte
+  # of JSON takes about 1.9 bytes of cookie, and JSON escapes some characters
+  # (e.g., "&" takes 6 bytes), so limit the total size as JSON too. That
+  # leaves over 1 KB of the cookie for everything else.
   # @param broken [Array<String>] the URLs that failed
   # @return [String] the warning to show
   def broken_links_warning(broken)
     urls =
       broken.first(BROKEN_LINKS_SHOWN)
             .map { |url| url.truncate_bytes(BROKEN_LINK_MAX_BYTES) }
+    urls.pop while urls.to_json.bytesize > BROKEN_LINKS_MAX_JSON_BYTES
     urls << '…' if broken.size > urls.size
     t('projects.edit.broken_links', total: broken.size, urls: urls.join(', '))
   end

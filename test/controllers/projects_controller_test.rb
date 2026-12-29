@@ -1456,25 +1456,32 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert_equal new_name, @project.name
   end
 
-  # The flash is in the session cookie, so an unlimited list of links
-  # overflows it and the user gets an error page. "&" is a worst case: the
-  # cookie's JSON escapes it as 6 bytes.
-  test 'many long broken links do not overflow the session cookie' do
+  # Save with 20 links that all fail, and return the warning shown.
+  # @param query [String] the end of every link
+  def broken_links_warning_for(query)
     log_in_as(@project.user)
-    links = Array.new(40) { |i| "https://www.example.org/#{i}?#{'&' * 300}" }
-    checker = Object.new
-    checker.define_singleton_method(:url_status) { |_url| :fail }
-    LinkChecker.stub(:new, ->(*) { checker }) do
-      patch "/en/projects/#{@project.id}", params: {
-        project: {
-          contribution_justification: links.first(20).join(' '),
-                   discussion_justification: links.last(20).join(' ')
-        }
-      }
+    links = Array.new(20) { |i| "https://www.example.org/#{i}?#{query}" }
+    checker = Struct.new(:url_status_result) { def url_status(_url) = url_status_result }
+    LinkChecker.stub(:new, ->(*) { checker.new(:fail) }) do
+      patch "/en/projects/#{@project.id}",
+            params: { project: { contribution_justification: links.join(' ') } }
     end
-    assert_redirected_to project_section_path(assigns(:project), 'passing')
-    assert_match(/\AWe couldn't reach \d{2} of your links/, flash[:warning])
-    assert flash[:warning].end_with?(', …')
+    assert_response :redirect
+    flash[:warning]
+  end
+
+  # The flash is in the session cookie, so an unlimited list of links
+  # overflows it and the user gets an error page.
+  test 'many long broken links do not overflow the session cookie' do
+    warning = broken_links_warning_for('a' * 370)
+    assert_match(/\AWe couldn't reach \d{2} of your links/, warning)
+    assert_equal ProjectsController::BROKEN_LINKS_SHOWN, warning.scan('https://').size
+    assert warning.end_with?(', …')
+  end
+
+  # JSON escapes "&" as 6 bytes, so these need more room; show fewer.
+  test 'broken links that expand in the session cookie are limited' do
+    assert_equal 1, broken_links_warning_for('&' * 150).scan('https://').size
   end
 
   test 'should NOT destroy own project if rationale too short' do

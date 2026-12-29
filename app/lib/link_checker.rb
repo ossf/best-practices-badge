@@ -286,7 +286,7 @@ class LinkChecker
     uri = URI.parse(url)
     return :fail unless valid_http_url?(url)
 
-    response = http_get(uri)
+    response = http_link_check(uri)
     classify_response(uri, response, limit)
   rescue SsrfFilter::Error
     :fail
@@ -298,20 +298,24 @@ class LinkChecker
     :transient_failure
   end
 
-  # GET the URL, but stop once the headers arrive. Net::HTTP reads the
-  # rest of the body into memory when the block returns, even if we don't
-  # want it, and a small compressed body can expand hugely. Throwing out of
-  # the block skips that read, and Net::HTTP then closes the connection.
+  # Request the URL to learn its status, without fetching its body.
+  #
+  # Use GET, not HEAD, even though we only want the status. Some servers
+  # reject or mishandle HEAD for pages that work with GET, so HEAD would
+  # report good links as broken.
+  #
+  # Stop once the headers arrive. Net::HTTP reads the rest of the body into
+  # memory when the block returns, even if we don't want it, and a small
+  # compressed body can expand hugely. Throwing out of the block skips that
+  # read, and Net::HTTP then closes the connection.
+  # @param uri [URI::HTTP] the URL to check; we don't follow its redirects
   # @return [Net::HTTPResponse] the response; do not read its body
-  def http_get(uri)
+  def http_link_check(uri)
     req_timeout = request_timeout_budget
     # Pin a public DNS result for each hop; checking the hostname alone
     # permits DNS rebinding and redirects into internal services.
     catch(:headers_received) do
       Timeout.timeout(req_timeout) do
-        # Use GET, not HEAD, even though we only want the status. Some servers
-        # reject or mishandle HEAD for pages that work with GET, so HEAD would
-        # report good links as broken.
         SsrfFilter.get(
           uri.to_s,
           **REQUEST_OPTIONS,
