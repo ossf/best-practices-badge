@@ -1700,8 +1700,12 @@ end
   Rake::Task[t].enhance(['test:ensure_assets']) if Rake::Task.task_defined?(t)
 end
 
-desc 'Ensure precompiled assets are current before running tests'
+desc 'Ensure a database and current precompiled assets before running tests'
 task 'test:ensure_assets' => :environment do
+  # Here because this runs before anything that prepares the test database.
+  require_relative '../../test/test_postgres'
+  TestPostgres.ensure_available
+
   # require_relative path from lib/tasks/ up to project root then into lib/
   require_relative '../../lib/asset_staleness_checker'
   checker = AssetStalenessChecker.from_rails_config(Rails.application)
@@ -1729,8 +1733,7 @@ task 'test:clear' => :environment do
 end
 
 # Run all tests with parallelization for regular tests.
-# System tests run separately (serial) due to fixed Capybara port binding
-# and the heavy load imposed by system tests.
+# System tests run separately (serial) due to the heavy load they impose.
 # SimpleCov automatically merges coverage from all parallel workers.
 # Clears coverage first to avoid merging stale results from previous runs.
 desc 'Run ALL tests: regular tests parallelized, system tests serial'

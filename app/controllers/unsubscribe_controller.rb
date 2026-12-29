@@ -6,6 +6,9 @@
 
 # Controller for handling unsubscribe requests
 class UnsubscribeController < ApplicationController
+  # The URLs contain a secret token; see hide_url_from_other_sites.
+  before_action :hide_url_from_other_sites
+
   include SessionsHelper
   include UnsubscribeHelper
 

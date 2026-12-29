@@ -5,9 +5,15 @@
 # SPDX-License-Identifier: MIT
 
 class PasswordResetsController < ApplicationController
+  # The URLs contain a secret token; see hide_url_from_other_sites.
+  before_action :hide_url_from_other_sites
   before_action :obtain_user, only: %i[edit update]
   before_action :require_valid_user, only: %i[edit update]
   before_action :require_unexpired_reset, only: %i[edit update]
+
+  # Counter abuse of password reset requests.
+  rate_limit_create 'ip', env: 'RATE_PASSWORD_RESET_IP', limit: 10,
+                          period: 60.seconds
 
   def new; end
 
@@ -30,8 +36,7 @@ class PasswordResetsController < ApplicationController
   # going to go beyond what some might see as the minimum, and instead
   # do what we can to maximize our users' privacy.
   def create
-    @user = User.find_by(email: hash_param(:password_reset)[:email],
-                         provider: 'local')
+    @user = User.find_local_by_email(hash_param(:password_reset)[:email])
     if @user
       # NOTE: We send the password reset to the email address originally
       # created by the *original* user, and *not* to the requester
@@ -111,7 +116,7 @@ class PasswordResetsController < ApplicationController
 
   # Obtain User information
   def obtain_user
-    @user = User.find_by(email: params[:email])
+    @user = User.find_local_by_email(params[:email])
   end
 
   # Confirms a valid user.

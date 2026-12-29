@@ -67,6 +67,48 @@ class FlossLicenseDetectiveTest < ActiveSupport::TestCase
     assert results[:floss_license_osi_status][:value] == CriterionStatus::UNMET
   end
 
+  test 'Well-known non-OSS licenses are certainly not OSS' do
+    [
+      'Proprietary', 'PROPRIETARY', ' proprietary ', 'BUSL-1.1', 'busl-1.1',
+      'SSPL', 'SSPL-1.0', 'Elastic-2.0', 'FSL-1.1-ALv2', 'PolyForm-Small-Business-1.0.0',
+      'CC-BY-NC-4.0', 'CC-BY-NC-SA-4.0', 'CC-BY-ND-4.0'
+    ].each do |license|
+      results = FlossLicenseDetective.new.analyze(nil, license: license)
+      FlossLicenseDetective::OUTPUTS.each do |field|
+        assert_equal CriterionStatus::UNMET, results[field][:value], "#{license} #{field}"
+        assert_equal 5, results[field][:confidence], "#{license} #{field}"
+        assert_includes results[field][:explanation], license.strip
+      end
+    end
+  end
+
+  test 'Suggested licenses are labeled "not open source" iff certainly not OSS' do
+    form = Rails.root.join('app/views/projects/_form_basics.html.erb').read
+    datalist = form[%r{<datalist[^>]*id="license_list">.*?</datalist>}m]
+    options = datalist.scan(%r{<option value="([^"]+)">(.*?)</option>})
+    labeled, unlabeled = options.partition { |_, text| text.include?('not open source') }
+    assert_not_empty labeled
+    assert_not_empty unlabeled
+    not_oss = FlossLicenseDetective::NOT_OSS_LICENSE
+    labeled.map(&:first).each { |license| assert_match not_oss, license }
+    unlabeled.map(&:first).each { |license| assert_no_match not_oss, license }
+  end
+
+  test 'Licenses that are or might be OSS are never categorized as non-OSS' do
+    [
+      'Proprietary OR GPL-2.0-only', 'GPL-2.0-only OR Proprietary',
+      '(Proprietary OR GPL-2.0-only)', 'BUSL-1.1 OR MIT', "Proprietary\nOR MIT",
+      'BSL-1.0', 'BSL-1.1', 'CC0-1.0', 'CC-BY-4.0', 'CC-BY-SA-4.0', 'NOASSERTION', 'Unlisted'
+    ].each do |license|
+      results = FlossLicenseDetective.new.analyze(nil, license: license)
+      certain_unmet =
+        results.values.select do |data|
+          data[:value] == CriterionStatus::UNMET && data[:confidence] >= Chief::CONFIDENCE_OVERRIDE
+        end
+      assert_empty certain_unmet, license
+    end
+  end
+
   test 'Assume nothing for complicated situations' do
     results = FlossLicenseDetective.new.analyze(
       nil, license: '(GPL-2.0 WITH CLASSPATH'

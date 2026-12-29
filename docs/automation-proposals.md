@@ -55,18 +55,24 @@ The KEY is the criterion (lowercased, change `.` and `-` to `_`,
 append `_status` for its status and
 `_justification` for its justification).
 The VALUE is what its value
-should be (status can be '?', 'Unmet', 'N/A', or 'Met').
+should be (status can be 'Unmet', 'N/A', or 'Met'; a status of '?' is
+[ignored](#status-value--is-ignored)).
 
 Here's an example which proposes setting the status and justification
-for two baseline criteria:
+for two baseline criteria (line breaks added for clarity). Each
+justification gives project-specific details and links to
+project-specific evidence (see [Justification Values](#justification-values)):
 
 ```text
 https://www.bestpractices.dev/projects?as=edit&
 url=https%3A%2F%2Fgithub.com%2Fcurl%2Fcurl&
-osps_ac_01_01_status=Met&
-osps_ac_01_01_justification=GitHub+org+enforces+2FA&
-osps_ac_03_01_status=Met&
-osps_ac_03_01_justification=Branch+protection+enabled+on+main
+osps_gv_03_01_status=Met&
+osps_gv_03_01_justification=docs%2FCONTRIBUTE.md+explains+how+to+submit+
+changes%3A+https%3A%2F%2Fgithub.com%2Fcurl%2Fcurl%2Fblob%2Fmaster%2Fdocs%2F
+CONTRIBUTE.md&
+osps_le_03_01_status=Met&
+osps_le_03_01_justification=The+curl+license+is+in+the+COPYING+file%3A+
+https%3A%2F%2Fgithub.com%2Fcurl%2Fcurl%2Fblob%2Fmaster%2FCOPYING
 ```
 
 When a user clicks on this, the system will switch to the user's preferred
@@ -116,7 +122,9 @@ A `_status` that is unchanged, but has a different justification,
 is considered "same as current".
 There are an infinite number of ways to justify a claim and to express that
 justification. Generally people simply want to know if something is true;
-one good justification is enough.
+one good justification is enough. A good justification is specific to the
+project and links to project-specific evidence
+(see [Justification Values](#justification-values)).
 
 ## URL Format when Project ID is known
 
@@ -190,7 +198,8 @@ These fields may be proposed in any section:
 Every criterion has two automatable fields:
 
 - **`CRITERION_status`** - the criterion's status
-  (`?`, `N/A`, `Unmet`, or `Met`; see [Status Values](#status-values) below).
+  (`N/A`, `Unmet`, or `Met`; see [Status Values](#status-values) below).
+  A proposed status of `?` is [ignored](#status-value--is-ignored).
 - **`CRITERION_justification`** - free-text justification for the status
   (in URL-encoded UTF-8 format).
 
@@ -277,40 +286,35 @@ Status fields (`*_status`) accept the following string values
 | `Met` | Criterion is met |
 
 Blank or invalid status values are silently rejected;
-the field keeps its previous value.
+the field keeps its previous value. We also ignore the justification
+paired with them (see [Status Value `?` Is Ignored](#status-value--is-ignored)).
 
 **Note:** Not all criteria allow `N/A`.
 The `na_allowed` attribute in the criteria YAML files controls whether
 a criterion accepts `N/A` as a valid status.
 
-### Status Value Semantics: Query Strings vs JSON
+### Status Value `?` Is Ignored
 
-There's an important distinction between query string proposals and
-JSON file automation from a project's `.bestpractices.json` file
-(see [.bestpractices.json](bestpractices-json.md)):
+In both query string proposals and a project's `.bestpractices.json`
+file (see [.bestpractices.json](bestpractices-json.md)), a status of `?`
+(unknown) is ignored, even when [forced](#the-overrides-parameter).
+It never clears an existing answer; to clear one, edit it in the form.
+For example, `...edit?contribution_status=?` leaves the status unchanged.
 
-**Query String Proposals (this mechanism):**
+We do this for two reasons. First, the purpose of a proposal is to
+*set* a status, so proposing "no status" misses the point. Second, many
+tools send `?` to mean "*I* don't know". If `?` meant "set this to
+unknown", such a tool would erase answers that people or other tools
+had already provided. This also lets projects copy `.bestpractices.json`
+files from templates or other projects that are filled with `?`
+placeholders, without clearing their existing answers.
 
-- `?` means **"explicitly reset this field to unknown"**
-- Users can clear a previously-set status by passing `?` in the URL
-- Example: `...edit?contribution_status=?` resets the status to unknown
-- This is intentional - AIs and humans can use URLs to reset fields
-
-**JSON File Automation (`.bestpractices.json`):**
-
-- `?` or `"unknown"` means **"I don't know the answer"**
-- These values are **ignored entirely** - they provide no automation information
-- Example: `{"contribution_status": "?"}` is skipped, existing value unchanged
-- This lets you safely reuse JSON files containing placeholder `?` values
-
-**Why the difference?** Query string proposals represent explicit human actions
-through a URL. JSON files represent automated tool outputs where `?` means
-"no information available" rather than "please clear this field."
-
-This design allows projects to copy `.bestpractices.json` files from templates
-or other projects that are filled with `?` placeholders without accidentally
-clearing their existing answers. Otherwise, any answer a user *did* give
-would be cleared the next time the `.bestpractices.json` file was read.
+When we ignore a proposed status, we also ignore the justification
+proposed with it. This applies to *every* status we ignore, not just `?`:
+it also applies to a blank or unrecognized status (e.g., `Yes` or a typo
+like `Mett`). That justification was written for an answer we aren't
+using, so it could mislead if shown next to a different, existing answer.
+A justification proposed without any status is still used.
 
 ## Justification Values
 
@@ -320,6 +324,23 @@ Values are stripped of leading and trailing whitespace.
 In some cases *satisfying* a criteria requires that a URL be included
 in the justification (this URL should point to evidence supporting the
 justification).
+
+Whether a person or a tool (such as an AI agent) writes it, each
+justification should:
+
+1. Give details specific to *this* project, e.g., which file, process,
+   tool, or setting meets the criterion. Vague text
+   (e.g., "uses best practices" without details or a link to the details)
+   doesn't help anyone.
+2. Link to project-specific evidence, e.g., the specific file, document,
+   page, or CI configuration that supports the answer. Prefer a hyperlink to the exact
+   file (or line) over a link to the whole repository. Ensure the
+   linked evidence is publicly visible.
+
+Readers use justifications to see *how* a project meets each criterion,
+so this makes them far more useful. If a tool can't find evidence for a
+criterion, it shouldn't guess; it should simply not propose an answer
+for that criterion, so a person can answer it.
 
 ## Security and Validation
 

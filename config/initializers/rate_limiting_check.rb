@@ -6,7 +6,8 @@
 Rails.application.config.after_initialize do
   middleware_classes = Rails.application.config.middleware.map(&:klass)
   remote_ip_idx = middleware_classes.index(ActionDispatch::RemoteIp)
-  # Rack::Attack is added in config/application.rb
+  # The rack-attack gem's railtie adds Rack::Attack; we don't add it
+  # ourselves, or it would be in the stack twice.
   rack_attack_idx = middleware_classes.index(Rack::Attack)
 
   if remote_ip_idx.nil? || rack_attack_idx.nil? || remote_ip_idx > rack_attack_idx

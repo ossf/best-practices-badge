@@ -56,8 +56,6 @@ module BadgeApp
 end
 
 Rails.application.configure do
-  config.middleware.use Rack::Attack
-
   # Configure Rails Active Record Encryption using existing environment
   # variables (or deterministic test defaults when not set).
   # We use hexadecimal encoding (0010=\x00\x10), NOT Base64 or other.

@@ -44,6 +44,9 @@ else
 end
 
 require File.expand_path('../config/environment', __dir__)
+# This must precede rails/test_help, which connects to the database.
+require_relative 'test_postgres'
+TestPostgres.ensure_available
 require 'rails/test_help'
 
 # NOTE: Rails 8+ automatically raises ActiveModel::MissingAttributeError when
@@ -160,7 +163,7 @@ module ActiveSupport
 
     # Enable process-based parallelization for faster test execution.
     # System tests are run separately (see rake test:optimized) due to
-    # fixed port binding in Capybara.
+    # the heavy load they impose.
     parallelize(workers: :number_of_processors, with: :processes)
 
     # Configure SimpleCov to properly merge coverage from parallel workers.

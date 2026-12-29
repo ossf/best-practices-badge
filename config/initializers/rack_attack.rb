@@ -15,33 +15,6 @@
 class Rack::Attack
   # Configure Rack::Attack to do rate limiting.
 
-  # Create a set of possible login paths
-  # "i18n" comes before "rack_attack" alphabetically, so
-  # I18n.available_locales is configured by this point.
-  LOGIN_PATHS = (I18n.available_locales.map { |loc| "/#{loc}/login" } + ['/login']).to_set.freeze
-
-  # Configuration constant for signup paths.
-  SIGNUP_PATHS = (I18n.available_locales.map { |loc| "/#{loc}/users" } + ['/users']).to_set.freeze
-
-  # Key for the 'logins/email' throttle: the email of a login POST,
-  # or nil (don't count this request by email) if it isn't one.
-  # rack-attack's default throttle_discriminator_normalizer strips and
-  # downcases every throttle key before counting, so all case variants
-  # of an email ("Victim@", "vICTIM@", ...) share one count, matching
-  # login, which also ignores case. Our tests check it still does.
-  # We check types because a request like "session[]=x" makes these
-  # Arrays, and indexing those with a String raises (a 500 error).
-  # It's defined in every environment (unlike the throttle) so we can test it.
-  # @param req [Rack::Attack::Request] the request
-  # @return [String, nil] the throttle key
-  def self.login_email_key(req)
-    return unless LOGIN_PATHS.include?(req.path) && req.post?
-
-    session = req.params['session']
-    email = session['email'] if session.is_a?(Hash)
-    email if email.is_a?(String)
-  end
-
   ### Configure Cache ###
 
   # If you don't want to use Rails.cache (Rack::Attack's default), then
@@ -126,90 +99,7 @@ class Rack::Attack
   # Another common method of attack is to use a swarm of computers with
   # different IPs to try brute-forcing a password for a specific account.
 
-  # RATE LIMITING FOR LOGIN ATTEMPTS BY IP ADDRESS
-  # Throttle POST requests to /login by IP address
-  # Prevents brute force attacks from single IP
-  # Limit: 20 login attempts per 20 seconds per IP address
-  #
-  # Key: "rack::attack:#{Time.now.to_i/:period}:logins/ip:#{req.ip}"
-  if Rails.env.production?
-    throttle(
-      'logins/ip',
-      limit: (ENV['RATE_LOGINS_IP_LIMIT'] || 20).to_i,
-      period: (ENV['RATE_LOGINS_IP_PERIOD'] || 20.seconds).to_i
-    ) do |req|
-      if LOGIN_PATHS.include?(req.path) && req.post?
-        ClientIp.extract(req)
-      end
-    end
-  end
-
-  # RATE LIMITING FOR LOGIN ATTEMPTS BY EMAIL ADDRESS
-  # Throttle POST requests to /login by email param
-  # Prevents brute force attacks targeting specific accounts
-  # Limit: 5 login attempts per 20 seconds per email address
-  #
-  # Key: "rack::attack:#{Time.now.to_i/:period}:logins/email:#{req.email}"
-  #
-  # Note: This creates a problem where a malicious user could intentionally
-  # throttle logins for another user and force their login requests to be
-  # denied, but that's not very common and shouldn't happen to you. (Knock
-  # on wood!)
-  if Rails.env.production?
-    throttle(
-      'logins/email',
-      limit: (ENV['RATE_LOGINS_EMAIL_LIMIT'] || 5).to_i,
-      period: (ENV['RATE_LOGINS_EMAIL_PERIOD'] || 20.seconds).to_i
-    ) do |req|
-      login_email_key(req)
-    end
-  end
-
-  # RATE LIMITING FOR ACCOUNT CREATION BY IP ADDRESS
-  # Throttle local signup to /users by IP address
-  # Prevents automated account creation attacks
-  # Limit: 20 signup attempts per 10 seconds per IP address
-  #
-  # Key: "rack::attack:#{Time.now.to_i/:period}:signup/ip:#{req.ip}"
-  #
-  # Limit the number of times an IP address can try to sign up for a local
-  # account in a short period of time.  Normal users have no reason to
-  # try to create that many different accounts.  We don't need to limit
-  # by email address; once an email address has been signed up, it
-  # stays that way.
-  #
-  if Rails.env.production?
-    throttle(
-      'signup/ip',
-      limit: (ENV['RATE_SIGNUP_IP_LIMIT'] || 20).to_i,
-      period: (ENV['RATE_SIGNUP_IP_PERIOD'] || 10.seconds).to_i
-    ) do |req|
-      if SIGNUP_PATHS.include?(req.path) && req.post?
-        ClientIp.extract(req)
-      end
-    end
-  end
-
-  # Create a set of possible password reset paths
-  PASSWORD_RESET_PATHS = (I18n.available_locales.map { |loc| "/#{loc}/password_resets" } + ['/password_resets']).to_set.freeze
-
-  # RATE LIMITING FOR PASSWORD RESET REQUESTS BY IP ADDRESS
-  # Throttle POST requests to /password_resets by IP address
-  # Prevents abuse of password reset functionality
-  # Limit: 10 password reset attempts per 60 seconds per IP address
-  #
-  # Key: "rack::attack:#{Time.now.to_i/:period}:password_resets/ip:#{req.ip}"
-  if Rails.env.production?
-    throttle(
-      'password_resets/ip',
-      limit: (ENV['RATE_PASSWORD_RESET_IP_LIMIT'] || 10).to_i,
-      period: (ENV['RATE_PASSWORD_RESET_IP_PERIOD'] || 60.seconds).to_i
-    ) do |req|
-      if PASSWORD_RESET_PATHS.include?(req.path) && req.post?
-        ClientIp.extract(req)
-      end
-    end
-  end
+  # Additional rate limits are controlled using `rate_limit` in various controllers.
 
   ### Custom Throttle Response ###
 

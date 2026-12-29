@@ -573,6 +573,8 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     get "/en/projects/#{@project.id}/passing.md"
     assert_response :success
     assert_includes @response.body, 'The project website MUST provide information on how'
+    # Agents read this before proposing answers; ask for evidence, unescaped.
+    assert_includes @response.body, "that's specific to this project"
     assert_includes @response.body, 'Passing'
     assert_not_includes @response.body, 'Silver'
     assert_not_includes @response.body, 'Gold'
@@ -646,6 +648,25 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     get "/en/projects/#{@project.id}/silver/edit"
     assert_response :success
     assert_includes @response.body, 'Edit Project Badge Status'
+  end
+
+  test 'silver edit explains why justifications are not enough' do
+    # Skip callbacks; we only need these answers to be in the database.
+    @project.update_columns(
+      installation_common_status: CriterionStatus::NA,
+      installation_common_justification: "// Comment\nLater lines don't count",
+      governance_status: CriterionStatus::MET,
+      governance_justification: 'This has no URL'
+    )
+    log_in_as(@project.user)
+    get "/en/projects/#{@project.id}/silver/edit"
+    assert_response :success
+    assert_select '#installation_common p.bg-warning',
+                  text: I18n.t('projects.misc.justification_required_warning')
+    assert_select '#governance p.bg-warning',
+                  text: I18n.t('projects.misc.url_required_warning')
+    # Unanswered criteria have an empty warning, for JavaScript to fill in.
+    assert_select '#bus_factor p.bg-warning', text: '', count: 1
   end
 
   test 'should get edit for gold' do
@@ -1758,7 +1779,7 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
 
     # There's a weird test environment artifact I haven't been
     # able to track down.  The view response sometimes has an original url of
-    # http://127.0.0.1:31337 and other times it's http://www.example.com.
+    # http://127.0.0.1:PORT and other times it's http://www.example.com.
     # Values such as "request.host" are consistently the second value.
     # This doesn't happen when we only test this file, but instead happens
     # when there's a full "rails test" - which means some other test
@@ -2925,6 +2946,42 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert_empty controller.instance_variable_get(:@automated_fields)
   end
 
+  test 'save-and-exit keeps unanswered license criteria if license is blank' do
+    # GitHub reports a license, but that's only a guess about the project's
+    # license, so it must not override the user's answers. See issue #3157.
+    path = 'bestpracticestest/license-guess'
+    url = "https://github.com/#{path}"
+    json = { 'Content-Type' => 'application/json' }
+    # Stubs persist into later tests, so only match this test's own repo.
+    stub_request(:get, /#{path}/).to_return(status: 404)
+    stub_request(:get, "https://api.github.com/repos/#{path}")
+      .to_return(headers: json, body: { license: { spdx_id: 'MIT' } }.to_json)
+    stub_request(:get, %r{\Ahttps://api\.github\.com/repos/#{path}/languages})
+      .to_return(headers: json, body: '{}')
+    stub_request(:get, %r{\Ahttps://api\.github\.com/repos/#{path}/contents})
+      .to_return(headers: json, body: '[]')
+    @project.update_columns(
+      repo_url: url, homepage_url: url, license: '',
+      floss_license_status: CriterionStatus::MET,
+      floss_license_osi_status: CriterionStatus::MET
+    )
+    log_in_as(@project.user)
+    put "/en/projects/#{@project.id}/passing", params: {
+      project: {
+        license: '', floss_license_status: '?', floss_license_osi_status: '?',
+        floss_license_justification: '', floss_license_osi_justification: ''
+      }
+    }
+    assert_requested :get, "https://api.github.com/repos/#{path}", at_least_times: 1
+    # If automation fails we keep the user's answers, which would hide a bug.
+    assert_not @controller.instance_variable_get(:@chief_failed)
+    @project.reload
+    assert_equal CriterionStatus::UNKNOWN, @project.floss_license_status
+    assert_equal CriterionStatus::UNKNOWN, @project.floss_license_osi_status
+    assert_predicate @project.floss_license_justification, :blank?
+    assert_predicate @project.license, :blank?
+  end
+
   test 'run_save_automation: forced proposal IS applied on save-and-exit' do
     log_in_as(@user)
     controller = ProjectsController.new
@@ -3215,6 +3272,25 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     run_automation(controller, 'contribution_status' => '?')
     divergent = controller.instance_variable_get(:@divergent_fields) || {}
     assert_not divergent.key?(:contribution_status), 'proposed ? should not be divergent'
+  end
+
+  # A justification paired with *any* ignored status ('?', blank, or
+  # unrecognized) is ignored too, even when forced; it was written for an
+  # answer we aren't using. (A justification with no status is still used;
+  # see 'apply_query_string_automation maps justification to status field'.)
+  test 'apply_query_string_automation: justification ignored with ignored status' do
+    ['?', 'unknown', '', 'Mett'].each do |status|
+      controller = setup_automation_controller
+      @project.contribution_status = CriterionStatus::MET
+      @project.contribution_justification = 'Has CONTRIBUTING.md'
+      run_automation(controller,
+                     'contribution_status' => status,
+                     'contribution_justification' => 'Proposed text',
+                     'overrides' => 'contribution_*')
+      assert_equal 'Has CONTRIBUTING.md', @project.contribution_justification,
+                   "justification should be ignored with status #{status.inspect}"
+      assert_empty controller.instance_variable_get(:@overridden_fields)
+    end
   end
 
   test 'apply_query_string_automation: invalid proposed status skipped entirely' do

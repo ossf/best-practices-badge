@@ -7,6 +7,13 @@
 # Helper module providing projects view functionality.
 # rubocop:disable-next Metrics/ModuleLength
 module ProjectsHelper
+  # Translation keys of the warnings that say why a criterion isn't enough,
+  # by criterion result. Results not listed have no warning.
+  CRITERION_WARNING_KEYS = {
+    criterion_url_required: 'projects.misc.url_required_warning',
+    criterion_justification_required: 'projects.misc.justification_required_warning'
+  }.freeze
+
   NO_REPOS = [[], []].freeze # No forks and no originals
   EMPTY_ARRAY = [].freeze # Memory optimization for empty header returns
 

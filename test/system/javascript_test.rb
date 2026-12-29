@@ -50,6 +50,40 @@ class JavascriptTest < ApplicationSystemTestCase
     refute_selector(:css, '#warnings_strict')
   end
 
+  test 'Warnings update live while editing' do
+    # Skip callbacks; we only need this answer to be in the database.
+    @project.update_columns(
+      installation_common_status: CriterionStatus::NA,
+      installation_common_justification: '// All of this is ignored'
+    )
+    visit login_path(locale: :en)
+    fill_in 'Email', with: @user.email
+    fill_in 'Password', with: 'password'
+    click_button 'Log in using custom account'
+    assert_text 'Logged in!'
+
+    visit "/en/projects/#{@project.id}/silver/edit"
+    wait_for_page_load
+    kill_sticky_headers
+    find('#toggle-expand-all-panels').click
+    wait_for_jquery
+
+    # Empty warnings aren't displayed, so assert_no_selector means "no warning".
+    needs_text = I18n.t('projects.misc.justification_required_warning')
+    assert_selector '#installation_common_warning', text: needs_text
+    fill_in 'project_installation_common_justification', with: 'A real reason'
+    assert_no_selector '#installation_common_warning'
+    fill_in 'project_installation_common_justification', with: '// A comment'
+    assert_selector '#installation_common_warning', text: needs_text
+
+    assert_no_selector '#governance_warning'
+    ensure_choice 'project_governance_status_met'
+    assert_selector '#governance_warning',
+                    text: I18n.t('projects.misc.url_required_warning')
+    fill_in 'project_governance_justification', with: 'https://example.com/g'
+    assert_no_selector '#governance_warning'
+  end
+
   test 'Can edit baseline-1 form with JavaScript updates' do
     # Log in as test_user who owns the project
     visit projects_path(locale: :en)

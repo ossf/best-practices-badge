@@ -7,9 +7,6 @@ external application programming interface (API) is simple too.
 The BadgeApp API is a simple RESTful API that follows
 Ruby on Rails REST conventions.
 
-We *want* people to use our data; please do so!
-However, please don't overwhelm us.
-
 This document provides a quickstart,
 legal information,
 a discussion of the most common requests,
@@ -17,10 +14,19 @@ a pointer to a sample analysis program,
 how to query, how to download the database,
 and then various kinds of more specialized information.
 
-All BadgeApp requests are rate-limited. At the time of this writing,
+We *want* people to use our data; please do so!
+However, please don't overwhelm us.
+All BadgeApp requests are rate-limited so that we can fairly provide
+data to all. At the time of this writing,
 if you keep requests at 1 request/second or less for anything other than
 badge images you'll be fine. Badge image rates can be much higher
 (those are specially optimized).
+
+If you're doing broader data analysis, you might find the unaffiliated site
+[reponomics.org](https://best.reponomics.org) useful.
+We don't have any formal relationship with reponomics, but in 2026 they created
+a site that provides a nice user interface for querying data from our site.
+You might find it helpful.
 
 ## Quickstart
 

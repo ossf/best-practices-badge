@@ -46,14 +46,20 @@ Capybara.default_driver = driver.present? ? driver : :headless_chrome
 # they would all time out together; 10s costs nothing on the happy path since
 # waits return as soon as their condition is met.
 Capybara.default_max_wait_time = 10
-Capybara.server_port = 31_337
+
+# Listen only on ports in Linux's ephemeral range (32768-60999), and never
+# use UDP, because sandboxes for AI agents may forbid anything else.
+# Capybara lets the kernel pick a port by default. See SELENIUM_OPTIONS for
+# chromedriver's port. Selenium's port prober uses a UDP socket to find our
+# external address; nil is its own answer for when there isn't one.
+Selenium::WebDriver::Platform.define_singleton_method(:ip) { nil }
 
 # By default newer versions of Capybara have the annoying habit of
 # sending this in the middle of a test:
 # > Capybara starting Puma...
 # > * Version 3.12.2 , codename: Llamas in Pajamas
 # > * Min threads: 0, max threads: 4
-# > * Listening on tcp://127.0.0.1:31337
+# > * Listening on tcp://127.0.0.1:43210
 # This makes it hard to see the test status, so quiet it per:
 # Capybara.server = :puma, { Silent: true }
 # NOTE: This forces Capybara's server to be Puma; if the production server
@@ -85,7 +91,9 @@ SELENIUM_OPTIONS =
   if SELENIUM_REMOTE_URL
     { browser: :remote, url: SELENIUM_REMOTE_URL }
   else
-    {}
+    # Selenium also locks the port below this one, and if this one is in
+    # use, it tries the ones above.
+    { service: Selenium::WebDriver::Service.chrome(port: 39_515) }
   end
 
 # Chromedriver selection and sandbox handling for local (non-remote) runs.
@@ -134,6 +142,19 @@ module SystemTestChromedriver
     false
   end
 end
+
+HEADLESS = ENV.fetch('DRIVER', 'headless_chrome').start_with?('headless')
+
+# Even headless, Chrome's GPU process connects to any display it's told
+# about, which can open an empty window (e.g., compart's weston). Headed
+# runs (e.g., DRIVER=chrome) need the display, so leave it alone for them.
+%w[WAYLAND_DISPLAY DISPLAY].each { |name| ENV.delete(name) } if HEADLESS
+
+# Browser window's width and height. The width must keep our header from
+# collapsing into the hamburger menu, which hides links that tests click on.
+# Headed, the height must also fit on a typical screen, or GNOME may shrink
+# the window.
+SCREEN_SIZE = [1400, HEADLESS ? 1400 : 800].freeze
 
 if SELENIUM_REMOTE_URL.nil?
   explicit = ENV.fetch('SE_CHROMEDRIVER', nil)
@@ -220,8 +241,11 @@ class ApplicationSystemTestCase < ActionDispatch::SystemTestCase
   # headed, in a container as well as here. See docs/testing.md.
   driver = ENV['DRIVER'].try(:to_sym)
   driven_by :selenium, using: driver || :headless_chrome,
-            screen_size: [1400, 1400], options: SELENIUM_OPTIONS do |option|
+            screen_size: SCREEN_SIZE, options: SELENIUM_OPTIONS do |option|
     option.add_argument('no-sandbox')
+    # Rails resizes the window only after it opens, and GNOME on Wayland
+    # often ignores that, so also open it at the right size.
+    option.add_argument("window-size=#{SCREEN_SIZE.join(',')}") unless HEADLESS
     # Use /tmp instead of /dev/shm for Chrome's shared memory. /dev/shm is
     # often capped at 64MB in containers/CI; when it fills under load the
     # renderer process crashes, killing the browser session and cascading into

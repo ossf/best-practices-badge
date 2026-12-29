@@ -418,10 +418,10 @@ A single standalone container serves one session at a time
 We never need more than one. `lib/tasks/default.rake:25` says
 `test:optimized` "runs regular tests (parallelized) then system tests
 (serial)", and `test/test_helper.rb:148` gives the reason: system tests
-are serial because `Capybara.server_port` is fixed at 31337. The scale
-is 22 test cases in 10 files. Parallel system tests are blocked today by
+are serial because `Capybara.server_port` was fixed at 31337. The scale
+is 22 test cases in 10 files. Parallel system tests were blocked then by
 that fixed port, not by the browser, so this decision forecloses
-nothing.
+nothing. (Since 2026-12-28 the kernel picks Capybara's port.)
 
 Checked, and we use none of the APIs a remote browser complicates: no
 `attach_file` and therefore no file-detector problem, no `within_window`
@@ -2305,6 +2305,39 @@ A pull request bumping `.ruby-version` needs no other change: the
 `build` job reads that file and downloads the matching interpreter, so
 the tests genuinely run on the Ruby being proposed.
 
+## Ruby 4 compiles native gems in parallel, so set MAKEFLAGS
+
+RubyGems 4, which ships with Ruby 4, runs `make -j(CPUs+1)` for every
+native gem unless `MAKEFLAGS` is set (see `Gem::Installer#build_jobs`
+and `Gem::Ext::Builder.make`). The RubyGems with Ruby 3.4 ran `make`
+serially. On top of `bundle install -j4`, that compiles libsass (in
+`sassc`) too many files at once. In CircleCI's "medium" class (4GiB
+shared by all of a job's containers), memory pegged at 100% and every
+run of the Ruby 4 upgrade (PR #2947) was killed while installing
+`sassc`. Lowering `bundle install --jobs` didn't help: it limits how
+many gems build at once, not how many compilers run within one gem.
+
+This only bites when gems compile from scratch, which happens when the
+cache misses, e.g., after a Ruby upgrade. Setting `MAKEFLAGS=-j1`
+restores Ruby 3.4's serial compiles:
+
+* **CircleCI:** the "Install Bundle" step in `.circleci/config.yml`
+  sets it.
+* **Heroku:** set it as a config var on *both* apps before deploying
+  Ruby 4, since Heroku's build also has limited memory:
+
+  ```sh
+  heroku config:set MAKEFLAGS=-j1 -a staging-bestpractices
+  heroku config:set MAKEFLAGS=-j1 -a production-bestpractices
+  ```
+
+  The `heroku/ruby` buildpack passes config vars to its
+  `bundle install -j4` (its `pipe(..., user_env: true)`), and
+  `MAKEFLAGS` isn't on its denylist. Nothing in the repository can do
+  this; it has to come from the environment. The running app also sees
+  `MAKEFLAGS`, which is harmless, since nothing runs `make` at runtime.
+  Leave it set: it matters again at every Ruby upgrade.
+
 ## Deploying without a development environment
 
 **DONE 2026-08-08.** Deploying needs `git` and the right to push, and
@@ -2974,7 +3007,7 @@ the merged report lists five command names, exactly as a healthy run
 does, and the count of covered lines is the only thing that changed.
 
 **And the system tests should never have been parallel anyway.**
-`Capybara.server_port` is fixed at 31337, which is why they are serial.
+`Capybara.server_port` was fixed at 31337, which is why they were serial.
 Run locally with the variable set, they fail: 1 failure and 2 errors,
 against 0 on the same commit without it. CI got away with it, probably
 because the single Selenium session serialises the browser work, so the
@@ -3463,9 +3496,9 @@ cause.
   the count: `should_parallelize?` is
   `(ENV["PARALLEL_WORKERS"] || tests_count > threshold) && many_workers?`,
   so setting it also suppresses the threshold that keeps our 23 system
-  tests serial. Parallel system tests then collide on
-  `Capybara.server_port` 31337 and overwrite each other's SimpleCov
-  results. Tune with `parallelize(workers:)` instead.
+  tests serial. Parallel system tests then overwrite each other's
+  SimpleCov results (and, until 2026-12-28, collided on
+  `Capybara.server_port` 31337). Tune with `parallelize(workers:)` instead.
 * On two processors the test suite is fastest at **about twice** that
   many workers, not at exactly that many, because much of it waits on
   PostgreSQL. Measured: 85.5s at 2, 74.8s at 4, 89.0s at 8.

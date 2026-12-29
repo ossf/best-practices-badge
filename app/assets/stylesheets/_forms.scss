@@ -68,3 +68,9 @@ input[type=radio] {
 .required-data {
   background-color: yellow;
 }
+
+// The edit form always has a warning paragraph for each criterion, so that
+// JavaScript can fill it in. Don't leave a gap when there's no warning.
+.bg-warning:empty {
+  display: none;
+}

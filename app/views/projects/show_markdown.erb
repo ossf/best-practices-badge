@@ -21,6 +21,11 @@
 -%>
 # <%= @project.name %>
 
+<%= # Trusted text (ours, like the criteria text below); don't escape it.
+    t('projects.show.markdown_justification_note',
+      automation_proposals_url: ApplicationHelper::AUTOMATION_PROPOSALS_URL)
+      .html_safe %>
+
 <%- criteria_levels.each do |criteria_level| -%>
 <%- internal_level = criteria_level_to_internal(criteria_level) -%>
 

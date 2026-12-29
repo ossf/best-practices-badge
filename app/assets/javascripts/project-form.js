@@ -291,6 +291,8 @@ function resetCriterionResult(criterion) {
 function changedJustificationText(criterion) {
   var criterionJust = '#project_' + criterion + '_justification';
   var result = globalCriteriaResultHash[criterion]['result'];
+  // Say why it isn't enough; there's no '_text' (so no warning) otherwise.
+  $('#' + criterion + '_warning').text($('#' + result + '_text').text());
   if (result === 'criterion_justification_required' ||
       result === 'criterion_url_required') {
     $(criterionJust).addClass('required-data');

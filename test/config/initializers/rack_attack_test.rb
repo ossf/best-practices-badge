@@ -37,46 +37,4 @@ class RackAttackInitializerTest < ActiveSupport::TestCase
       assert_no_match Rack::Attack::BADGE_REGEX_PATH, path
     end
   end
-
-  # Build a login-style request; body is the form-encoded POST body.
-  def login_request(body, path: '/en/login', method: 'POST')
-    Rack::Attack::Request.new(
-      Rack::MockRequest.env_for(
-        path, method: method, input: body,
-        'CONTENT_TYPE' => 'application/x-www-form-urlencoded'
-      )
-    )
-  end
-
-  def login_key(body, **)
-    Rack::Attack.login_email_key(login_request(body, **))
-  end
-
-  # Login ignores the email's case, so the per-email throttle must too;
-  # otherwise each case variant gets its own allowance. We rely on
-  # rack-attack's default key normalizer for that, so check it's still
-  # there and still strips and downcases, as rack-attack applies it.
-  test 'login email throttle key ignores case and surrounding space' do
-    normalizer = Rack::Attack.throttle_discriminator_normalizer
-    assert_not_nil normalizer
-    expected = 'victim@example.org'
-    [
-      'session[email]=victim@example.org',
-      'session[email]=VICTIM@Example.ORG',
-      'session[email]=%20Victim@example.org%20'
-    ].each do |body|
-      assert_equal expected, normalizer.call(login_key(body))
-    end
-  end
-
-  # Unexpected shapes must give no key (not raise, which would be a 500).
-  test 'login email throttle key is nil for odd or non-login requests' do
-    assert_nil login_key('session[]=x')
-    assert_nil login_key('session=x')
-    assert_nil login_key('session[email][]=x')
-    assert_nil login_key('session[email][a]=x')
-    assert_nil login_key('other=x')
-    assert_nil login_key('session[email]=x@example.org', path: '/en/projects')
-    assert_nil login_key('session[email]=x@example.org', method: 'GET')
-  end
 end

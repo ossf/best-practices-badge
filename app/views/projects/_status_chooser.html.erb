@@ -169,18 +169,19 @@
           </div>
         <% end # cache 'markdown'
          end # if..presence
-         if criterion_result == :criterion_url_required %>
-           <p class="bg-warning"><%= t('projects.misc.url_required_warning') %></p>
-         <% elsif criterion_result == :criterion_justification_required %>
-          <p class="bg-warning"><%= t('projects.misc.justification_required_warning') %></p>
-         <% end # criterion_result %>
-    <% else %>
+       else %>
       <%= f.text_area justification_symbol,
                       class: 'justification-text', hide_label: true,
                       lang: project.entry_locale, spellcheck: true,
                       placeholder:t('projects.misc.in_javascript.unknown_placeholder'),
                       disabled: view_only %>
-    <% end # view_only %>
+    <% end # view_only
+       # Show this when editing too, so users see *why* it isn't enough.
+       # When editing, changedJustificationText in project-form.js updates it.
+       warning_key = ProjectsHelper::CRITERION_WARNING_KEYS[criterion_result]
+       if warning_key || !view_only %>
+      <p id="<%= criterion_str %>_warning" class="bg-warning"><%= t(warning_key) if warning_key %></p>
+    <% end # warning_key %>
     <% if is_last %>
       <br>
     <% else %>
