@@ -11,20 +11,15 @@ class CachedDnsResolverTest < ActiveSupport::TestCase
     Rails.cache.clear
   end
 
-  test 'call returns array of IPAddr objects' do
-    hostname = 'example.com'
-    ips = ['1.2.3.4', '2001:db8::1']
-
-    # Use a real IPs to ensure IPAddr.new doesn't fail
-    CachedDnsResolver.stub :lookup, ips do
-      result = CachedDnsResolver.call(hostname)
-
-      assert_instance_of Array, result
-      assert_equal 2, result.size
-      assert_instance_of IPAddr, result.first
-      assert_instance_of IPAddr, result[1]
-      assert_equal IPAddr.new('1.2.3.4'), result.first
-      assert_equal IPAddr.new('2001:db8::1'), result[1]
+  test 'call returns IPAddr objects, using IPv6 only if there is no IPv4' do
+    {
+      %w[2001:db8::1 1.2.3.4 5.6.7.8] => %w[1.2.3.4 5.6.7.8],
+      %w[2001:db8::1 2001:db8::2] => %w[2001:db8::1 2001:db8::2],
+      [] => []
+    }.each_with_index do |(found, expected), i|
+      CachedDnsResolver.stub :lookup, found do
+        assert_equal expected.map { |ip| IPAddr.new(ip) }, CachedDnsResolver.call("host#{i}.example.com")
+      end
     end
   end
 

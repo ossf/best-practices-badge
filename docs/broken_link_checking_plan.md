@@ -80,16 +80,44 @@ retries). The final result of a check is:
 
 | Result | Responses |
 | ------ | --------- |
-| OK | 2xx after following redirects |
-| FAIL | timeout; DNS failure; connection refused or reset; TLS error; 404; 410; any other 4xx not listed under INCONCLUSIVE; 5xx; too many redirects or a redirect loop; a redirect with no `Location`; a URL (or redirect target) we refuse to fetch because it's local or private (`localhost`, `.local`, private or loopback addresses, anything the SSRF filter blocks) |
-| INCONCLUSIVE | 401, 403, 407, 429, 451; our own time budget for the run ran out before we checked it; a URL we still can't parse after normalizing it |
+| OK | 2xx after following redirects, unless it's a bot challenge |
+| FAIL | 404; 410; no answer at all (timeout, DNS failure, connection refused or reset, or TLS error); a URL (or redirect target) we refuse to fetch because it's invalid, local, or private (`localhost`, `.local`, private or loopback addresses, anything the SSRF filter blocks) |
+| INCONCLUSIVE | a bot challenge sent with 2xx; every other 4xx or 5xx; too many redirects or a redirect loop; a redirect with no `Location`; no answer from a site that has only IPv6 addresses; an error in our own DNS lookup; our own time budget for the run ran out before we checked it; a URL we still can't parse after normalizing it |
 
-The INCONCLUSIVE responses show the server exists but won't serve
-*us* (bot protection, authentication, or rate limiting). Retrying
-doesn't change that, so counting them as failures would repeatedly
-punish owners for their host's policies. We don't retry 429 within a
-check, and after a host returns 429 we stop sending it requests for the
-rest of the run (see "The batch").
+The principle is that **we must not take away a badge merely because we
+couldn't get an answer**. An error response other than 404 or 410 shows
+that the server exists but won't serve *us* (e.g., because of bot
+protection, authentication, or rate limiting). Bot blockers use many
+codes, so we list the few codes that mean "not there" instead of trying
+to list all the ones that don't:
+
+* **Cloudflare** adds the header `cf-mitigated: challenge` to its
+  challenge pages (we've seen it with 403).
+* **Anubis** sends 200 by default for both challenges and denials, and
+  each site can choose other codes. Its challenges set a cookie whose name
+  includes `anubis-cookie-verification`; its denials don't.
+* **AWS WAF** adds the header `x-amzn-waf-action`, and sends 202 for a
+  challenge and 405 for a CAPTCHA.
+
+A 404 or 410 always means that the page isn't there, even if the site
+uses bot challenges. In theory a site could have Anubis send 404 with
+every challenge, but none of these systems normally does that.
+
+The cost is that a site that returns, e.g., 500 forever is never marked
+broken. We retry a 5xx within one check, since it's often brief.
+We don't retry 429 within a check, and after a host returns 429 we stop
+sending it requests for the rest of the run (see "The batch").
+
+No answer at all is still a FAIL, because that's how a dead site usually
+looks. A firewall that silently drops our requests looks the same, but
+it takes weeks of failures without one success before we act.
+
+We use a site's IPv4 addresses if it has any, and IPv6 only if it doesn't
+(see `CachedDnsResolver`). Heroku says that
+["IPv6 is unsupported in the Cedar generation of Heroku"](https://devcenter.heroku.com/articles/http-routing),
+and where IPv6 doesn't work, trying it can use up the whole time limit.
+For the same reason, no answer from an IPv6-only site is INCONCLUSIVE: it
+may be our network's fault.
 
 A local or private URL can't serve as evidence for anyone on the
 internet, so it's a FAIL like any other unreachable link. We still never
@@ -115,9 +143,8 @@ never sees the fragment either way.)
 
 Implementation in `app/lib/link_checker.rb`:
 
-* `classify_response`: return `:inconclusive` for 401, 403, 407, 429, and
-  451; keep 5xx as `:transient_failure` (retried, then FAIL); treat
-  other non-success responses as `:permanent_failure`.
+* `classify_response`: return `:fail` for 404 and 410, and
+  `:inconclusive` for other error responses (after retries, if 5xx).
 * Rename the result `:skipped` to `:inconclusive` throughout (its
   meaning is "couldn't tell"), and `:broken` to `:fail`. `url_status`
   returns `:ok`, `:fail`, or `:inconclusive`.
@@ -520,6 +547,8 @@ just the URLs in use:
   status cache makes repeated saves cheap.
 * OK deletes the URL's entry, including a Final base-URL entry, so the
   indicator disappears as soon as the owner fixes the site or the field.
+* A timeout is shown separately, as "took too long to answer", because one
+  3-second try can't tell a slow site from a dead one.
 * FAIL is shown to the owner but never creates, advances, confirms, or
   finalizes an entry, because one 3-second attempt is weak evidence.
 * It never writes markers or queues email.
@@ -707,9 +736,9 @@ Unit tests for `LinkFailureState` (no database):
 
 `LinkChecker`:
 
-* each response class maps to the right result (401, 403, 407, 429, and
-  451 as INCONCLUSIVE; 404, 410, 5xx, and timeouts as FAIL after
-  retries);
+* each response class maps to the right result (404, 410, and, after
+  retries, timeouts as FAIL; bot challenges sent with 2xx, other 4xx,
+  and, after retries, 5xx as INCONCLUSIVE);
 * local, private, and SSRF-blocked URLs (and redirects to them) return
   `:fail` without a request to them;
 * `normalize_url` converts non-ASCII host names and paths, and a URL

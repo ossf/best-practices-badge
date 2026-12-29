@@ -180,7 +180,7 @@ class ProjectLinkCheckingTest < ActiveSupport::TestCase
       calls << url
       url == DOC ? :fail : :ok
     end
-    broken = [[:contribution_justification, "#{DOC}#how"]]
+    broken = { fail: [[:contribution_justification, "#{DOC}#how"]] }
     assert_equal broken, @project.check_links_after_save!([:contribution_justification], checker: checker)
     assert_equal [DOC, HOME, REPO], calls
     assert_empty entries
@@ -189,6 +189,11 @@ class ProjectLinkCheckingTest < ActiveSupport::TestCase
     stub_request(:get, HOME).to_return(status: 200)
     stub_request(:get, REPO).to_return(status: 200)
     assert_equal broken, @project.check_links_after_save!([])
+    # A site too slow for this quick check isn't called broken.
+    stub_request(:get, HOME).to_timeout
+    Rails.cache.delete(LinkChecker.status_cache_key(HOME))
+    assert_equal broken.merge(timeout: [[:homepage_url, @project.homepage_url]]),
+                 @project.check_links_after_save!([])
     assert_nil @project.reload.pending_findings
   end
 

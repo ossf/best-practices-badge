@@ -150,18 +150,18 @@ module ProjectLinkChecking
   # @param changed_fields [Array<Symbol>] fields the save changed; their
   #   URLs are checked first
   # @param checker [LinkChecker, nil] injectable for testing
-  # @return [Array<Array>] for each URL that failed, the first field it's in
-  #   and the URL as written there
+  # @return [Hash{Symbol=>Array<Array>}] :fail and :timeout (if any), each
+  #   listing the first field each such URL is in and the URL as written there
   def check_links_after_save!(changed_fields, checker: nil)
     locations = link_locations(changed_fields)
     checker ||= LinkChecker.new(
       retries: 0, timeout: LINK_CHECK_SAVE_TIMEOUT,
-      max_total_duration: LINK_CHECK_SAVE_MAX_DURATION,
+      max_total_duration: LINK_CHECK_SAVE_MAX_DURATION, timeout_result: :timeout,
       cache: LinkChecker.shared_status_cache(locations.keys)
     )
-    results = locations.keys.index_with { |url| checker.url_status(url) }
-    apply_link_results(results.select { |_url, r| r == :ok }) if pending_findings.present?
-    locations.filter_map { |url, places| places.first if results[url] == :fail }
+    results = locations.keys.group_by { |url| checker.url_status(url) }
+    apply_link_results(results.fetch(:ok, []).index_with(:ok)) if pending_findings.present?
+    results.slice(:fail, :timeout).transform_values { |urls| urls.map { |url| locations[url].first } }
   end
 
   # Record that the owner's warning covered these URLs (or was skipped).

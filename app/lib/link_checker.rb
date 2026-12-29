@@ -41,12 +41,27 @@ class LinkChecker
   # A justification that starts with a marker. Mirrored in project-form.js.
   BROKEN_LINK_PREFIX_REGEX = /\A#{BROKEN_LINK_MARKER}/
 
-  # Responses showing the server exists but won't serve *us* (e.g., bot
-  # protection or rate limiting), so they're :inconclusive, not :fail.
-  INCONCLUSIVE_CODES = [401, 403, 407, 429, 451].freeze
+  # The only responses that say the page isn't there (we believe them even if
+  # the site uses bot challenges). Every other error response means "couldn't tell" (:inconclusive), because we must not take
+  # away a badge merely because a site wouldn't answer *us*. Bot blockers use
+  # many codes (e.g., Anubis lets each site choose), so we don't list them.
+  NOT_THERE_CODES = [404, 410].freeze
+
+  # Headers and a cookie that show we got a bot challenge instead of the
+  # page. We need these because a challenge can look like a success: by
+  # default Anubis sends 200, and AWS sends 202.
+  CHALLENGE_HEADERS = %w[cf-mitigated x-amzn-waf-action].freeze # Cloudflare, AWS
+  CHALLENGE_COOKIE = /anubis-cookie-verification/
+
+  # Problems worth retrying => our conclusion if they persist.
+  # A dead site often just times out or refuses connections, so those are
+  # failures; the batch acts only if that continues for weeks.
+  RETRYABLE = { server_error: :inconclusive, no_answer: :fail, timeout: :fail }.freeze
 
   # Characters not permitted in a valid URI string.
   INVALID_URI_CHARS = %r{[^-A-Za-z0-9_.~!*'\(\);:@&=+$,/?#\[\]%]}
+
+  TIMEOUT_ERRORS = [Timeout::Error, Errno::ETIMEDOUT].freeze # Includes Net::*Timeout
 
   DEFAULT_REDIRECT_LIMIT = 10
   DEFAULT_RETRIES = 2
@@ -67,7 +82,7 @@ class LinkChecker
   # the background batch still does the thorough periodic pass.
   URL_STATUS_CACHE_TTL = (ENV['BADGEAPP_LINK_STATUS_CACHE_TTL'] || (15 * 60)).to_i
 
-  # Results we cache; we never cache :inconclusive ("couldn't tell").
+  # Results we cache; we never cache a "couldn't tell" result.
   CACHEABLE_STATUSES = %i[ok fail].freeze
 
   # Hash of url => :ok/:fail that mirrors writes into Rails.cache, so a
@@ -207,7 +222,8 @@ class LinkChecker
     max_total_duration: nil,
     cache: {},
     resolver: CachedDnsResolver,
-    stopped_hosts: {}
+    stopped_hosts: {},
+    timeout_result: RETRYABLE[:timeout]
   )
     @retries = retries
     @timeout = timeout
@@ -219,19 +235,22 @@ class LinkChecker
     # Host => URLs skipped. Once a host answers 429 ("too many requests"),
     # we send it nothing more this run. Share it across one run's checkers.
     @stopped_hosts = stopped_hosts
+    # What url_status returns if the site never answers in time. A caller
+    # making only one quick try can ask for :timeout to tell them apart.
+    @conclusions = RETRYABLE.merge(timeout: timeout_result)
   end
 
   attr_reader :cache
 
   # @param url [String] the URL to check (we check its normalized form)
-  # @return [Symbol] :ok, :fail, or :inconclusive
+  # @return [Symbol] :ok, :fail, :inconclusive, or timeout_result
   def url_status(url)
     url = self.class.normalize_url(url)
     return :inconclusive unless url
     return @cache[url] if @cache.key?(url)
 
     status = check_with_retries(url)
-    @cache[url] = status unless status == :inconclusive
+    @cache[url] = status if CACHEABLE_STATUSES.include?(status)
     status
   end
 
@@ -246,11 +265,12 @@ class LinkChecker
       @stopped_hosts[host] += 1
       return :inconclusive
     end
+    status = nil
     @retries.succ.times do
       status = perform_request(url, @redirect_limit)
-      return status unless status == :transient_failure
+      return status unless @conclusions.key?(status)
     end
-    :fail
+    @conclusions[status]
   end
 
   def valid_http_url?(url)
@@ -276,12 +296,12 @@ class LinkChecker
     false
   end
 
-  # @return [Symbol] :ok, :fail, :inconclusive, or :transient_failure
-  #   (worth retrying)
+  # @return [Symbol] :ok, :fail, :inconclusive, or a key of RETRYABLE
   # rubocop:disable-next Metrics/MethodLength, Metrics/AbcSize
   def perform_request(url, limit)
     return :inconclusive if deadline_exceeded?
-    return :fail if limit <= 0
+    # Some sites redirect endlessly if you don't keep cookies, as we don't
+    return :inconclusive if limit <= 0
 
     uri = URI.parse(url)
     return :fail unless valid_http_url?(url)
@@ -293,9 +313,18 @@ class LinkChecker
   rescue *webmock_blocked_request_errors
     :inconclusive
   rescue StandardError => e
-    return :inconclusive if test_harness_blocked?(e) || deadline_exceeded?
+    return :inconclusive if test_harness_blocked?(e) || deadline_exceeded? || maybe_our_network?(uri.hostname)
 
-    :transient_failure
+    TIMEOUT_ERRORS.any? { |error| e.is_a?(error) } ? :timeout : :no_answer
+  end
+
+  # Could a failure to connect be our network's fault instead of the site's?
+  # It could if the site has only IPv6 addresses, since our network may not
+  # support IPv6 (Heroku's Cedar generation doesn't), or if DNS itself broke.
+  def maybe_our_network?(hostname)
+    @resolver.call(hostname).none?(&:ipv4?)
+  rescue StandardError
+    true
   end
 
   # Request the URL to learn its status, without fetching its body.
@@ -345,20 +374,26 @@ class LinkChecker
   def classify_response(uri, response, limit)
     case response
     when Net::HTTPSuccess
-      :ok
+      bot_challenge?(response) ? :inconclusive : :ok
     when Net::HTTPRedirection
       follow_redirect(uri, response['location'], limit)
     when Net::HTTPServerError
-      :transient_failure
+      :server_error
     else
       code = response.code.to_i
       @stopped_hosts[uri.host] ||= 0 if code == 429
-      INCONCLUSIVE_CODES.include?(code) ? :inconclusive : :fail
+      NOT_THERE_CODES.include?(code) ? :fail : :inconclusive
     end
   end
 
+  # Did we get a bot challenge instead of the page?
+  def bot_challenge?(response)
+    CHALLENGE_HEADERS.any? { |name| response.key?(name) } ||
+      CHALLENGE_COOKIE.match?(response['set-cookie'].to_s)
+  end
+
   def follow_redirect(base_uri, location, limit)
-    return :fail if location.blank?
+    return :inconclusive if location.blank?
 
     target_url = URI.join(base_uri.to_s, location).to_s
     perform_request(target_url, limit - 1)

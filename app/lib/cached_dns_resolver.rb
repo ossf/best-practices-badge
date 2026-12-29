@@ -11,7 +11,10 @@ require 'ipaddr'
 module CachedDnsResolver
   module_function
 
-  # Entry point for ssrf_filter.
+  # Entry point for ssrf_filter. If a host has any IPv4 addresses, return
+  # only those. ssrf_filter tries addresses in random order, and where IPv6
+  # doesn't work (e.g., Heroku's Cedar generation doesn't support it), trying
+  # one can use up the whole time limit. IPv6-only hosts still get IPv6.
   #
   # @param hostname [String] The hostname to resolve.
   # @return [Array<IPAddr>] An array of IPAddr objects.
@@ -24,7 +27,8 @@ module CachedDnsResolver
       end
 
     # ssrf_filter strictly requires an array of IPAddr objects
-    ip_strings.map { |ip| IPAddr.new(ip) }
+    ips = ip_strings.map { |ip| IPAddr.new(ip) }
+    ips.select(&:ipv4?).presence || ips
   end
 
   # This method performs the actual DNS lookup. It is separated for testability.

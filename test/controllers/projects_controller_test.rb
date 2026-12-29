@@ -1456,13 +1456,16 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert_equal new_name, @project.name
   end
 
-  # Save with 20 links that all fail, and return the warning shown.
+  # Save with 20 links that don't work, and return the warning shown.
   # @param query [String] the end of every link
-  def broken_links_warning_for(query)
+  # @param results [Array<Symbol>] the links' results, repeated as needed
+  def broken_links_warning_for(query, results = [:fail])
     log_in_as(@project.user)
     links = Array.new(20) { |i| "https://www.example.org/#{i}?#{query}" }
-    checker = Struct.new(:url_status_result) { def url_status(_url) = url_status_result }
-    LinkChecker.stub(:new, ->(*) { checker.new(:fail) }) do
+    remaining = results.cycle
+    checker = Object.new
+    checker.define_singleton_method(:url_status) { |_url| remaining.next }
+    LinkChecker.stub(:new, ->(*) { checker }) do
       patch "/en/projects/#{@project.id}",
             params: { project: { contribution_justification: links.join(' ') } }
     end
@@ -1477,6 +1480,13 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert_match(/\AWe couldn't reach \d{2} of your links/, warning)
     assert_equal ProjectsController::BROKEN_LINKS_SHOWN, warning.scan(' (contribution)').size
     assert warning.end_with?(', …')
+  end
+
+  test 'links that time out get their own warning, sharing the cookie space' do
+    warning = broken_links_warning_for('a' * 370, %i[fail timeout])
+    assert_match(/\AWe couldn't reach \d+ of your links/, warning)
+    assert_match(/ \d+ of your links took too long to answer/, warning)
+    assert_equal 2, warning.scan(' (contribution)').size
   end
 
   # JSON escapes "&" as 6 bytes, so these need more room; show fewer.

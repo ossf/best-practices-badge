@@ -2286,10 +2286,11 @@ class ProjectsController < ApplicationController
   # @param changed_fields [Array<Symbol>] Fields whose values the save changed
   # @return [void]
   def check_saved_links(changed_fields)
-    broken = @project.check_links_after_save!(changed_fields)
-    return if broken.empty?
+    problems = @project.check_links_after_save!(changed_fields)
+    return if problems.empty?
 
-    update_flash[:warning] = broken_links_warning(broken)
+    update_flash[:warning] =
+      problems.map { |kind, links| broken_links_warning(kind, links, problems.size) }.join(' ')
   rescue StandardError => e
     Rails.logger.error("Post-save link check failed: #{e.class} #{e.message}")
     # The check mutates in-memory attributes; drop anything it did not
@@ -2297,20 +2298,22 @@ class ProjectsController < ApplicationController
     @project.reload
   end
 
-  # Name only the first few links, shortened, and where each is. The flash is stored in the
-  # session cookie, and a cookie over 4 KB makes the request fail. Each byte
-  # of JSON takes about 1.9 bytes of cookie, and JSON escapes some characters
-  # (e.g., "&" takes 6 bytes), so limit the total size as JSON too. That
-  # leaves about 900 bytes of the cookie for everything else.
-  # @param broken [Array<Array>] from Project#check_links_after_save!
+  # Name only the first few links, shortened, and where each is. The flash
+  # is stored in the session cookie, and a cookie over 4 KB makes the request
+  # fail. Each byte of JSON takes about 1.9 bytes of cookie, and JSON escapes
+  # some characters (e.g., "&" takes 6 bytes), so limit the total size as
+  # JSON too. That leaves about 900 bytes of the cookie for everything else.
+  # @param kind [Symbol] :fail or :timeout
+  # @param links [Array<Array>] from Project#check_links_after_save!
+  # @param warnings [Integer] how many of these warnings share the space
   # @return [String] the warning to show
-  def broken_links_warning(broken)
+  def broken_links_warning(kind, links, warnings)
     urls =
-      broken.first(BROKEN_LINKS_SHOWN)
-            .map { |field, url| "#{url.truncate_bytes(BROKEN_LINK_MAX_BYTES)} (#{field_ids([field])})" }
-    urls.pop while urls.to_json.bytesize > BROKEN_LINKS_MAX_JSON_BYTES
-    urls << '…' if broken.size > urls.size
-    t('projects.edit.broken_links', total: broken.size, urls: urls.join(', '))
+      links.first(BROKEN_LINKS_SHOWN)
+           .map { |field, url| "#{url.truncate_bytes(BROKEN_LINK_MAX_BYTES)} (#{field_ids([field])})" }
+    urls.pop while urls.to_json.bytesize > BROKEN_LINKS_MAX_JSON_BYTES / warnings
+    urls << '…' if links.size > urls.size
+    t(kind, scope: 'projects.edit.link_problems', total: links.size, urls: urls.join(', '))
   end
 
   # Run Chief automation during save with override detection
