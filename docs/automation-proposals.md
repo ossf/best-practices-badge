@@ -99,6 +99,45 @@ To force proposals, add [`overrides=`](#the-overrides-parameter)
 followed by a comma-separated sequence of globs to force. E.g.,
 `overrides=osps_ac_*,osps_vm_02_01_status`.
 
+**Our site accepts long URLs (we've tested over 5,000 characters), but
+some tools don't.** Those tools may cut off a long URL before it reaches
+us, often without saying so. For example:
+
+* **Copying or clicking a link in Ubuntu's terminal, and some others:**
+  Ubuntu 26.04's default terminal is displayed as just "Terminal", but it's
+  really a program named Ptyxis. It and other terminals based on the VTE
+  library, such as GNOME Terminal, look for URLs only in the text that's
+  currently displayed. If a URL doesn't fit in the window, "Copy Link"
+  silently omits the rest. It can also omit a final period.
+* **Links that programs create in a terminal:** when a program uses the
+  terminal's hyperlink feature (OSC 8), iTerm2 and VTE-based terminals
+  limit the URL to 2,083 bytes (see
+  [Hyperlinks in terminal emulators](https://gist.github.com/egmontkob/eb114294efbcd5adb1944c9f3cb5feda#length-limits)).
+
+If your URL might go through a tool like that, keep it under 2,000
+characters. If you have many proposals, split them into several URLs, and
+save each one before opening the next. It also helps to put `overrides=`
+first, so that a URL that's cut off doesn't lose it.
+
+To copy a long URL from a terminal, don't select it or use "Copy Link".
+Instead, put the URL by itself in a file, and have a program copy the
+whole file to the clipboard. For example, if the file is `url.txt`:
+
+| System | Command |
+|--------|---------|
+| Linux or \*BSD with Wayland | `wl-copy --trim-newline < url.txt` |
+| Linux or \*BSD with X11 | `xclip -selection clipboard < url.txt` |
+| macOS | `pbcopy < url.txt` |
+| Windows (PowerShell) | `Get-Content url.txt \| Set-Clipboard` |
+| Windows (Command Prompt) | `clip < url.txt` |
+
+On Linux and \*BSD you may need to install the command first; `wl-copy` is
+usually in a package named `wl-clipboard`. The others come with the system.
+Then paste the URL into your web browser's address bar.
+
+We process a URL longer than 2,000 bytes normally, but we also show a
+reminder to check that all of its proposals arrived.
+
 There are many more options. Below are the details.
 For brevity, from now on we'll omit the prefix
 `https://www.bestpractices.dev`.
@@ -125,6 +164,12 @@ justification. Generally people simply want to know if something is true;
 one good justification is enough. A good justification is specific to the
 project and links to project-specific evidence
 (see [Justification Values](#justification-values)).
+
+If we ignore a proposal without highlighting it, we show a warning at the
+top of the page that names it. This happens if a different justification
+is already there and the proposal isn't forced, if the field isn't in the
+section being edited, or if the status isn't valid.
+We don't warn about blank or `?` values, nor about unknown parameters.
 
 ## URL Format when Project ID is known
 
@@ -180,7 +225,7 @@ Propose a Baseline criterion status:
 
 Each section has a specific set of valid field names.
 Proposals for fields that do not belong to the section being edited
-are silently ignored.
+are ignored (with a warning).
 
 ### Non-criteria Fields (All Sections)
 
@@ -285,7 +330,7 @@ Status fields (`*_status`) accept the following string values
 | `Unmet` | Criterion is not met |
 | `Met` | Criterion is met |
 
-Blank or invalid status values are silently rejected;
+Blank or invalid status values are rejected (invalid ones with a warning);
 the field keeps its previous value. We also ignore the justification
 paired with them (see [Status Value `?` Is Ignored](#status-value--is-ignored)).
 
@@ -348,13 +393,13 @@ Automation proposals are validated in several ways:
 
 1. **Field name validation**: Only fields in the pre-computed
    `FIELDS_BY_SECTION` set for the current section are accepted.
-   Unknown field names, fields from other sections, and
-   non-field query parameters (e.g., `locale`, `utf8`) are silently
-   ignored.
+   Fields from other sections are ignored with a warning.
+   Unknown field names and non-field query parameters
+   (e.g., `locale`, `utf8`) are silently ignored.
 
 2. **Status value validation**: Status fields must contain a
    recognized status string.
-   Invalid values are silently rejected.
+   Other values are rejected, with a warning unless they're blank or `?`.
 
 3. **Section isolation**: Proposals for criteria belonging to a
    different section than the one being edited are ignored.

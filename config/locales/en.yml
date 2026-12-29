@@ -652,7 +652,7 @@ en:
       automation_hint_html: >-
         You can use tools and AI systems to propose changes
         via a simple URL, such as
-        <tt>https://%{badge_hostname}/%{app_locale}/projects/%{project_id}/choose/edit?osps_gv_03_01_status=Met&amp;osps_gv_03_01_justification=CONTRIBUTING.md+explains+how+to+submit+changes%3A+https%3A%2F%2Fgithub.com%2FORG%2FREPO%2Fblob%2Fmain%2FCONTRIBUTING.md</tt>.
+        <tt>https://%{badge_hostname}/%{app_locale}/projects/%{project_id}/choose/edit?contribution_status=Met&amp;contribution_justification=See+https%3A%2F%2Fexample.org%2FCONTRIBUTING.md</tt>.
         See our <a href="%{automation_proposals_url}">automation proposals
         system</a> for how to do that.
         Each criterion should have a justification that's specific to
@@ -671,6 +671,15 @@ en:
         divergent_detail: "Automation instead determined %{status}.%{justification_part}"
         divergent_justification_part: " %{justification}"
         divergent_proposed_value: "Automation suggested: %{proposed_value}"
+        proposals_ignored: >-
+          We ignored some proposals in this URL: %{fields}.
+          We ignore a proposal if its status isn't valid, if it isn't in this
+          section, or if there's already a different justification and the
+          URL doesn't override it.
+        long_url: >-
+          This URL is over 2,000 characters long. We accept that, but some
+          other programs cut off long URLs before they reach us, so check
+          that all its proposals are here. If not, use several shorter URLs.
         chief_overrode:
           one: "We corrected 1 field based on project analysis:"
           other: "We corrected %{count} fields based on project analysis:"

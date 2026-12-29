@@ -30,7 +30,7 @@ class ReportMailer < ApplicationMailer
   include SessionsHelper
   include UnsubscribeHelper
 
-  helper ProjectsHelper # For link_places
+  helper ProjectsHelper # For field_ids
 
   # Destinations for internal reports, read once at startup from the
   # environment. If a variable is unset or blank, its constant is nil and

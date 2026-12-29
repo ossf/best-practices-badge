@@ -3249,6 +3249,40 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert_equal 'Automated justification text', automated[:contribution_status][:new_value]
   end
 
+  # Edit the passing section with these proposals; return the warning shown.
+  def proposal_warning(proposals)
+    get "/en/projects/#{@project.id}/passing/edit", params: proposals
+    assert_response :success
+    flash[:warning]
+  end
+
+  test 'edit warns about URL proposals it ignores without showing them' do
+    log_in_as(@user)
+    @project.update_columns(
+      passing_saved: true, contribution_status: CriterionStatus::MET,
+      contribution_justification: "Line 1\r\nLine 2", discussion_status: CriterionStatus::UNKNOWN
+    )
+    new_text = { contribution_justification: 'New text' }
+    assert_includes proposal_warning(new_text), 'in this URL: contribution. '
+    assert_includes proposal_warning(new_text.merge(contribution_status: 'Met')), ': contribution. '
+    assert_includes proposal_warning(discussion_status: 'Mett'), ': discussion. '
+    assert_includes proposal_warning(osps_ac_01_01_status: 'Met'), ': OSPS-AC-01.01. '
+
+    # Nothing to say: applied, shown on the form, the same (except line
+    # endings), or not really an answer.
+    assert_nil proposal_warning(new_text.merge(overrides: 'contribution_*'))
+    assert_nil proposal_warning(new_text.merge(contribution_status: 'Unmet'))
+    assert_nil proposal_warning(contribution_justification: "Line 1\nLine 2")
+    assert_nil proposal_warning(discussion_status: '?', discussion_justification: 'Unsure')
+    assert_nil proposal_warning(discussion_status: 'Met', unknown: 'x')
+  end
+
+  test 'edit warns about a URL so long that it may have been cut off' do
+    log_in_as(@user)
+    long = { contribution_justification: 'x' * ProjectsController::LONG_URL_BYTES, overrides: '*' }
+    assert_match(/\AThis URL is over 2,000 characters long/, proposal_warning(long))
+  end
+
   # Helper to set up a controller for apply_query_string_automation tests
   def setup_automation_controller(criteria_level: 'passing')
     log_in_as(@user)

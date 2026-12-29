@@ -4,7 +4,7 @@
 
 <% @links.each do |url, entry| %>
 * <%= t 'report_mailer.broken_link_item', url: url,
-        places: link_places(@link_locations[url].keys),
+        places: field_ids(@link_locations[url].keys),
         first_failed_on: entry[:first_failed_on].iso8601,
         deadline: LinkFailureState.deadline(entry).iso8601 %>
 <% end %>
