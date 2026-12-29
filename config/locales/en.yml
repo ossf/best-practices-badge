@@ -3923,6 +3923,7 @@ en:
       osi_approved: "The %{license} license is approved by the Open Source Initiative (OSI)."
       osi_approved_repository: "The %{license} license for the repository contents is approved by the Open Source Initiative (OSI)."
       not_in_osi_list: "Did not find license in the OSI list."
+      not_oss: "%{license} isn't an open source software license. If it isn't this project's license, please correct the license field."
     hardened_sites:
       all_headers_found: "Found all required security hardening headers."
       headers_missing: "Required security hardening headers missing: "

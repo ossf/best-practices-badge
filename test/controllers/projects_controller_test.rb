@@ -2912,6 +2912,42 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert_empty controller.instance_variable_get(:@automated_fields)
   end
 
+  test 'save-and-exit keeps unanswered license criteria if license is blank' do
+    # GitHub reports a license, but that's only a guess about the project's
+    # license, so it must not override the user's answers. See issue #3157.
+    path = 'bestpracticestest/license-guess'
+    url = "https://github.com/#{path}"
+    json = { 'Content-Type' => 'application/json' }
+    # Stubs persist into later tests, so only match this test's own repo.
+    stub_request(:get, /#{path}/).to_return(status: 404)
+    stub_request(:get, "https://api.github.com/repos/#{path}")
+      .to_return(headers: json, body: { license: { spdx_id: 'MIT' } }.to_json)
+    stub_request(:get, %r{\Ahttps://api\.github\.com/repos/#{path}/languages})
+      .to_return(headers: json, body: '{}')
+    stub_request(:get, %r{\Ahttps://api\.github\.com/repos/#{path}/contents})
+      .to_return(headers: json, body: '[]')
+    @project.update_columns(
+      repo_url: url, homepage_url: url, license: '',
+      floss_license_status: CriterionStatus::MET,
+      floss_license_osi_status: CriterionStatus::MET
+    )
+    log_in_as(@project.user)
+    put "/en/projects/#{@project.id}/passing", params: {
+      project: {
+        license: '', floss_license_status: '?', floss_license_osi_status: '?',
+        floss_license_justification: '', floss_license_osi_justification: ''
+      }
+    }
+    assert_requested :get, "https://api.github.com/repos/#{path}", at_least_times: 1
+    # If automation fails we keep the user's answers, which would hide a bug.
+    assert_not @controller.instance_variable_get(:@chief_failed)
+    @project.reload
+    assert_equal CriterionStatus::UNKNOWN, @project.floss_license_status
+    assert_equal CriterionStatus::UNKNOWN, @project.floss_license_osi_status
+    assert_predicate @project.floss_license_justification, :blank?
+    assert_predicate @project.license, :blank?
+  end
+
   test 'run_save_automation: forced proposal IS applied on save-and-exit' do
     log_in_as(@user)
     controller = ProjectsController.new
