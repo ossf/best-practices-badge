@@ -1041,8 +1041,8 @@ en:
       %{project_info_url}
       have failed repeatedly over several days. We haven't changed
       anything yet.
-    broken_link_item: "%{url} (failing since %{first_failed_on}; we'll mark
-      it broken on or after %{deadline})"
+    broken_link_item: "%{url} (used in %{places}; failing since
+      %{first_failed_on}; we'll mark it broken on or after %{deadline})"
     broken_links_after_html: |-
       <p>
       If a link works again, or you replace it, nothing more happens.

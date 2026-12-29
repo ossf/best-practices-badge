@@ -348,6 +348,22 @@ module ProjectsHelper
     end
   end
 
+  # The most places link_places lists for one link.
+  MAX_LINK_PLACES = 10
+
+  # Say where a link is: criterion IDs, as the form shows them, or the name
+  # of a base URL field. Some links are in dozens of criteria, so limit it.
+  # @param fields [Array<Symbol>] project fields, e.g., :sites_https_justification
+  # @return [String] e.g., "homepage_url, sites_https, OSPS-AC-03.01"
+  def link_places(fields)
+    names =
+      fields.first(MAX_LINK_PLACES).map do |field|
+        baseline_id_to_display(field.to_s.delete_suffix('_justification'))
+      end
+    names << '…' if fields.size > names.size
+    names.join(', ')
+  end
+
   # We sometimes insert <wbr> after sequences of these characters.
   WORD_BREAK_DIVIDERS = /([,_\-.]+)/
 

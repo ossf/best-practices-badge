@@ -1475,7 +1475,7 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
   test 'many long broken links do not overflow the session cookie' do
     warning = broken_links_warning_for('a' * 370)
     assert_match(/\AWe couldn't reach \d{2} of your links/, warning)
-    assert_equal ProjectsController::BROKEN_LINKS_SHOWN, warning.scan('https://').size
+    assert_equal ProjectsController::BROKEN_LINKS_SHOWN, warning.scan(' (contribution)').size
     assert warning.end_with?(', …')
   end
 

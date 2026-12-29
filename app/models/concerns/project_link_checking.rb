@@ -73,6 +73,16 @@ module ProjectLinkChecking
     end
   end
 
+  # Every URL in the project and all the fields it's in.
+  # @param first_fields [Array<Symbol>] fields to list before the others
+  # @return [Hash{String=>Hash}] normalized URL => {field => URL as written}
+  def link_locations(first_fields = [])
+    fields = (first_fields & LINK_FIELDS) | LINK_FIELDS
+    fields.each_with_object({}) do |field, locations|
+      urls_in_field(field).each { |url, written| (locations[url] ||= {})[field] = written }
+    end
+  end
+
   # The URLs whose failure would matter now; see the plan's "URLs in use".
   # @return [Set<String>] normalized URLs
   def link_urls_in_use
@@ -140,17 +150,18 @@ module ProjectLinkChecking
   # @param changed_fields [Array<Symbol>] fields the save changed; their
   #   URLs are checked first
   # @param checker [LinkChecker, nil] injectable for testing
-  # @return [Array<String>] the URLs (as written) that failed
+  # @return [Array<Array>] for each URL that failed, the first field it's in
+  #   and the URL as written there
   def check_links_after_save!(changed_fields, checker: nil)
-    urls = save_check_urls(changed_fields)
+    locations = link_locations(changed_fields)
     checker ||= LinkChecker.new(
       retries: 0, timeout: LINK_CHECK_SAVE_TIMEOUT,
       max_total_duration: LINK_CHECK_SAVE_MAX_DURATION,
-      cache: LinkChecker.shared_status_cache(urls.keys)
+      cache: LinkChecker.shared_status_cache(locations.keys)
     )
-    results = urls.keys.index_with { |url| checker.url_status(url) }
+    results = locations.keys.index_with { |url| checker.url_status(url) }
     apply_link_results(results.select { |_url, r| r == :ok }) if pending_findings.present?
-    urls.values_at(*results.keys.select { |url| results[url] == :fail })
+    locations.filter_map { |url, places| places.first if results[url] == :fail }
   end
 
   # Record that the owner's warning covered these URLs (or was skipped).
@@ -180,14 +191,6 @@ module ProjectLinkChecking
   end
 
   private
-
-  # Every URL in the project, those in changed fields first.
-  # @return [Hash{String=>String}] normalized URL => URL as written
-  def save_check_urls(changed_fields)
-    ((changed_fields & LINK_FIELDS) + LINK_FIELDS).uniq.reduce({}) do |all, field|
-      all.merge(urls_in_field(field)) { |_url, written, _again| written }
-    end
-  end
 
   # Final for a justification URL: mark each justification that cites
   # it, and change Met to "?" (we've lost the evidence, not shown it's

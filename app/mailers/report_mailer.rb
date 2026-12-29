@@ -30,6 +30,8 @@ class ReportMailer < ApplicationMailer
   include SessionsHelper
   include UnsubscribeHelper
 
+  helper ProjectsHelper # For link_places
+
   # Destinations for internal reports, read once at startup from the
   # environment. If a variable is unset or blank, its constant is nil and
   # we don't send that report. We don't hardcode an address: the old
@@ -302,6 +304,7 @@ class ReportMailer < ApplicationMailer
 
     @project = project
     @links = links
+    @link_locations = project.link_locations
     @project_info_url =
       project_url(@project, locale: user.preferred_locale.to_sym)
     set_standard_headers

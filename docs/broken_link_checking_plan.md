@@ -362,9 +362,10 @@ from [warning_failures.md](warning_failures.md)), selecting on
   `deliverable_email?` is false: **don't send**, and leave the flag
   pending (the loop's existing `:suppressed` outcome), so an owner who
   turns notifications back on is still told. The grace period continues.
-* Otherwise send **one** email listing every remaining URL, with its
-  first failure date and the date on or after which we'll mark it failed
-  if it's still broken (`confirmed_on + G`). On success, set
+* Otherwise send **one** email listing every remaining URL, with the
+  criteria or fields it's in (up to 10), its first failure date, and the
+  date on or after which we'll mark it failed if it's still broken
+  (`confirmed_on + G`). On success, set
   `notified_on` and clear the flag in the same write. On failure, use the
   existing attempts and retry policy.
 
@@ -523,7 +524,8 @@ just the URLs in use:
   finalizes an entry, because one 3-second attempt is weak evidence.
 * It never writes markers or queues email.
 * The controller shows a flash message (new locale key) saying how many
-  URLs failed and listing the first few, so the owner can fix a typo or a
+  URLs failed and listing the first few, each with the first criterion or
+  field it's in (changed fields first), so the owner can fix a typo or a
   moved page. It's limited because the flash is stored in the session
   cookie, which can't exceed 4 KB.
 

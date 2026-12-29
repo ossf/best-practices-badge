@@ -180,14 +180,15 @@ class ProjectLinkCheckingTest < ActiveSupport::TestCase
       calls << url
       url == DOC ? :fail : :ok
     end
-    assert_equal ["#{DOC}#how"], @project.check_links_after_save!([:contribution_justification], checker: checker)
+    broken = [[:contribution_justification, "#{DOC}#how"]]
+    assert_equal broken, @project.check_links_after_save!([:contribution_justification], checker: checker)
     assert_equal [DOC, HOME, REPO], calls
     assert_empty entries
 
     stub_request(:get, DOC).to_return(status: 404)
     stub_request(:get, HOME).to_return(status: 200)
     stub_request(:get, REPO).to_return(status: 200)
-    assert_equal ["#{DOC}#how"], @project.check_links_after_save!([])
+    assert_equal broken, @project.check_links_after_save!([])
     assert_nil @project.reload.pending_findings
   end
 
@@ -246,7 +247,10 @@ class ProjectLinkCheckingTest < ActiveSupport::TestCase
     end
     mail = ActionMailer::Base.deliveries.last
     assert_equal [owner.email], mail.to
-    assert_includes mail.text_part.body.to_s, "#{DOC} (failing since 2026-12-01; we'll mark it broken on or after 2026-12-21)"
+    item = "#{DOC} (used in contribution, crypto_published, crypto_working; " \
+           "failing since 2026-12-01; we'll mark it broken on or after 2026-12-21)"
+    assert_includes mail.text_part.body.to_s, item
+    assert_includes CGI.unescapeHTML(mail.html_part.body.to_s), item
     assert_not_includes mail.text_part.body.to_s, REPO
     assert_equal [DOC], entries.keys
     assert_equal DAY0, entries[DOC][:first_failed_on]
