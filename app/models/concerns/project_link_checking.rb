@@ -231,7 +231,18 @@ module ProjectLinkChecking
     assign_attributes(columns)
     update_badge_percentages
     self.class.__send__(:record_pending_losses, self, *old_levels)
-    PaperTrail.request(whodunnit: SYSTEM_USER_ID) { save!(touch: false) }
+    # Skip Rails' validation of the project's fields, for one narrow case:
+    # some field *unrelated* to the broken link is invalid, because we added
+    # or tightened a rule after the project was last saved (e.g., a criterion
+    # stopped allowing N/A). Rails validates every field, so that old value
+    # would block this save, and we'd fail again every day.
+    # This does NOT skip any link checking: we get here only once a link has
+    # failed long enough to be Final. It's safe because we only add markers
+    # and change Met to "?", which are always valid. Saves of users' edits
+    # must still validate.
+    PaperTrail.request(whodunnit: SYSTEM_USER_ID) do
+      save!(touch: false, validate: false)
+    end
   end
 
   # Write bookkeeping columns, and keep this object in step with them.

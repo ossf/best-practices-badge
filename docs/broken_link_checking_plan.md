@@ -405,6 +405,10 @@ Then:
    `updated_at` doesn't change: inactivity reminders use it
    (`projects_to_remind`), and an automated edit shouldn't make an
    abandoned project look active. PaperTrail still records the version.
+   Save with `validate: false` too. This isn't about whether the link is
+   broken; that's already decided. Rails validates every field, so if we
+   tightened a rule after the project was last saved, an unrelated old
+   value would block this save, and we'd retry it every day.
    Record badge-level changes with `record_pending_losses` and
    `notify_if_levels_changed`, as #3170 does today.
 3. If only a base URL was involved, write just the bookkeeping columns;

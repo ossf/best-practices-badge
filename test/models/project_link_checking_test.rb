@@ -26,6 +26,8 @@ class ProjectLinkCheckingTest < ActiveSupport::TestCase
 
   setup do
     stub_link_check_dns(*EXTRA_HOSTS)
+    # Other tests' saves may have cached results for these same URLs.
+    [DOC, HOME, REPO].each { |url| Rails.cache.delete(LinkChecker.status_cache_key(url)) }
     @project = projects(:perfect_passing)
     # Met, and N/A, cite DOC (written with a fragment); Unmet cites it too.
     @project.update_columns(
@@ -98,6 +100,15 @@ class ProjectLinkCheckingTest < ActiveSupport::TestCase
     @project.update!(contribution_justification: "Now #{DOC}", contribution_status: CriterionStatus::MET)
     apply({ DOC => :fail }, 30)
     assert_equal 1, entries[DOC][:failures]
+  end
+
+  test 'an unrelated invalid field does not block Final' do
+    # Stand in for an entry saved before we added or tightened a rule.
+    @project.update_columns(name: 'x' * (Project::MAX_SHORT_STRING_LENGTH + 1)) # rubocop:disable Rails/SkipsModelValidations
+    assert_not_predicate @project.reload, :valid?
+    assert_equal({ DOC => nil }, fail_until_final(DOC)[:final])
+    assert @project.reload.contribution_justification.start_with?('// 🔗💥')
+    assert_nil @project.recheck_due_on
   end
 
   test 'a success at any stage clears the entry' do
