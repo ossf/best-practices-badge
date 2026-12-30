@@ -14,6 +14,8 @@ module BrokenLinks
   # those sites' registered domains (e.g., example.org). Many projects say that
   # their website is their repository, so we also accept a site that the
   # project's entry links to and that's named for its repository or owner.
+  # Finally, we accept a site that the commit that removed the old file
+  # points to.
   class Scope
     # On these, a site is a host plus its first part(s) of the path (e.g.,
     # github.com/OWNER), because unrelated projects share the host.
@@ -51,16 +53,19 @@ module BrokenLinks
 
     # @param url [String] the URL to consider
     # @param old_url [String] the broken URL it would replace
-    def include?(url, old_url)
+    # @param pointers [Array<String>] links to where the old page probably
+    #   went (see Clues#links); we accept only exactly those sites
+    def include?(url, old_url, pointers = [])
       host = self.class.host(url)
       return false if host.blank? || ARCHIVE_HOST.match?(host)
 
-      same_site?(url, old_url) || [old_url, *@main_urls].any? { |other| same_domain?(url, other) } ||
+      same_site?(url, old_url) || pointers.any? { |other| site(url, 2) == site(other, 2) } ||
+        [old_url, *@main_urls].any? { |other| same_domain?(url, other) } ||
         @project_urls.any? { |ours| same_site?(url, ours) || subdomain?(host, ours) }
     end
 
-    def exclude?(url, old_url)
-      !include?(url, old_url)
+    def exclude?(url, old_url, pointers = [])
+      !include?(url, old_url, pointers)
     end
 
     # @return [String, nil] the URL's host, without any "www.", if it's valid
@@ -104,9 +109,11 @@ module BrokenLinks
       parent.present? && !SHARED_HOSTS.key?(parent) && host.end_with?(".#{parent}")
     end
 
-    def site(url)
+    # @param least [Integer] on a shared host, use at least this many parts
+    #   of the path (e.g., 2 for github.com/OWNER/REPO)
+    def site(url, least = 0)
       host = self.class.host(url)
-      parts = SHARED_HOSTS.fetch(host, 0)
+      parts = SHARED_HOSTS.key?(host) ? [SHARED_HOSTS[host], least].max : 0
       [host, *Addressable::URI.parse(url).path.downcase.split('/').compact_blank.first(parts)]
     rescue Addressable::URI::InvalidURIError
       [url]

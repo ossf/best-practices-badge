@@ -69,27 +69,41 @@ one that can only read public data.
    one. For GitHub, it makes a temporary clone without file contents, which
    usually takes seconds, and deletes it after each project. (We tried
    GitHub's API first, but without a token it allows only 60 requests an hour.)
-4. If no rule works, it asks the AI, and waits up to 10 minutes for an answer.
-   It remembers answers for 30 days. If a commit removed the file, we tell the
-   AI about that commit, since its message often says where things went.
-   We also give it the clone (`repo.git` in its workspace), or a clone of the
-   project's repository if the link wasn't to a GitHub repository. To avoid
-   writing it twice, we use hard links for its objects. We copy only its small
-   files (e.g., `config`), so the AI can't make our Git commands do something
-   else. So the AI's workspace must be on the same filesystem as
-   `,broken-links/`.
+4. It asks the AI about all of a project's remaining links at once (at most 15
+   at a time), since what it learns about one often helps with the others. It
+   gives the AI a worksheet: a text file with a block for each link, where the AI
+   fills in the new URL (or `NONE`) and why. Each block already has what we
+   could learn, e.g., every answer that cites the link, whether the repository is
+   archived, and the commit that removed the file and the links it added.
+   Keeping each answer next to its question makes them hard to mix up. We ignore
+   any block that's missing, repeated, or changed.
+   The AI has 10 minutes, plus 2 minutes per link. If that runs out, we stop it and
+   use what it had finished. We remember answers for 30 days.
+   The AI's version of our clones uses hard links, so we don't write
+   their objects twice. We copy only their small files (e.g., `config`), so the AI
+   can't make our Git commands do something else. So the AI's workspace must be on
+   the same filesystem as `,broken-links/`.
 5. It checks every new URL. It must work now, and not merely redirect to a
    front page. If the site claims that every page exists, we don't believe it.
-   We accept the AI's answer only if it's a specific page on the old link's
-   site or in the project's own repository or website, including other hosts in
-   those sites' registered domains (e.g., `www.example.org` and
-   `docs.example.org`), unless we know its hosts have different owners. Its website can be any
-   site that its entry links to, if part of the host's name is the repository's
-   or its owner's name. We never use archives. If we refuse the AI's answer, we
-   say what it was and why, and write it to `,broken-links/SITE/refused-TIME.tsv`.
-   What the AI says about each link is in `,broken-links/ai.log`.
+   The AI's answer must also be a specific page on a site we accept:
+   * the old link's site, or the project's own repository or website,
+     including other hosts in those sites' registered domains (e.g.,
+     `www.example.org` and `docs.example.org`), unless we know that the domain's
+     hosts have different owners,
+   * a site that the project's entry links to, if part of the host's name is the
+     repository's or its owner's name, or
+   * a site that the commit that removed the old file points to, in its message or
+     in lines it added. On GitHub, that's only the exact repository.
+
+   We never use archives. If we refuse the AI's answer, we say what it was
+   and why, and write it to `,broken-links/SITE/refused-TIME.tsv`. The
+   worksheets, and what the AI said, are in `,broken-links/ai.log`.
 6. If nothing passes, it leaves the link alone. The site's own checks will
    eventually warn the owner.
+
+Don't expect it to fix every link. We want to fix enough that people can handle
+the rest. If it "fixes" nearly all of them, be suspicious: the AI may be finding
+pages that merely sound right.
 
 It never changes a project's home page or repository URL, since the owner
 must decide those.

@@ -8,7 +8,7 @@ module BrokenLinks
   # What we remember between runs, in a JSON file, so each run continues
   # where the last one stopped, and doesn't repeat slow questions to the AI.
   class State
-    KEYS = %w[checked retry no_answer suggested].freeze
+    KEYS = %w[checked retry no_answer answers].freeze
 
     # @param file [String] its pathname; it needn't exist yet
     # @param today [Date]
@@ -46,15 +46,14 @@ module BrokenLinks
       false
     end
 
-    # Return the AI's saved suggestion for this key, or yield to get one.
-    # @return [String, nil]
-    def suggestion(key)
-      saved = @data['suggested'][key]
-      return saved['url'] if saved && recent?(saved['date'])
+    # @return [Worksheet::Answer, nil] the AI's recent answer about this URL
+    def answer(project_id, url)
+      saved = @data['answers']["#{project_id} #{url}"]
+      Worksheet::Answer.new(url: saved['url'], why: saved['why'], problem: nil) if saved && recent?(saved['date'])
+    end
 
-      url = yield
-      @data['suggested'][key] = { 'url' => url, 'date' => @today.iso8601 }
-      url
+    def save_answer(project_id, url, answer)
+      @data['answers']["#{project_id} #{url}"] = { 'url' => answer.url, 'why' => answer.why, 'date' => @today.iso8601 }
     end
 
     private

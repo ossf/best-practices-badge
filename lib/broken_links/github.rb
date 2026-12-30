@@ -19,6 +19,10 @@ module BrokenLinks
     # names a specific version, and we mustn't switch to another.
     FILE = %r{\A/(?<kind>blob|tree)/#{BRANCH}/(?<path>[^?]+?)/?(?:\?.*)?\z}
 
+    # A URL in any kind of text. It can include a little too much (e.g., a
+    # period after it), but not things that would change its host.
+    LINK = %r{https?://[\w.-]*\w(?:/[^\s<>"'`|(){}\[\]\\]*)?}
+
     # Follow a file through at most this many renames
     MAX_RENAMES = 5
 
@@ -46,6 +50,7 @@ module BrokenLinks
       @clones = {}
       @paths = {}
       @traces = {}
+      @links = {}
     end
 
     # Clone a repository, if we haven't yet.
@@ -92,6 +97,24 @@ module BrokenLinks
     #   know it was renamed to)
     def removed_by(name, path)
       trace(name, path).last
+    end
+
+    # @return [Boolean] true if we're sure that this path was never in the
+    #   default branch
+    def never_there?(name, path)
+      # If Git fails, we get nil, and aren't sure.
+      paths(name).any? && git(name, 'log', '-1', '--format=%H', 'HEAD', '--', path)&.empty?
+    end
+
+    # @param commit [Commit]
+    # @return [Array<String>] links in its message and in the lines it added
+    def added_links(name, commit)
+      @links[[name, commit.id]] ||=
+        begin
+          changes = git(name, 'show', '--format=', '--no-color', '--unified=0', '--diff-filter=AMR', commit.id).to_s
+          added = changes.lines.select { |line| line.start_with?('+') && !line.start_with?('+++ ') }
+          [commit.message, *added].flat_map { |text| text.scan(LINK) }.uniq
+        end
     end
 
     private

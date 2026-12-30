@@ -21,5 +21,10 @@ module BrokenLinks
 
       CriterionStatus::STATUS_VALUES.index(value) || CriterionStatus::UNKNOWN
     end
+
+    # @return [String, nil] a criterion's answer as the site shows it, e.g., "Met"
+    def status_name(criterion)
+      @data["#{criterion}_status"]
+    end
   end
 end

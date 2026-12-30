@@ -81,6 +81,20 @@ class BrokenLinksGithubTest < ActiveSupport::TestCase
     assert_not Dir.exist?("#{@directory}/clones")
   end
 
+  test 'finds the links that a commit added, and paths that were never there' do
+    commit('Start', 'a.md' => 'https://removed.example.org/ x', 'b.md' => "https://already.example.org/there\n")
+    commit("Move a\n\nTo https://message.example.org.\n", 'a.md' => nil, 'b.md' => <<~TEXT, 'c.md' => '+++ https://new.example.org/c')
+      https://already.example.org/there
+      See [it](https://added.example.org/x_(y)) or <https://added.example.org/z?a=1#b>|https://other@example.net/
+    TEXT
+    github = github()
+    expected = %w[
+      https://message.example.org https://added.example.org/x_ https://added.example.org/z?a=1#b https://other https://new.example.org/c
+    ]
+    assert_equal expected, github.added_links(NAME, github.removed_by(NAME, 'a.md'))
+    assert_equal([true, false, false], %w[never.md a.md b.md].map { |path| github.never_there?(NAME, path) })
+  end
+
   test 'gives up on files that are renamed endlessly' do
     7.times { |n| commit("Move #{n}", { "#{n}.md" => text('a') }.merge(n.zero? ? {} : { "#{n - 1}.md" => nil })) }
     assert_nil github.renamed_path(NAME, '0.md')
@@ -100,6 +114,7 @@ class BrokenLinksGithubTest < ActiveSupport::TestCase
       assert_empty github.paths('our/missing')
       assert_nil github.renamed_path('our/missing', 'a')
       assert_nil github.removed_by('our/missing', 'a')
+      assert_not github.never_there?('our/missing', 'a')
     end
     assert_equal 1, errors.scan('A git command failed').size
   end

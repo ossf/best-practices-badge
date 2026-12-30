@@ -23,7 +23,7 @@ module BrokenLinks
       @state = state
       @proposals = proposals
       @refused = refused
-      @ai = ai
+      @questions = Questions.new(ai, state, github) if ai
       @apply = apply
       @checker = checker
       @github = github
@@ -56,7 +56,7 @@ module BrokenLinks
       @counts[:projects] += 1
       say "Project #{data['id']} (#{data['name'].to_s.squish.truncate(60)})"
       @retry_later = false
-      make(broken_links(project).flat_map { |url| changes_for(project, data, url) })
+      make(changes(project, broken_links(project)))
       @state.checked!(data['id'], retry_later: @retry_later)
       @state.save
     ensure
@@ -90,52 +90,64 @@ module BrokenLinks
       end
     end
 
-    def changes_for(project, data, url)
-      locations = project.link_locations[url]
-      finder = finder(project, data, locations)
-      found = finder.find(url)
-      @counts[found ? :replaced : :not_found] += 1
-      return not_found(data['id'], url, locations, finder.refused) unless found
+    # @param urls [Array<String>] broken URLs
+    # @return [Array<Array>] with the values that ChangeFile::HEADERS names
+    def changes(project, urls)
+      finder = Finder.new(project, checker: @checker, github: @github)
+      found = urls.index_with { |url| finder.find(url) }.compact
+      from_rules = found.flat_map { |url, replacement| replace(project, url, replacement) }
+      from_rules + ask(project, finder, urls - found.keys, found.transform_values(&:url))
+    end
 
-      locations.map do |field, old|
-        new = found.same_page ? "#{found.url}#{old[/#.*/]}" : found.url
-        say "  In project #{data['id']} #{field} change #{old} to #{new} (#{found.reason})"
-        [data['id'], field, old, new, found.reason]
+    def replace(project, url, replacement)
+      @counts[:replaced] += 1
+      project.link_locations[url].map do |field, old|
+        new = replacement.same_page ? "#{replacement.url}#{old[/#.*/]}" : replacement.url
+        say "  In project #{project['id']} #{field} change #{old} to #{new} (#{replacement.reason})"
+        [project['id'], field, old, new, replacement.reason]
       end
     end
 
-    # @param refused [Array(String, String), nil] see Finder#refused
-    def not_found(id, url, locations, refused)
-      return say("  #{url}: no replacement found") unless refused
+    # @param found [Hash{String=>String}] what the rules found, old => new
+    def ask(project, finder, urls, found)
+      return [] if urls.empty?
+      return urls.flat_map { |url| not_found(url, :not_found, 'no rule found a replacement') } unless @questions
 
-      suggestion, problem = refused
-      @refused.add(locations.map { |field, old| [id, field, old, suggestion, problem] })
-      say "  #{url}: no replacement found; the AI suggested #{suggestion}, but #{problem}"
+      say "  Asking the AI about #{urls.size} link(s)"
+      answers = note_repeats(@questions.answers(project, finder, urls, found))
+      urls.flat_map { |url| change_from(project, finder, url, answers[url]) }
     end
 
-    def finder(project, data, locations)
-      if @ai
-        ask_ai =
-          lambda do |url, &help|
-            @state.suggestion("#{data['id']} #{url}") do
-              say "  Asking the AI about #{url}"
-              more, clone = help.call
-              @ai.suggest(facts(data, url, locations.keys.first).merge(more), clone: clone)
-            end
-          end
-      end
-      Finder.new(project, checker: @checker, github: @github, ask_ai: ask_ai)
+    # @param answer [Worksheet::Answer]
+    def change_from(project, finder, url, answer)
+      return not_found(url, :unanswered, answer.problem) if answer.problem
+      return not_found(url, :none, "the AI found no replacement: #{answer.why}") unless answer.url
+
+      problem = finder.problem(answer.url, url)
+      return refuse(project, url, answer, problem) if problem
+
+      replace(project, url, Finder::Replacement.new(url: answer.url, reason: "found by AI: #{answer.why}", same_page: false))
     end
 
-    def facts(data, url, field)
-      name = field.to_s.delete_suffix('_justification').to_sym
-      criterion = Criteria[Criteria.get_levels(name).first][name]
-      {
-        'Broken URL' => url, 'Project' => data['name'], 'Repository' => data['repo_url'],
-        'Website' => data['homepage_url'],
-        'Question' => ActionController::Base.helpers.strip_tags(criterion.description),
-        'Answer' => data["#{name}_status"], 'Reason for the answer' => data[field.to_s]
-      }
+    def refuse(project, url, answer, problem)
+      reason = "#{problem} (the AI said: #{answer.why})"
+      @refused.add(project.link_locations[url].map { |field, old| [project['id'], field, old, answer.url, reason] })
+      not_found(url, :refused, "the AI suggested #{answer.url}, but #{problem}")
+    end
+
+    # @param count [Symbol] what to count it as
+    def not_found(url, count, why)
+      @counts[count] += 1
+      say "  #{url}: #{why}"
+    end
+
+    # One new page for several old ones can be right (e.g., pyproject.toml
+    # replaced several files), but it can also mean that the AI is guessing.
+    # @return [Hash] the same answers
+    def note_repeats(answers)
+      repeats = answers.values.filter_map(&:url).tally.select { |_url, count| count > 1 }
+      repeats.each { |url, count| say "  Please check: the AI gave #{url} for #{count} different links" }
+      answers
     end
 
     # @return [Array] nothing, so callers can return what we return

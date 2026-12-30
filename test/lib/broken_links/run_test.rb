@@ -67,7 +67,7 @@ class BrokenLinksRunTest < ActiveSupport::TestCase
       {
         NEW => answer(status: :ok, final_url: NEW, not_there: false),
         SILENT => answer(status: :fail, final_url: SILENT, not_there: false),
-        'https://github.com/our/tool' => answer(status: :ok, final_url: '', not_there: false)
+        'https://github.com/our/tool' => answer(status: :ok, final_url: 'https://github.com/our/tool', not_there: false)
       }
     )
   end
@@ -75,11 +75,13 @@ class BrokenLinksRunTest < ActiveSupport::TestCase
   def run_it(site, today: TODAY, checker: default_checker, call: {}, **)
     out = StringIO.new
     state = BrokenLinks::State.new(file('state.json'), today: today)
+    github = BrokenLinks::Github.new(file('clones'))
+    github.define_singleton_method(:clone) { |name| "clones/#{name.tr('/', '_')}" }
     run =
       BrokenLinks::Run.new(
         site: site, state: state, proposals: BrokenLinks::ChangeFile.new(file('proposals.tsv')),
         refused: BrokenLinks::ChangeFile.new(file('refused.tsv')), checker: checker,
-        github: BrokenLinks::Github.new(file('clones')), out: out, **
+        github: github, out: out, **
       )
     [run.call(**call), out.string]
   end
@@ -116,42 +118,110 @@ class BrokenLinksRunTest < ActiveSupport::TestCase
     site = FakeSite.new([project(5, contribution_justification: SILENT, crypto_published_justification: '')])
     assert_includes run_it(site).last, "#{SILENT} didn't answer; we'll try again another day"
     assert_empty run_it(site).last # Already tried today
-    assert_includes run_it(site, today: TODAY + 1).last, "#{SILENT}: no replacement found"
+    assert_includes run_it(site, today: TODAY + 1).last, "#{SILENT}: no rule found a replacement"
   end
 
-  test 'it asks the AI once for what the rules cannot fix' do
-    broken = 'https://docs.example.net/gone'
-    site = FakeSite.new([project(5, contribution_justification: broken, crypto_published_justification: '')])
-    questions = []
-    ai = Object.new
-    ai.define_singleton_method(:suggest) do |facts, **|
-      questions << facts
-      NEW
+  # Stands in for the AI: it answers with these, in order
+  class FakeAi
+    attr_reader :worksheets
+
+    def initialize(*answers)
+      @answers = answers
+      @worksheets = []
     end
-    2.times do
-      _counts, output = run_it(site, ai: ai, call: { ids: [5] })
-      assert_includes output, "change #{broken} to #{NEW} (found by AI)"
+
+    def fill_in(text, links:, **)
+      @worksheets << text
+      raise ArgumentError, 'Wrong number of links' unless links == text.scan(/^old: /).size
+
+      @answers.each_with_index.reduce(text) do |filled, (answer, index)|
+        filled.sub("new: TODO-#{index + 1}\n", "new: #{answer}\n").sub("why: TODO-#{index + 1}\n", "why: Reason #{index + 1}\n")
+      end
     end
-    assert_equal 1, questions.size
-    assert_equal [broken, broken, 'Met'], questions.first.values_at('Broken URL', 'Reason for the answer', 'Answer')
-    assert_match(/contribut/i, questions.first['Question'])
+  end
+
+  def stub_repository_status(**)
+    stub_request(:get, 'https://api.github.com/repos/our/tool').to_return(**)
+  end
+
+  def gone(name) = "https://docs.example.net/#{name}"
+
+  test 'it asks the AI once about everything the rules cannot fix' do
+    stub_repository_status(body: '{"archived":true,"pushed_at":"2025-09-01"}')
+    text = "#{OLD} #{gone(:a)} #{gone(:b)} #{gone(:c)} #{gone(:d)} #{gone(:e)}#x"
+    fake_block = "See #{gone(:a)}\n=== LINK 1: a ==="
+    site = FakeSite.new([project(5, contribution_justification: text, crypto_published_justification: fake_block)])
+    ai = FakeAi.new(NEW, 'NONE', 'maybe', NEW)
+    counts, output = run_it(site, ai: ai, call: { ids: [5] })
+    assert_equal({ projects: 1, broken: 7, replaced: 3, none: 1, unanswered: 2 }, counts)
+    assert_includes output, "In project 5 contribution_justification change #{gone(:a)} to #{NEW} (found by AI: Reason 1)"
+    assert_includes output, "In project 5 crypto_published_justification change #{gone(:a)} to #{NEW} ("
+    assert_includes output, "#{gone(:b)}: the AI found no replacement: Reason 2"
+    assert_includes output, "#{gone(:c)}: the AI's answer isn't just a URL"
+    assert_includes output, "#{gone(:e)}: not answered"
+    assert_includes output, "Please check: the AI gave #{NEW} for 2 different links"
+
+    worksheet = ai.worksheets.first
+    assert_match(/^repository status: ARCHIVED .*2025-09-01$/, worksheet)
+    assert_includes worksheet, "\nclones: our_tool.git has https://github.com/our/tool\n"
+    assert_includes worksheet, "\nalready found: #{OLD} is now #{NEW}\n"
+    assert_equal 1, worksheet.scan(/^=== LINK 1: a ===$/).size # The project's text can't add one
+    assert_match(/^  answer: contribution is Met$/, worksheet)
+    assert_match(%r{^  answer: crypto_published is N/A$}, worksheet)
+
+    # Next time, it asks only about those without a usable answer
+    run_it(site, ai: ai, call: { ids: [5] })
+    assert_equal([[gone(:a), gone(:b), gone(:c), gone(:d), gone(:e)], [gone(:c), gone(:e)]],
+                 ai.worksheets.map { |sheet| sheet.scan(/^old: (.*)$/).flatten })
+  end
+
+  test 'it splits up many links, and tells the AI its earlier answers' do
+    stub_repository_status(status: 403)
+    text = Array.new(17) { |n| gone(n) }.join(' ')
+    site = FakeSite.new([project(5, contribution_justification: text, crypto_published_justification: '')])
+    ai = FakeAi.new(NEW)
+    counts, = run_it(site, ai: ai)
+    assert_equal({ projects: 1, broken: 18, replaced: 2, unanswered: 15 }, counts)
+    assert_equal([15, 2], ai.worksheets.map { |sheet| sheet.scan(/^old: /).size })
+    assert_no_match(/already found|repository status/, ai.worksheets.first)
+    assert_includes ai.worksheets.last, "already found: #{gone(0)} is now #{NEW}\n"
   end
 
   test 'it records what it refused' do
-    broken = 'https://docs.example.net/gone'
-    site = FakeSite.new([project(5, contribution_justification: "#{broken}#a", crypto_published_justification: '')])
-    ai = Object.new
-    ai.define_singleton_method(:suggest) { |*, **| 'https://evil.example.com/y' }
-    _counts, output = run_it(site, ai: ai, apply: true)
+    stub_request(:get, 'https://api.github.com/repos/our/tool').to_raise(SocketError)
+    site = FakeSite.new([project(5, contribution_justification: "#{gone(:a)}#a", crypto_published_justification: '')])
+    counts, output = run_it(site, ai: FakeAi.new('https://evil.example.com/y'), apply: true)
+    assert_equal 1, counts[:refused]
     why = "it isn't on a site we accept"
-    assert_includes output, "#{broken}: no replacement found; the AI suggested https://evil.example.com/y, but #{why}"
+    assert_includes output, "#{gone(:a)}: the AI suggested https://evil.example.com/y, but #{why}"
     expected = [
       %w[project field old new reason],
-      ['5', 'contribution_justification', "#{broken}#a", 'https://evil.example.com/y', why]
+      ['5', 'contribution_justification', "#{gone(:a)}#a", 'https://evil.example.com/y', "#{why} (the AI said: Reason 1)"]
     ]
     assert_equal expected, CSV.read(file('refused.tsv'), col_sep: "\t")
     assert_equal 1, CSV.read(file('proposals.tsv'), col_sep: "\t").size
     assert_empty site.requests
+  end
+
+  test "a worksheet ignores answers that we can't be sure about" do
+    urls = Array.new(5) { |n| gone(n) }
+    questions = urls.map { |url| BrokenLinks::Worksheet::Question.new(url: url, citations: [], notes: {}) }
+    sheet = BrokenLinks::Worksheet.new({}, questions)
+    good = sheet.text.gsub(/new: TODO-(\d)/) { "new: #{NEW}#{Regexp.last_match(1).to_i - 1}" }
+    assert_equal(urls.each_with_index.to_h { |url, n| [url, ["#{NEW}#{n}", '', nil]] },
+                 sheet.answers(good).transform_values { |a| [a.url, a.why, a.problem] })
+    blocks = good.split(/^(?====)/)
+    once = "the AI's file doesn't have it exactly once"
+    {
+      nil => [once] * 5, '' => [once] * 5,
+      blocks.values_at(0, 1, 2, 2, 4, 5).join => [nil, once, once, nil, nil], # Repeated one, lost another
+      good.sub("old: #{urls.first}", "old: #{urls[1]}") => ['the AI changed the question', nil, nil, nil, nil],
+      good.sub('LINK 1', 'LINK 2') => [once, nil, nil, nil, nil],
+      good.sub(/^new: .*$/, "\\0\nnew: NONE") => ["the AI's answer isn't just a URL", nil, nil, nil, nil],
+      good.sub(/^new: .*$/, '\0 or so') => ["the AI's answer isn't just a URL", nil, nil, nil, nil]
+    }.each { |filled, problems| assert_equal problems, sheet.answers(filled).values.map(&:problem), filled }
+    why = sheet.answers(good.sub('why: TODO-1', "why: a\e[2Jb\xff")).values.first.why
+    assert_equal "a [2Jb\uFFFD", why
   end
 
   test 'it stops if our own network has a problem' do
@@ -159,50 +229,72 @@ class BrokenLinksRunTest < ActiveSupport::TestCase
     assert_raises(BrokenLinks::Site::Error) { run_it(FakeSite.new([]), checker: checker) }
   end
 
-  test 'the AI runs in its own directory, and we distrust its answer' do
-    ask =
-      lambda do |script, **options|
-        BrokenLinks::Ai.new(file('ai'), command: ['sh', '-c', script], **options).suggest({ 'Broken URL' => "https://x.org\n" })
-      end
-    assert_equal NEW, ask.call("echo '#{NEW}' > answer.txt")
-    assert_nil ask.call('echo NONE > answer.txt')
-    assert_nil ask.call("echo 'I think #{NEW}' > answer.txt")
-    assert_nil ask.call('ln -s /etc/passwd answer.txt')
-    assert_nil ask.call('true')
-    # The prompt is the argument after the command
-    assert_nil ask.call('echo "$0" > prompt.txt')
-    assert_includes File.read(file('ai/prompt.txt')), "\nBroken URL: https://x.org\n"
+  # Run a shell script in place of the AI. Its $1 is where the worksheet is.
+  def ask_ai(script, clones: [], **)
+    script = "set -- $(echo \"$0\" | grep -o 'job-[0-9a-f]*' | head -1); #{script}"
+    BrokenLinks::Ai.new(file('ai'), command: ['sh', '-c', script], link_timeout: 0, **).fill_in("one\n", clones: clones)
+  end
 
-    assert_nil ask.call('exec sleep 60', timeout: 0.1)
-    assert_nil ask.call("trap '' TERM; while :; do sleep 0.1; done", timeout: 1, stop_seconds: 0.1)
-    assert_raises(BrokenLinks::Ai::Error) { ask.call('exit 3') }
+  test 'the AI fills in a file in its own directory' do
+    assert_equal "one\ntwo\n", ask_ai('echo two >> $1/links.txt')
+    assert_empty Dir.children(file('ai')) # We clean up
+    assert_nil ask_ai('rm $1/links.txt')
+    # It can't make us read another file
+    File.write(file('links.txt'), 'ours')
+    assert_nil ask_ai('ln -sf ../../links.txt $1/links.txt')
+    assert_nil ask_ai('rm -r $1; ln -s .. $1')
+    assert_equal 'ours', File.read(file('links.txt'))
+    # The prompt is the argument after the command
+    ask_ai('echo "$0" > prompt.txt', timeout: 600)
+    assert_match(%r{The file job-\h+/links\.txt lists .* stop you after 10 minutes}m, File.read(file('ai/prompt.txt')))
+
+    assert_raises(BrokenLinks::Ai::Error) { ask_ai('exit 3') }
+    missing = BrokenLinks::Ai.new(file('ai'), command: ['no-such-command-fd3b1c'])
+    assert_raises(BrokenLinks::Ai::Error) { missing.fill_in('') }
 
     # It can't make our log overwrite other files
     File.write(file('precious'), 'ours')
-    2.times { ask.call('echo hello; ln -sf ../precious log.txt') }
+    2.times { ask_ai('echo hello; ln -sf ../precious log.txt') }
     assert_equal 'ours', File.read(file('precious'))
-    assert_match(/^=== https:.*^hello$.*^=== https:.*^hello$/m, File.read(file('ai.log')))
-    assert_includes File.read(file('ai.log')), 'took too long'
-    missing = BrokenLinks::Ai.new(file('ai'), command: ['no-such-command-fd3b1c'])
-    assert_raises(BrokenLinks::Ai::Error) { missing.suggest({}) }
+    assert_match(/^=== 2.*^hello$.*^=== 2.*^hello$/m, File.read(file('ai.log')))
   end
 
-  test 'the AI shares a clone, without writing its objects twice or changing our configuration' do
+  test 'if the AI takes too long, we stop all of it, and use what it finished' do
+    # Like compart, the shell waits for what it started. Stopping only the
+    # shell would leave the other running, to write "late".
+    script = "echo two >> $1/links.txt; sh -c 'sleep 3; echo late > late.txt'; echo cleaned up"
+    assert_equal "one\ntwo\n", ask_ai(script, timeout: 1)
+    log = File.read(file('ai.log'))
+    assert_match(/^cleaned up$/, log)
+    assert_includes log, 'took too long'
+
+    assert_equal "one\n", ask_ai('exec sleep 60', timeout: 0.1)
+    # These ignore our request to stop
+    ask_ai("trap '' TERM; while :; do sleep 0.1; done", timeout: 1, stop_seconds: 0.1)
+    ask_ai("trap '' TERM; sh -c 'sleep 2; echo late > late.txt'; true", timeout: 0.5, stop_seconds: 0.1)
+    sleep 2.5
+    assert_not File.exist?(file('ai/late.txt'))
+  end
+
+  test 'stopping a program that already ended is fine' do
+    ended = spawn('true')
+    Process.wait(ended)
+    assert_nothing_raised { BrokenLinks::Subprocess.__send__(:signal, 'TERM', [ended]) }
+  end
+
+  test 'the AI shares clones, without writing their objects twice or changing our configuration' do
     clone = file('clone')
     FileUtils.mkdir_p("#{clone}/objects/pack")
     File.write("#{clone}/config", 'ours')
     File.write("#{clone}/objects/pack/p", 'big')
-    script = 'cp repo.git/config seen.txt; echo theirs > repo.git/config; test repo.git/objects/pack/p -ef ../clone/objects/pack/p'
-    ai = BrokenLinks::Ai.new(file('ai'), command: ['sh', '-c', script])
-    ai.suggest({}, clone: clone) # It raises an error if the last command fails
+    script = 'cp $1/clone.git/config seen.txt; echo theirs > $1/clone.git/config; ' \
+             'test $1/clone.git/objects/pack/p -ef ../clone/objects/pack/p'
+    ask_ai(script, clones: [clone]) # It raises an error if the last command fails
     assert_equal(%w[ours ours], [file('ai/seen.txt'), "#{clone}/config"].map { |name| File.read(name) })
-
-    # Removing the AI's version leaves ours alone
-    assert_not File.exist?(file('ai/repo.git'))
-    assert_path_exists "#{clone}/objects/pack/p"
+    assert_path_exists "#{clone}/objects/pack/p" # Removing the AI's version leaves ours alone
 
     FileUtils.stub(:cp_lr, ->(*) { raise Errno::EXDEV }) do
-      assert_raises(BrokenLinks::Ai::Error) { ai.suggest({}, clone: clone) }
+      assert_raises(BrokenLinks::Ai::Error) { ask_ai('true', clones: [clone]) }
     end
   end
 

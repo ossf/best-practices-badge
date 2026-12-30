@@ -19,12 +19,15 @@ class BrokenLinksFinderTest < ActiveSupport::TestCase
   # @param paths [Array<String>] files in the default branch
   # @param renamed [Hash{String=>String}] old path => its path now
   # @param removed [Hash{String=>BrokenLinks::Commit}]
-  def fake_github(paths: [], renamed: {}, removed: {})
+  # @param links [Array<String>] what each of those commits added
+  # @param never [Array<String>] paths that were never there
+  def fake_github(paths: [], renamed: {}, removed: {}, links: [], never: [])
     BrokenLinks::Github.new(Rails.root.join('tmp/no-such-clones').to_s).tap do |github|
       github.define_singleton_method(:paths) { |_name| paths.index_with { |path| path.include?('.') ? 'blob' : 'tree' } }
       github.define_singleton_method(:renamed_path) { |_name, path| renamed[path] }
       github.define_singleton_method(:removed_by) { |_name, path| removed[path] }
-      github.define_singleton_method(:clone) { |name| "clone of #{name}" }
+      github.define_singleton_method(:added_links) { |_name, _commit| links }
+      github.define_singleton_method(:never_there?) { |_name, path| never.include?(path) }
       github.define_singleton_method(:git) { |*| "main\n" }
     end
   end
@@ -34,11 +37,11 @@ class BrokenLinksFinderTest < ActiveSupport::TestCase
   end
 
   # @param works [Hash{String=>String}] working URL => where it leads
-  def finder(works, github: {}, homepage: 'https://tool.example.org/', ask_ai: nil)
+  def finder(works, github: {}, homepage: 'https://tool.example.org/')
     checker = Hash.new { |_hash, url| answer(status: :fail, final_url: url, not_there: true) }
     works.reverse_merge(REPO => REPO).each { |url, final| checker[url] = answer(status: :ok, final_url: final, not_there: false) }
     project = BrokenLinks::ProjectData.new('repo_url' => REPO, 'homepage_url' => homepage)
-    BrokenLinks::Finder.new(project, checker: checker, github: fake_github(**github), ask_ai: ask_ai)
+    BrokenLinks::Finder.new(project, checker: checker, github: fake_github(**github))
   end
 
   def same(*urls)
@@ -86,24 +89,51 @@ class BrokenLinksFinderTest < ActiveSupport::TestCase
     assert_nil finder(works, github: github).find("#{REPO}/isues")
   end
 
-  test 'we tell the AI about the commit that removed a file' do
-    files = [['D', 'a.md'], ['M', 'b.toml'], ['R100', 'c', 'd']]
-    commit = BrokenLinks::Commit.new(id: 'abc', date: '2026-01-02', message: 'Move a to b', files: files)
-    asked = []
-    ask = ->(url, &help) { (asked << [url, *help.call]) && nil }
-    urls = ["#{REPO}/blob/main/a.md", "#{REPO}/blob/main/never.md", "#{REPO}/isues", 'https://docs.example.net/x', 'https://github.com/gone/x']
-    urls.each { |url| finder({}, github: { removed: { 'a.md' => commit } }, ask_ai: ask).find(url) }
-    cloned = { 'Cloned repository' => REPO }
-    removed = {
-      'Commit that removed it' => 'abc (2026-01-02): Move a to b', 'Other files that commit changed' => 'M b.toml; R c to d'
-    }
-    expected = [cloned.merge(removed), cloned, cloned, cloned, cloned]
-    assert_equal urls.zip(expected, ['clone of our/tool'] * 5), asked
+  def commit(**)
+    BrokenLinks::Commit.new(id: 'abc', date: '2026-01-02', message: 'Move a to b', files: [], **)
+  end
 
-    # The project has no repository we can clone
-    asked.clear
-    finder({ REPO => nil }, ask_ai: ask).find(urls.last)
-    assert_equal [[urls.last, {}, nil]], asked
+  test 'what we tell the AI about a removed file' do
+    removed = { 'a-page.md' => commit(files: [['D', 'a-page.md'], ['M', 'b.toml'], ['R100', 'c', 'd']]) }
+    works = { 'https://github.com/old/name' => REPO }
+    paths = %w[new/A_Page_2.md b.toml page]
+    finder = finder(works,
+                    github: { paths: paths, removed: removed, links: %w[https://x.org/ https://y.org/], never: %w[never.md] })
+    clues = finder.clues('https://github.com/old/name/blob/main/a-page.md')
+    assert_equal 'our/tool', clues.name
+    expected = {
+      'git' => 'removed by commit abc (2026-01-02): Move a to b', 'that commit also changed' => 'M b.toml; R c to d',
+      'that commit added links to' => 'https://x.org/ https://y.org/',
+      'files there now with similar names' => 'new/A_Page_2.md; page'
+    }
+    assert_equal expected, clues.notes
+    assert_match(/never in .* Answer NONE unless/, finder.clues("#{REPO}/blob/main/never.md").notes['git'])
+    assert_empty finder.clues("#{REPO}/blob/main/zz.md").notes # We couldn't tell, and the name says nothing
+
+    # Links that aren't to a file in a repository
+    assert_equal ['our/tool', {}], [finder.clues("#{REPO}/isues").name, finder.clues("#{REPO}/isues").notes]
+    ['https://docs.example.net/x', 'https://github.com/gone/x/blob/main/a-page.md'].each do |url|
+      assert_equal [nil, {}, []], [finder.clues(url).name, finder.clues(url).notes, finder.clues(url).links]
+    end
+    assert_equal 'our/tool', finder.project_repo_name
+    assert_nil finder({ REPO => nil }).project_repo_name
+  end
+
+  test 'too many similar names are no help' do
+    paths = Array.new(11) { |n| "#{n}/tests" }
+    assert_empty finder({}, github: { paths: paths }).clues("#{REPO}/tree/main/a/tests").notes
+  end
+
+  test 'we accept a site that the removing commit points to, but no more' do
+    old = "#{REPO}/blob/main/a.md"
+    links = %w[https://github.com/apache/airflow/releases https://airflow.example.com/docs/x https://web.archive.org/web/x]
+    ok = %w[https://github.com/apache/airflow/tree/main/y https://airflow.example.com/y]
+    refused = %w[https://github.com/apache/other/tree/main/y https://www2.example.com/y https://web.archive.org/web/y]
+    finder = finder(same(*ok, *refused), github: { removed: { 'a.md' => commit }, links: links })
+    ok.each { |url| assert_nil finder.problem(url, old), url }
+    refused.each { |url| assert_equal "it isn't on a site we accept", finder.problem(url, old), url }
+    ok.each { |url| assert_equal "it isn't on a site we accept", finder.problem(url, "#{REPO}/blob/main/b.md"), url }
+    assert_equal "it isn't a specific page", finder.problem('https://airflow.example.com/', old)
   end
 
   test 'common changes to a site' do
@@ -135,15 +165,9 @@ class BrokenLinksFinderTest < ActiveSupport::TestCase
       'https://web.archive.org/web/2020/https://docs.example.net/x', 'https://tool.example.org/', 'https://tool.example.org',
       REPO, "#{REPO}/", 'https://docs.example.net/y(z)', 'https://docs.example.net:x/y', 'https://', old
     ]
-    works = same(*ok, *refused)
-    (ok.product([true]) + refused.product([false])).each do |new, accepted|
-      found = finder(works, ask_ai: ->(*) { new }).find(old)
-      accepted ? assert_equal([new, 'found by AI', false], found&.deconstruct_keys(nil)&.values) : assert_nil(found, new)
-    end
-    assert_nil finder({}, ask_ai: ->(*) { ok.first }).find(old)
-    assert_nil finder(works, ask_ai: ->(*) {}).find(old)
-    redirected = { ok.first => 'https://evil.example.com/y' }
-    assert_nil finder(redirected, ask_ai: ->(*) { ok.first }).find(old)
+    finder = finder(same(*ok, *refused))
+    ok.each { |new| assert_nil finder.problem(new, old), new }
+    refused.each { |new| assert_not_nil finder.problem(new, old), new }
   end
 
   test 'what sites are the project\'s' do
@@ -187,9 +211,7 @@ class BrokenLinksFinderTest < ActiveSupport::TestCase
       'https://tool.example.org/gone' => "we can't confirm that it works",
       'https://docs.example.net/y' => "it redirects to a site we don't accept"
     }.each do |new, why|
-      finder = finder(works, ask_ai: ->(_url) { new })
-      assert_nil finder.find('https://docs.example.net/x')
-      assert_equal [new, why], finder.refused
+      assert_equal why, finder(works).problem(new, 'https://docs.example.net/x')
     end
   end
 

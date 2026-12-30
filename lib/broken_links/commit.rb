@@ -16,12 +16,12 @@ module BrokenLinks
     NEW_PURPOSE = /(?:\A|[_.-])(?:tests?|examples?|templates?|old|deprecated|legacy|archived?)(?:[_.-]|\z)/i
 
     # What to tell an AI that's looking for a file this commit removed
-    # @return [Hash{String=>String}]
+    # @return [Hash{String=>String}] for a Worksheet
     def facts
       others = files.reject { |status, *_paths| status == 'D' }
       {
-        'Commit that removed it' => "#{id} (#{date}): #{message}",
-        'Other files that commit changed' =>
+        'git' => "removed by commit #{id} (#{date}): #{message}",
+        'that commit also changed' =>
           others.map { |status, *paths| "#{status.first} #{paths.join(' to ')}" }.join('; ')
       }
     end

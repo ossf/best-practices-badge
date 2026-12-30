@@ -19,34 +19,62 @@ module BrokenLinks
 
     MISSING_PAGE = 'no-such-page-fd3b1c'
 
-    # @return [Array(String, String), nil] what the AI suggested, and why we
-    #   refused it
-    attr_reader :refused
-
     # @param project [ProjectData]
     # @param checker [Checker]
     # @param github [Github]
-    # @param ask_ai [#call, nil] given a URL, returns an AI's suggestion. Its
-    #   block returns facts about the URL (a Hash) and the directory of a Git
-    #   clone (or nil); that can be slow, so call it only if you need it.
-    def initialize(project, checker:, github:, ask_ai: nil)
+    def initialize(project, checker:, github:)
       @project = project
       @checker = checker
       @github = github
       @moved_path = MovedPath.new(github)
-      @ask_ai = ask_ai
       @scope = Scope.new(project[:repo_url], project[:homepage_url], cited: project.link_locations.keys)
+      @clues = {}
     end
 
+    # Use our rules.
     # @param url [String] the broken URL, normalized (so it has no fragment)
     # @return [Replacement, nil]
     def find(url)
       match = GITHUB_URL.match(url)
-      found = match ? github_replacement(url, match) : site_replacement(url)
-      found || ai_replacement(url)
+      match ? github_replacement(url, match) : site_replacement(url)
+    end
+
+    # Should we refuse the AI's suggestion? We don't trust it.
+    # @param new_url [String]
+    # @param url [String] the broken URL
+    # @return [String, nil] why we refuse it, nil if we don't
+    def problem(new_url, url)
+      return "it isn't on a site we accept" if outside?(new_url, url)
+      return "it isn't a specific page" unless specific?(new_url)
+      return "we can't confirm that it works" unless works?(new_url, url)
+
+      "it redirects to a site we don't accept" if outside?(@checker[new_url].final_url, url)
+    end
+
+    # @param url [String] a broken URL
+    # @return [Clues]
+    def clues(url)
+      @clues[url] ||=
+        begin
+          match = GITHUB_URL.match(url)
+          name = current_name(match[:name]) if match
+          _kind, path = Github.file(match[:rest]) if name
+          Clues.new(@github, name, path)
+        end
+    end
+
+    # @return [String, nil] OWNER/REPO, nil if it isn't on GitHub now
+    def project_repo_name
+      match = GITHUB_URL.match(@project[:repo_url].to_s)
+      current_name(match[:name]) if match
     end
 
     private
+
+    def outside?(new_url, url)
+      # Getting the pointers can be slow, so do it only if they matter.
+      @scope.exclude?(new_url, url) && @scope.exclude?(new_url, url, clues(url).links)
+    end
 
     # Does the new URL work, and can we believe that it does?
     def works?(new_url, old_url)
@@ -99,26 +127,6 @@ module BrokenLinks
       GITHUB_URL.match(answer.final_url)&.[](:name) if answer.status == :ok
     end
 
-    # Help an AI with what Git says. We give it a clone of the broken
-    # link's repository or, if that isn't one, of the project's, since that
-    # may have the source of the project's website.
-    # @return [Array(Hash{String=>String}, String)] facts, and the clone's directory
-    def ai_help(url)
-      match = GITHUB_URL.match(url)
-      name = current_name(match[:name]) if match
-      _kind, path = Github.file(match[:rest]) if name
-      name ||= project_repo_name
-      clone = @github.clone(name) if name
-      facts = clone ? { 'Cloned repository' => "https://github.com/#{name}" } : {}
-      commit = @github.removed_by(name, path) if path
-      [facts.merge(commit ? commit.facts : {}), clone]
-    end
-
-    def project_repo_name
-      match = GITHUB_URL.match(@project[:repo_url].to_s)
-      current_name(match[:name]) if match
-    end
-
     # The same page, after a common kind of change to a site
     def site_replacement(url)
       variants = [
@@ -131,26 +139,6 @@ module BrokenLinks
         return found if found && @scope.include?(@checker[new_url].final_url, url)
       end
       nil
-    end
-
-    def ai_replacement(url)
-      new_url = @ask_ai&.call(url) { ai_help(url) }
-      return unless new_url
-
-      problem = ai_problem(new_url, url)
-      return Replacement.new(url: new_url, reason: 'found by AI', same_page: false) unless problem
-
-      @refused = [new_url, problem]
-      nil
-    end
-
-    # @return [String, nil] why we refuse the AI's suggestion, nil if we don't
-    def ai_problem(new_url, url)
-      return "it isn't on a site we accept" if @scope.exclude?(new_url, url)
-      return "it isn't a specific page" unless specific?(new_url)
-      return "we can't confirm that it works" unless works?(new_url, url)
-
-      "it redirects to a site we don't accept" if @scope.exclude?(@checker[new_url].final_url, url)
     end
 
     # A home page isn't evidence of anything in particular.
