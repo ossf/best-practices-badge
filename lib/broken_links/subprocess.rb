@@ -44,7 +44,6 @@ module BrokenLinks
       end
       confirm_ended(started)
     end
-    private_class_method :stop
 
     # A process that got our signal may need a moment to end.
     def self.confirm_ended(pids)

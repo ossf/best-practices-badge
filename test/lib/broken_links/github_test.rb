@@ -22,7 +22,15 @@ class BrokenLinksGithubTest < ActiveSupport::TestCase
     git('config', 'uploadpack.allowAnySHA1InWant', 'true')
   end
 
-  teardown { FileUtils.rm_rf(@directory) }
+  teardown do
+    @worker&.stop
+    FileUtils.rm_rf(@directory)
+  end
+
+  # The real one, but not in a compartment
+  def worker
+    @worker ||= BrokenLinks::Worker.new("#{@directory}/worker", ram: "#{@directory}/ram")
+  end
 
   def git(*)
     identity = ['-c', 'user.name=Test', '-c', 'user.email=test@example.org', '-c', 'commit.gpgSign=false']
@@ -41,7 +49,7 @@ class BrokenLinksGithubTest < ActiveSupport::TestCase
   end
 
   def github(**)
-    BrokenLinks::Github.new("#{@directory}/clones", base: "file://#{@directory}/", **)
+    BrokenLinks::Github.new(worker, base: "file://#{@directory}/", **)
   end
 
   def text(name)
@@ -80,7 +88,7 @@ class BrokenLinksGithubTest < ActiveSupport::TestCase
     # The default branch is a version, so don't name it.
     assert_equal 'https://github.com/our/tool/blob/HEAD/docs/a%20b', github.file_url(NAME, 'blob', 'docs/a b')
     github.clear
-    assert_not Dir.exist?("#{@directory}/clones")
+    assert_empty Dir.glob("#{@directory}/{ram,worker}/clones")
   end
 
   test 'finds the links that a commit added, and paths that were never there' do
@@ -107,14 +115,14 @@ class BrokenLinksGithubTest < ActiveSupport::TestCase
     assert_nil github.last_text(NAME, removed, 'b.md')
     settings =
       %w[gc.auto maintenance.auto core.fsync diff.renames].map do |name|
-        `git --git-dir=#{github.clone(NAME)} config --local #{name}`.chomp
+        `git --git-dir=#{github.shared_clone(NAME)} config --local #{name}`.chomp
       end
     assert_equal %w[0 false none false], settings
   end
 
   test 'a small hostile repository cannot use up our memory' do
     commit('Start', 'big' => "https://example.org/ x\n" * 200_000)
-    run = -> { BrokenLinks::GitCommand.run('-C', @source, 'show', 'HEAD', protocol: 'file', timeout: 60) }
+    run = -> { BrokenLinks::GitCommand.run(worker, '-C', @source, 'show', 'HEAD', protocol: 'file', timeout: 60) }
     assert_operator run.call.size, :>, 4_000_000
     stub_const(BrokenLinks::GitCommand, :MAX_OUTPUT_BYTES, 1_000_000) do
       _out, errors = capture_io { assert_nil run.call }
@@ -126,7 +134,7 @@ class BrokenLinksGithubTest < ActiveSupport::TestCase
     commit('Start', 'big' => Random.new(1).bytes(150_000).unpack1('H*'))
     git('config', 'uploadpack.allowFilter', 'false')
     stub_const(BrokenLinks::Clones, :MAX_DISK_BYTES, 50_000) do
-      _out, errors = capture_io { assert_nil github.clone(NAME) }
+      _out, errors = capture_io { BrokenLinks::Ram.stub(:room?, false) { assert_nil github.clone(NAME) } }
       assert_includes errors, 'our/tool is too big'
     end
   end
@@ -136,7 +144,7 @@ class BrokenLinksGithubTest < ActiveSupport::TestCase
     File.write("#{@directory}/config", "[alias]\n  hello = !echo hello\n[log]\n  showSignature = true\n")
     old = ENV.fetch('GIT_CONFIG_GLOBAL', nil)
     ENV['GIT_CONFIG_GLOBAL'] = "#{@directory}/config"
-    _out, errors = capture_io { assert_nil BrokenLinks::GitCommand.run('hello', protocol: 'file', timeout: 60) }
+    _out, errors = capture_io { assert_nil BrokenLinks::GitCommand.run(worker, 'hello', protocol: 'file', timeout: 60) }
     assert_match(/'hello' is not a git command/, errors)
   ensure
     ENV['GIT_CONFIG_GLOBAL'] = old
@@ -157,13 +165,12 @@ class BrokenLinksGithubTest < ActiveSupport::TestCase
   test 'puts clones in RAM, unless they are huge or there is no room' do
     commit('Start', 'a.md' => 'A', 'big' => Random.new(1).bytes(150_000).unpack1('H*'))
     git('config', 'uploadpack.allowFilter', 'false') # So a clone has contents, and is big
-    ram = "#{@directory}/ram"
     where =
       lambda do |room, max|
         BrokenLinks::Ram.stub(:room?, room) do
           stub_const(BrokenLinks::Ram, :MAX_FILE_BYTES, max) do
-            github = github(ram: ram)
-            directory = github.clone(NAME)
+            github = github()
+            directory = github.shared_clone(NAME)
             assert_equal %w[a.md big], github.paths(NAME).keys
             github.clear
             assert_not Dir.exist?(directory)
@@ -171,13 +178,13 @@ class BrokenLinksGithubTest < ActiveSupport::TestCase
           end
         end
       end
-    assert_equal 'ram', where.call(true, 10_000_000)
-    assert_equal 'clones', where.call(false, 10_000_000)
-    _out, errors = capture_io { assert_equal 'clones', where.call(true, 100_000) }
+    assert_equal 'ram/clones', where.call(true, 10_000_000)
+    assert_equal 'worker/clones', where.call(false, 10_000_000)
+    _out, errors = capture_io { assert_equal 'worker/clones', where.call(true, 100_000) }
     assert_includes errors, 'our/tool is too big for RAM'
 
     # If it isn't there, we don't try again
-    _out, errors = capture_io { BrokenLinks::Ram.stub(:room?, true) { assert_nil github(ram: ram).clone('our/missing') } }
+    _out, errors = capture_io { BrokenLinks::Ram.stub(:room?, true) { assert_nil github.clone('our/missing') } }
     assert_equal 1, errors.lines.size
   end
 

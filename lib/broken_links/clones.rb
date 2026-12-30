@@ -5,47 +5,46 @@
 # SPDX-License-Identifier: MIT
 
 module BrokenLinks
-  # Our temporary clones of GitHub repositories.
+  # Our temporary clones of GitHub repositories. Our worker makes them, and
+  # its name for a clone's directory can differ from ours; see Worker#outside.
   class Clones
     # On disk, don't let a hostile (or enormous) repository use more than this
     MAX_DISK_BYTES = 5.gigabytes
 
-    # @param directory [String] where to put clones; we delete it
-    # @param ram [String, nil] where to put them if they aren't huge. We
-    #   delete it too. Others mustn't be able to write to its parent.
+    # @param worker [Worker]
     # @param base [String] what goes before OWNER/REPO in a clone's URL
     # @param timeout [Numeric] seconds to allow for each Git command
-    def initialize(directory, ram: nil, base: 'https://github.com/', timeout: 120)
-      @directory = directory
-      @ram = ram
+    def initialize(worker, base: 'https://github.com/', timeout: 120)
+      @worker = worker
       @base = base
       @timeout = timeout
-      clear
+      @clones = {}
     end
 
     # Delete them all.
     def clear
-      FileUtils.rm_rf([@directory, @ram].compact)
+      @worker.clear
       @clones = {}
     end
 
     # Clone a repository, if we haven't yet.
     # @param name [String] OWNER/REPO
-    # @return [String, nil] the clone's directory, nil if we couldn't
+    # @return [String, nil] what the worker calls the clone's directory, nil
+    #   if we couldn't
     def directory(name)
       @clones.fetch(name) { @clones[name] = make_clone(name) }
     end
 
     # @return [String, nil] a Git command's output, nil if it failed
     def run(*, **)
-      GitCommand.run(*, protocol: @base[/\A\w+/], timeout: @timeout, **)
+      GitCommand.run(@worker, *, protocol: @base[/\A\w+/], timeout: @timeout, **)
     end
 
     private
 
     # @return [String, nil] see directory
     def clone_on_disk(name)
-      clone_in(@directory, name, max_file_bytes: MAX_DISK_BYTES)
+      clone_in(Worker::CLONES, name, max_file_bytes: MAX_DISK_BYTES)
     rescue GitCommand::TooBig
       warn "#{name} is too big, so we'll do without it"
     end
@@ -53,10 +52,10 @@ module BrokenLinks
     # Use RAM if we can. We learn that a repository is huge only by trying.
     # @return [String, nil] see directory
     def make_clone(name)
-      return clone_on_disk(name) unless @ram && Ram.room?
+      return clone_on_disk(name) unless @worker.ram_clones && Ram.room?
 
       begin
-        clone_in(@ram, name, max_file_bytes: Ram::MAX_FILE_BYTES)
+        clone_in(@worker.ram_clones, name, max_file_bytes: Ram::MAX_FILE_BYTES)
       rescue GitCommand::TooBig
         warn "#{name} is too big for RAM, so we'll put it on disk"
         clone_on_disk(name)
@@ -65,7 +64,6 @@ module BrokenLinks
 
     def clone_in(parent, name, **)
       directory = File.join(parent, name.tr('/', '_'))
-      FileUtils.mkdir_p(parent)
       done =
         run('clone', '--quiet', '--bare', '--filter=blob:none', '--single-branch', '--no-tags', *GitCommand::CLONE_CONFIGURATION,
             "#{@base}#{name}", directory, **)

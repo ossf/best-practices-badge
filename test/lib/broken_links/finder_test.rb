@@ -22,7 +22,7 @@ class BrokenLinksFinderTest < ActiveSupport::TestCase
   # @param links [Array<String>] what each of those commits added
   # @param never [Array<String>] paths that were never there
   def fake_github(paths: [], renamed: {}, removed: {}, links: [], never: [])
-    BrokenLinks::Github.new(Rails.root.join('tmp/no-such-clones').to_s).tap do |github|
+    BrokenLinks::Github.new(BrokenLinks::Worker.new('tmp/no-such-worker')).tap do |github|
       github.define_singleton_method(:paths) { |_name| paths.index_with { |path| path.include?('.') ? 'blob' : 'tree' } }
       github.define_singleton_method(:renamed_path) { |_name, path| renamed[path] }
       github.define_singleton_method(:removed_by) { |_name, path| removed[path] }

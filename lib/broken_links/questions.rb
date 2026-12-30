@@ -60,7 +60,7 @@ module BrokenLinks
 
     # @return [Hash{String=>String}] OWNER/REPO => directory
     def clones(names)
-      names.compact.uniq.first(MAX_CLONES).index_with { |name| @github.clone(name) }.compact
+      names.compact.uniq.first(MAX_CLONES).index_with { |name| @github.shared_clone(name) }.compact
     end
 
     # @param clones [Hash{String=>String}] see clones

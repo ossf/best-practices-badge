@@ -85,7 +85,21 @@ checked, so the next run tries it again.
 * `git` and `timeout` (from GNU coreutils). You don't need a GitHub account.
 * To make changes: the `heroku` command, logged in, and a deployed version of
   this app that has the `replace_links` rake task.
-* To use AI: `compart` and `pi`, set up as described below.
+* `compart`, set up as described below. (With `--no-compartment` you don't need it, but
+  then hostile data is handled as you; see
+  [Protecting your computer](#protecting-your-computer).)
+* To use AI: `pi`, and an AI workspace, also described below.
+
+## Setting up the worker's workspace
+
+We run Git, and parse web pages, in a compartment in `,broken-links/worker`. `compart`
+asks you to confirm a new workspace, and the script can't answer for you, so do this
+once:
+
+```sh
+mkdir -p ,broken-links/worker
+(cd ,broken-links/worker && compart sh true)
+```
 
 ## Setting up the AI's workspace
 
@@ -139,10 +153,8 @@ one that can only read public data.
    use what it had finished. We remember answers for 30 days. If it found where a
    page went, we also use that for other projects that cite the same page, if we'd
    accept it for them.
-   The AI's version of our clones uses hard links, so we don't write
-   their objects twice. We copy only their small files (e.g., `config`), so the AI
-   can't make our Git commands do something else. If a clone is on disk (see
-   below), the AI's workspace must be on the same filesystem as `,broken-links/`.
+   The AI gets its own copy of each clone, so it can't change ours. We don't share a
+   clone that's over 500 MB.
 5. It checks every new URL. It must work now, and not merely redirect to a
    front page. If the site claims that every page exists, we don't believe it.
    The AI's answer must also be a specific page on a site we accept:
@@ -193,8 +205,16 @@ We never ask the AI about a home page.
 This script runs on your computer, as you, and what it reads may be hostile: projects'
 text, web pages, Git repositories, and what the AI says after reading those. So:
 
+* Git, and the parser for web pages, run in a compartment. They're large C programs that
+  read whatever a stranger's server sends, so they're the biggest risk. We start one
+  worker there, when we first need it, and send it requests. If it were hijacked, it could
+  give us wrong answers, but it couldn't change your files or use your Heroku login,
+  though it could read a few settings files, such as `~/.bashrc`.
 * The AI runs in its own compartment. It sees only its workspace and its RAM, and we
-  check every answer (see step 5). It can't change our files or our Git clones.
+  check every answer (see step 5). It can't change our files, or the clones that we check
+  its answers with.
+* When we copy a clone for the AI, we never follow a symbolic link, so a hijacked worker
+  can't use one to give your files to the AI.
 * We never check out a repository's files, or run anything in it. Git ignores your own
   configuration, uses no passwords, and connects only by HTTPS.
 * We limit time, how much we read from Git (100 MB) and from a web page (1 MB), and the
@@ -207,25 +227,26 @@ text, web pages, Git repositories, and what the AI says after reading those. So:
 * Only `--apply` and `--apply-file` change the site. It checks each change itself, and
   accepts only a simple `http` or `https` URL.
 
-This lowers the risk, but doesn't remove it: Git, and the libraries that parse web pages,
-could have vulnerabilities, so keep them updated. The script itself can't run in a
-compartment, because it starts the AI's, and needs your Heroku login to change the site.
+This lowers the risk, but doesn't remove it. The rest of the script runs as you, because
+it starts the compartments, and needs your Heroku login to change the site. It still gets
+web pages and handles projects' text, but that's mostly in Ruby, which is much less prone to
+memory-safety bugs than C. So keep Ruby and our gems updated.
 
 ## Temporary files are in RAM
 
 To avoid wearing out your storage, we put clones, and the AI's files for each
 request, in `/dev/shm` (RAM) if we can:
 
-* Our clones are in a private directory, `/dev/shm/broken-links-RANDOM`. The AI
-  can't see it.
-* The AI's files are in its compartment's `/dev/shm`. Outside the compartment
-  that's another directory, which `compart path /dev/shm` names if you run it in the
-  AI's workspace.
+* Our clones are in the worker's compartment's `/dev/shm`, in `clones`.
+* The AI's files are in its own compartment's `/dev/shm`.
 
-We put a clone in `,broken-links/SITE/clones` instead if its main file would be over
+Outside a compartment, its `/dev/shm` is another directory, which `compart path /dev/shm`
+names if you run it in that workspace.
+
+We put a clone in `,broken-links/worker/clones` instead if its main file would be over
 400 MB, or if there isn't enough RAM. We learn that a repository is that big only
 by trying, so we download some of it twice. If `compart` can't tell us where its
-`/dev/shm` is, or its policy sets `ephemeral` to `yes`, all of this is on disk.
+`/dev/shm` is, or its policy sets `ephemeral` to `yes`, that one's files are on disk.
 
 We delete these files as we go, even if you press Control-C. If something kills the script
 outright (e.g., `kill -9`), they use RAM until you delete them or reboot.

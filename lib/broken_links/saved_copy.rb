@@ -7,7 +7,7 @@
 module BrokenLinks
   # Compare a proposed page with the Internet Archive's copy of the old one,
   # to notice pages that merely sound right. We never link to those copies.
-  module SavedCopy
+  class SavedCopy
     # Refuse a page if it shares less than this with the old one. In 8 real
     # cases from December 2026 that we could compare and judged by hand, the
     # right page shared 81% to 95% in 5, and the wrong page 3% to 5% in 2, so
@@ -28,26 +28,36 @@ module BrokenLinks
     AVAILABLE = 'https://archive.org/wayback/available?url='
     TIME = %r{\Ahttps?://web\.archive\.org/web/\d+(?=/)}
     WORD = /[[:alnum:]]+/
-    NOT_CONTENT = 'script, style, nav, header, footer'
+    SECONDS = 30 # to parse a page
+
+    # @param worker [Worker] what parses pages
+    # @param evidence [Evidence, nil] what gets pages; it limits size and
+    #   time, and refuses private addresses. By default, use a new one each
+    #   time, since it remembers every page.
+    def initialize(worker, evidence: nil)
+      @worker = worker
+      @evidence = evidence
+    end
 
     # GitHub's pages are mostly not their files' text, and Git tells us more
     # about those, so we don't compare them.
-    # @param evidence [Evidence] what gets pages; it limits size and time,
-    #   and refuses private addresses
     # @return [Float, nil] how much of the shorter page's text is in the
     #   other one, from 0 to 1; nil if we can't tell
-    def self.shared_text(old_url, new_url, evidence: Evidence.new(nil))
+    def shared_text(old_url, new_url)
       return if Finder::GITHUB_URL.match?(old_url)
 
+      evidence = @evidence || Evidence.new(nil)
       copy = copy_url(evidence.get_body("#{AVAILABLE}#{CGI.escape(old_url)}"))
       old = phrases(evidence.get_body(copy)) if copy
       new = phrases(evidence.get_body(new_url)) if old
       (old & new).size.fdiv([old.size, new.size].min) if new
     end
 
+    private
+
     # @param json [String, nil] the Internet Archive's answer
     # @return [String, nil] where its newest copy is, as the site sent it
-    def self.copy_url(json)
+    def copy_url(json)
       copy = JSON.parse(json.to_s).dig('archived_snapshots', 'closest')
       return unless copy && copy['status'] == '200' && TIME.match?(copy['url'])
 
@@ -56,19 +66,16 @@ module BrokenLinks
     rescue JSON::ParserError
       nil
     end
-    private_class_method :copy_url
 
     # @param html [String, nil]
     # @return [Set<Array<String>>, nil] every PHRASE words in a row, nil if
     #   there's too little text
-    def self.phrases(html)
-      page = Nokogiri::HTML(html.to_s.dup.force_encoding(Encoding::UTF_8).scrub)
-      page.css(NOT_CONTENT).remove
-      # Keep words apart that only tags separate
-      text = (page.at_css('main, article') || page).xpath('.//text()').map(&:text).join(' ')
-      words = text.downcase.scan(WORD)
+    def phrases(html)
+      return if html.blank?
+
+      page = html.dup.force_encoding(Encoding::UTF_8).scrub
+      words = @worker.ask({ do: 'text', html: page }, SECONDS)['text'].to_s.downcase.scan(WORD)
       words.each_cons(PHRASE).to_set if words.size >= MIN_WORDS
     end
-    private_class_method :phrases
   end
 end

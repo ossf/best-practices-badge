@@ -24,10 +24,10 @@ module BrokenLinks
       proposals:,
       refused:,
       github:,
+      saved_copy:,
       ai: nil,
       apply: false,
       checker: Checker.new,
-      saved_copy: SavedCopy,
       out: $stdout
     )
       @site = site
@@ -78,7 +78,7 @@ module BrokenLinks
     # the disk), do stop.
     def attempt(project)
       make(changes(project, Finder.new(project, checker: @checker, github: @github)))
-    rescue Site::Error, Ai::Error, SystemCallError
+    rescue Site::Error, Ai::Error, Worker::Error, SystemCallError
       raise
     rescue StandardError => e
       @counts[:errors] += 1

@@ -16,7 +16,7 @@
 
 require 'optparse'
 
-options = { site: 'staging', limit: 5, ai: true, days: 30, timeout: 600 }
+options = { site: 'staging', limit: 5, ai: true, compartment: true, days: 30, timeout: 600 }
 parser =
   OptionParser.new do |o|
     o.banner = "Usage: script/fix_broken_links [OPTION...] [PROJECT_ID...]\n" \
@@ -26,8 +26,13 @@ parser =
     o.on('--apply-file FILE', 'Only make the changes in FILE, from an earlier run') { |file| options[:file] = file }
     o.on('--limit N', Integer, "Do at most N projects (default #{options[:limit]})") { |n| options[:limit] = n }
     o.on('--no-ai', "Don't ask the local AI about links that our rules can't fix") { options[:ai] = false }
+    o.on('--no-compartment', 'Run Git and parse web pages as you, unprotected (the AI still needs compart)') do
+      options[:compartment] = false
+    end
     o.on('--ai-dir DIR', "The AI's workspace (default ,broken-links/ai)") { |dir| options[:ai_dir] = dir }
-    o.on('--ai-timeout SECONDS', Integer, "Time for each project, plus 2 minutes per link (default #{options[:timeout]})") { |n| options[:timeout] = n }
+    o.on('--ai-timeout SECONDS', Integer, "Time for each project, plus 2 minutes per link (default #{options[:timeout]})") do |n|
+      options[:timeout] = n
+    end
     o.on('--days N', Integer, "Don't redo what we did in the last N days (default #{options[:days]})") { |n| options[:days] = n }
     o.on('-h', '--help', 'Show this') do
       puts o
@@ -60,21 +65,18 @@ begin
     ai_directory = options[:ai_dir] || ',broken-links/ai'
     FileUtils.mkdir_p(ai_directory)
     ai_ram = BrokenLinks::Ram.of_compartment(ai_directory)
-    puts "We can't use the RAM of the AI's compartment, so we'll put clones on disk" unless ai_ram
     ai = BrokenLinks::Ai.new(ai_directory, ram: ai_ram, timeout: options[:timeout])
   end
   counts =
-    BrokenLinks::Ram.with_directory do |ram|
-      # We share clones with the AI, so they can be in RAM only if its files are.
-      ram = nil if ai && !ai_ram
+    BrokenLinks::Worker.open(',broken-links/worker', compart: ('compart' if options[:compartment])) do |worker|
       BrokenLinks::Run.new(
         site: site, ai: ai, apply: options[:apply],
         proposals: BrokenLinks::ChangeFile.new(proposals), refused: BrokenLinks::ChangeFile.new(refused),
-        github: BrokenLinks::Github.new("#{directory}/clones", ram: ram && "#{ram}/clones"),
+        github: BrokenLinks::Github.new(worker), saved_copy: BrokenLinks::SavedCopy.new(worker),
         state: BrokenLinks::State.new("#{directory}/state.json", keep_days: options[:days])
       ).call(ids: ids, limit: options[:limit])
     end
-rescue BrokenLinks::Site::Error, BrokenLinks::Ai::Error => e
+rescue BrokenLinks::Site::Error, BrokenLinks::Ai::Error, BrokenLinks::Worker::Error => e
   abort "Stopped: #{e.message}"
 end
 
@@ -85,4 +87,6 @@ puts "Projects: #{counts[:projects]}; broken links: #{counts[:broken]}; replacem
      "not asked because the repository is gone: #{counts[:repository_gone]}"
 puts "Replacements that we refused, for a person to look at: #{refused}"
 puts "Proposed changes: #{proposals}"
-puts "To make them: script/fix_broken_links#{' --production' if site.name == 'production'} --apply-file #{proposals}" unless options[:apply]
+unless options[:apply]
+  puts "To make them: script/fix_broken_links#{' --production' if site.name == 'production'} --apply-file #{proposals}"
+end

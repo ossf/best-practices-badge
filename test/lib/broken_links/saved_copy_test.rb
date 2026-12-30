@@ -22,6 +22,12 @@ class BrokenLinksSavedCopyTest < ActiveSupport::TestCase
     ['https://www.zephyrproject.org/downloads', "#{ZEPHYR}/releases/index.html", 289, 1146, 0.03, false]
   ].freeze
 
+  setup { @worker = BrokenLinks::Worker.new(Rails.root.join("tmp/broken_links_saved_copy_test_#{Process.pid}").to_s) }
+  teardown do
+    @worker.stop
+    FileUtils.rm_rf(Rails.root.glob("tmp/broken_links_saved_copy_test_#{Process.pid}*"))
+  end
+
   # Stands in for the network
   def evidence(pages)
     Object.new.tap { |fake| fake.define_singleton_method(:get_body) { |url| pages[url]&.b&.freeze } }
@@ -38,7 +44,7 @@ class BrokenLinksSavedCopyTest < ActiveSupport::TestCase
       "https://archive.org/wayback/available?url=#{CGI.escape(old)}" => { archived_snapshots: { closest: copy } }.to_json,
       "https://web.archive.org/web/20200102030405id_/#{old}" => old_page, new => new_page
     }
-    BrokenLinks::SavedCopy.shared_text(old, new, evidence: evidence(pages))
+    BrokenLinks::SavedCopy.new(@worker, evidence: evidence(pages)).shared_text(old, new)
   end
 
   test 'known answers' do
@@ -62,7 +68,7 @@ class BrokenLinksSavedCopyTest < ActiveSupport::TestCase
     assert_nil shared('https://github.com/our/tool/wiki', new, text, text)
     [nil, '{}', '<html>'].each do |answer|
       fake = Object.new.tap { |f| f.define_singleton_method(:get_body) { |_url| answer } }
-      assert_nil BrokenLinks::SavedCopy.shared_text(old, new, evidence: fake)
+      assert_nil BrokenLinks::SavedCopy.new(@worker, evidence: fake).shared_text(old, new)
     end
   end
 end

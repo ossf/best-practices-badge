@@ -20,8 +20,7 @@ module BrokenLinks
     MIN_AVAILABLE_BYTES = 3 * MAX_FILE_BYTES
 
     # Run a block with a new private directory in RAM, and then delete it.
-    # Don't let the AI see it: it could change a clone's configuration, which
-    # can make our Git run any command.
+    # We use this only when there's no compartment, which has its own.
     # @yieldparam directory [String, nil] nil if there's no such RAM
     # @return what the block returns
     def self.with_directory(parent: DIRECTORY, &)

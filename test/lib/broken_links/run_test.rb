@@ -52,8 +52,12 @@ class BrokenLinksRunTest < ActiveSupport::TestCase
   setup do
     @directory = Rails.root.join("tmp/broken_links_test_#{Process.pid}").to_s.tap { |d| FileUtils.mkdir_p(d) }
     github_website(nil)
+    @worker = BrokenLinks::Worker.new(file('worker'))
   end
-  teardown { FileUtils.rm_rf(@directory) }
+  teardown do
+    @worker.stop
+    FileUtils.rm_rf(@directory)
+  end
 
   # Set the website that GitHub's API gives for the project's repository
   def github_website(url)
@@ -88,7 +92,7 @@ class BrokenLinksRunTest < ActiveSupport::TestCase
   def run_it(site, today: TODAY, checker: default_checker, call: {}, **)
     out = StringIO.new
     state = BrokenLinks::State.new(file('state.json'), today: today)
-    github = BrokenLinks::Github.new(file('clones'))
+    github = BrokenLinks::Github.new(@worker)
     github.define_singleton_method(:clone) { |name| "clones/#{name.tr('/', '_')}" }
     run =
       BrokenLinks::Run.new(
@@ -156,6 +160,13 @@ class BrokenLinksRunTest < ActiveSupport::TestCase
     assert_equal "#{text}?]0;title??31m?abc??\n", out.string
     assert_equal "x\uFFFD", BrokenLinks::SafeOutput.clean("x\xff".b)
     # Ruby writes to the real streams in other ways, so check them too
+    _, errors =
+      capture_io do
+        Warning.stub(:extend, nil) { BrokenLinks::SafeOutput.install }
+        Object.new.extend(BrokenLinks::SafeOutput::Warnings).warn("m\en")
+      end
+    assert_equal "m?n\n", errors
+
     script = 'BrokenLinks::SafeOutput.install; puts "a\eb", ["c\ed"]; print "e\ef\n"; warn "g\eh", "k\el"; abort "i\ej"'
     file = Rails.root.join('lib/broken_links/safe_output.rb').to_s
     output, _status = Open3.capture2e(RbConfig.ruby, '-r', file, '-e', script)
@@ -450,39 +461,45 @@ class BrokenLinksRunTest < ActiveSupport::TestCase
     assert_not File.exist?(file('ai/late.txt'))
   end
 
-  test 'the AI shares clones, without writing their objects twice or changing our configuration' do
-    clone = file('clone')
-    FileUtils.mkdir_p("#{clone}/objects/pack")
-    File.write("#{clone}/config", 'ours')
-    File.write("#{clone}/objects/pack/p", 'big')
-    script = 'cp $1/clone.git/config seen.txt; echo theirs > $1/clone.git/config; ' \
-             'test $1/clone.git/objects/pack/p -ef ../clone/objects/pack/p'
-    ask_ai(script, clones: [clone]) # It raises an error if the last command fails
-    assert_equal(%w[ours ours], [file('ai/seen.txt'), "#{clone}/config"].map { |name| File.read(name) })
-    assert_path_exists "#{clone}/objects/pack/p" # Removing the AI's version leaves ours alone
-
-    # /proc is always another filesystem
-    assert_raises(BrokenLinks::Ai::Error) { ask_ai('true', clones: ['/proc/self']) }
+  # @return [String] the directory of something like a small clone
+  def fake_clone
+    file('our_tool').tap do |clone|
+      FileUtils.mkdir_p(["#{clone}/objects/pack", "#{clone}/hooks"])
+      File.write("#{clone}/config", 'ours')
+      File.write("#{clone}/objects/pack/p", 'big')
+    end
   end
 
-  test "the AI's files are in its RAM, except clones that are on disk" do
-    skip 'There is no RAM directory' unless File.directory?(BrokenLinks::Ram::DIRECTORY)
-    Dir.mktmpdir('broken-links-test-', BrokenLinks::Ram::DIRECTORY) do |ram|
-      clones = ["#{ram}/quick", file('huge')]
-      clones.each do |clone|
-        FileUtils.mkdir_p("#{clone}/objects")
-        File.write("#{clone}/objects/p", clone)
-      end
-      ai_ram = "#{ram}/ai"
-      FileUtils.mkdir_p(ai_ram)
-      # Outside a compartment, its RAM is somewhere else
-      script = "echo \"$0\" > prompt.txt; job=#{ai_ram}/$1; cat $job/*.git/objects/p >> $job/links.txt; " \
-               'test ! -L $job/quick.git && test -L $job/huge.git && test ! -e $1/links.txt'
-      assert_equal "one\n#{clones.reverse.join}", ask_ai(script, ram: ai_ram, clones: clones)
-      assert_match(%r{The file /dev/shm/job-\h+/links\.txt lists}, File.read(file('ai/prompt.txt')))
-      assert_empty Dir.children(ai_ram)
-      assert_equal ['prompt.txt'], Dir.children(file('ai'))
-      assert_equal(clones, clones.map { |clone| File.read("#{clone}/objects/p") })
+  test "the AI gets copies of clones, in its RAM, and can't change ours" do
+    ai_ram = file('ai-ram')
+    FileUtils.mkdir_p(ai_ram)
+    # Outside a compartment, its RAM is somewhere else
+    script = "echo \"$0\" > prompt.txt; cd #{ai_ram}/$1; ls our_tool.git >> links.txt; " \
+             'cat our_tool.git/objects/pack/p >> links.txt; ' \
+             'echo theirs > our_tool.git/config; echo theirs > our_tool.git/objects/pack/p'
+    assert_equal "one\nconfig\nobjects\nbig", ask_ai(script, ram: ai_ram, clones: [fake_clone])
+    assert_match(%r{The file /dev/shm/job-\h+/links\.txt lists}, File.read(file('ai/prompt.txt')))
+    assert_empty Dir.children(ai_ram)
+    assert_equal(%w[ours big], %w[config objects/pack/p].map { |name| File.read(file("our_tool/#{name}")) })
+  end
+
+  test "a hijacked worker can't use a clone to give our files to the AI" do
+    FileUtils.mkdir_p(file('secrets'))
+    File.write(file('secrets/key'), 'secret')
+    [
+      ->(clone) { FileUtils.ln_sf(file('secrets/key'), "#{clone}/HEAD") },
+      ->(clone) { FileUtils.ln_s(file('secrets'), "#{clone}/objects/more") },
+      ->(clone) { FileUtils.rm_rf(clone) && FileUtils.ln_s(file('secrets'), clone) },
+      ->(clone) { File.mkfifo("#{clone}/objects/pipe") }
+    ].each do |attack|
+      attack.call(fake_clone)
+      Timeout.timeout(10) { assert_raises(BrokenLinks::Worker::Failed) { BrokenLinks::SharedClone.copy(file('our_tool'), file('copy')) } }
+      assert_empty(Dir.glob(file('copy/**/*')).select { |name| File.file?(name) && File.read(name).include?('secret') })
+      FileUtils.rm_rf([file('our_tool'), file('copy')])
+    end
+    stub_const(BrokenLinks::SharedClone, :MAX_BYTES, 5) do
+      assert_not BrokenLinks::SharedClone.small?(fake_clone)
+      assert_raises(BrokenLinks::Worker::Failed) { BrokenLinks::SharedClone.copy(fake_clone, file('copy')) }
     end
   end
 

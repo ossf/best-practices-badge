@@ -34,7 +34,7 @@ module BrokenLinks
     # rubocop:disable-next Metrics/ParameterLists
     def initialize(directory, ram: nil, timeout: 600, link_timeout: 120, stop_seconds: 30, command: %w[compart pi -p])
       @directory = directory
-      @parents = [ram, directory].compact # Where to put its files, best first
+      @parent = ram || directory # Where to put its files
       @prompt_parent = "#{Ram::DIRECTORY}/" if ram
       @timeout = timeout
       @link_timeout = link_timeout
@@ -58,7 +58,7 @@ module BrokenLinks
       run(prompt("#{@prompt_parent}#{job}", seconds), seconds)
       read(job, file).tap { |filled| log "=== Filled in:\n#{filled}" }
     ensure
-      FileUtils.rm_rf(@parents.map { |parent| File.join(parent, job) }) # Its links to clones would keep the space in use
+      FileUtils.rm_rf(File.join(@parent, job)) # Clones can be large
     end
 
     # @param clone [String] its directory
@@ -69,38 +69,20 @@ module BrokenLinks
 
     private
 
+    # A misled AI could change its version of a clone, including its
+    # configuration, which can make Git run any command. So never run Git on
+    # that ourselves.
     # @return [String] the worksheet's file
     def set_up(job, worksheet, clones)
-      directory = File.join(@parents.first, job)
+      directory = File.join(@parent, job)
       FileUtils.mkdir_p(directory)
-      clones.each { |clone| share_clone(clone, job) }
+      clones.each { |clone| SharedClone.copy(clone, File.join(directory, self.class.clone_name(clone))) }
       File.join(directory, WORKSHEET).tap { |file| File.write(file, worksheet) }
-    end
-
-    # The AI can see only its workspace and its RAM, so the clone must be
-    # there. Use hard links for its objects (nearly all of it), so we don't
-    # write them twice. That works only on the clone's own filesystem, so if
-    # the clone is on disk (see Clones) but the job is in RAM, put the AI's
-    # version on disk too, and a symbolic link to it in the job. A
-    # workspace's path is the same inside its compartment.
-    # Copy the rest: a misled AI could change its configuration, which can
-    # make Git run any command, so it mustn't share ours. For the same
-    # reason, never run Git on the AI's version ourselves.
-    def share_clone(clone, job)
-      parent = @parents.find { |directory| File.stat(directory).dev == File.stat(clone).dev }
-      raise Error, "#{@directory} must be on the same filesystem as #{clone}, so we can use hard links" unless parent
-
-      name = self.class.clone_name(clone)
-      shared = File.expand_path(File.join(parent, job, name))
-      FileUtils.mkdir_p(shared)
-      FileUtils.cp_r(Dir.glob("#{clone}/{HEAD,config,packed-refs,refs}"), shared)
-      FileUtils.cp_lr("#{clone}/objects", shared)
-      File.symlink(shared, File.join(@parents.first, job, name)) unless parent == @parents.first
     end
 
     # Don't follow a symbolic link, in case the AI made one to another file.
     def read(job, file)
-      return unless File.file?(file) && File.realpath(file) == File.join(File.realpath(@parents.first), job, WORKSHEET)
+      return unless File.file?(file) && File.realpath(file) == File.join(File.realpath(@parent), job, WORKSHEET)
 
       # With a limit, Ruby gives us bytes, not text (and nil if it's empty).
       String.new(File.read(file, MAX_WORKSHEET_BYTES).to_s, encoding: Encoding::UTF_8).scrub

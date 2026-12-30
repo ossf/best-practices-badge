@@ -37,9 +37,10 @@ module BrokenLinks
       CGI.unescape(path.gsub('+', '%2B'))
     end
 
-    # @param directory [String] see Clones, as for the other parameters
-    def initialize(directory, **)
-      @clones = Clones.new(directory, **)
+    # @param worker [Worker] see Clones, as for the other parameters
+    def initialize(worker, **)
+      @worker = worker
+      @clones = Clones.new(worker, **)
       clear
     end
 
@@ -53,9 +54,16 @@ module BrokenLinks
 
     # Clone a repository, if we haven't yet.
     # @param name [String] OWNER/REPO
-    # @return [String, nil] the clone's directory, nil if we couldn't
+    # @return [String, nil] what our worker calls the clone's directory, nil
+    #   if we couldn't
     def clone(name)
       @clones.directory(name)
+    end
+
+    # @return [String, nil] a clone's directory, if we can share it with the AI
+    def shared_clone(name)
+      directory = clone(name)&.then { |inside| @worker.outside(inside) }
+      directory if directory && SharedClone.small?(directory)
     end
 
     # @param name [String] OWNER/REPO
