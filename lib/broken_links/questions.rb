@@ -28,7 +28,7 @@ module BrokenLinks
     #   our rules fixed
     # @return [Hash{String=>Worksheet::Answer}] broken URL => answer
     def answers(project, finder, urls, found)
-      answers = urls.index_with { |url| @state.answer(project['id'], url) }.compact
+      answers = urls.index_with { |url| earlier_answer(project, finder, url) }.compact
       (urls - answers.keys).each_slice(MAX_LINKS) do |some|
         known = found.merge(answers.transform_values(&:url).compact)
         new_answers = ask(project, finder, some, known)
@@ -40,6 +40,15 @@ module BrokenLinks
     end
 
     private
+
+    # Use an answer for another project only if we'd accept it for this one.
+    def earlier_answer(project, finder, url)
+      answer = @state.answer(project['id'], url)
+      return answer if answer
+
+      answer = @state.answer(State::ANY_PROJECT, url)
+      answer if answer && finder.problem(answer.url, url).nil?
+    end
 
     # @param known [Hash{String=>String}] broken URL => new one, so far
     def ask(project, finder, urls, known)

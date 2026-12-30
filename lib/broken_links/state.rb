@@ -9,6 +9,7 @@ module BrokenLinks
   # where the last one stopped, and doesn't repeat slow questions to the AI.
   class State
     KEYS = %w[checked answers].freeze
+    ANY_PROJECT = 'any'
 
     # @param file [String] its pathname; it needn't exist yet
     # @param today [Date]
@@ -40,8 +41,13 @@ module BrokenLinks
       Worksheet::Answer.new(url: saved['url'], why: saved['why'], problem: nil) if saved && recent?(saved['date'])
     end
 
+    # Where a page went doesn't depend on who cites it, so if we learn that,
+    # remember it for every project. If there's no replacement, that can
+    # depend on what the project said about the page, so it's only for that one.
     def save_answer(project_id, url, answer)
-      @data['answers']["#{project_id} #{url}"] = { 'url' => answer.url, 'why' => answer.why, 'date' => @today.iso8601 }
+      saved = { 'url' => answer.url, 'why' => answer.why, 'date' => @today.iso8601 }
+      @data['answers']["#{project_id} #{url}"] = saved
+      @data['answers']["#{ANY_PROJECT} #{url}"] = saved if answer.url
     end
 
     private

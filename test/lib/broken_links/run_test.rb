@@ -212,6 +212,24 @@ class BrokenLinksRunTest < ActiveSupport::TestCase
                  ai.worksheets.map { |sheet| sheet.scan(/^old: (.*)$/).flatten })
   end
 
+  test 'it remembers where a page went for other projects, if we would accept it for them' do
+    stub_repository_status(status: 403)
+    text = "#{gone(:a)} #{gone(:b)}"
+    site = FakeSite.new([5, 6].map { |id| project(id, contribution_justification: text, crypto_published_justification: '') })
+    ai = FakeAi.new(NEW, 'NONE')
+    run_it(site, ai: ai, call: { ids: [5] })
+    _counts, output = run_it(site, ai: ai, call: { ids: [6] })
+    assert_includes output, "  #{gone(:a)} →\n  #{NEW} (found by AI: Reason 1)\n"
+    assert_equal([[gone(:a), gone(:b)], [gone(:b)]], ai.worksheets.map { |sheet| sheet.scan(/^old: (.*)$/).flatten })
+
+    run_it(FakeSite.new([project(7, contribution_justification: gone(:c), crypto_published_justification: '')]),
+           ai: FakeAi.new('https://evil.example.com/y'), call: { ids: [7] })
+    other = FakeAi.new('NONE')
+    run_it(FakeSite.new([project(8, contribution_justification: gone(:c), crypto_published_justification: '')]),
+           ai: other, call: { ids: [8] })
+    assert_equal 1, other.worksheets.size
+  end
+
   test 'it splits up many links, and tells the AI its earlier answers' do
     stub_repository_status(status: 403)
     text = Array.new(17) { |n| gone(n) }.join(' ')
