@@ -18,8 +18,6 @@ module BrokenLinks
     LEVELS = [[300, 300], [200, 299], [100, 199]].freeze
     # The site allows 31 requests in 15 seconds, and others use it too
     SECONDS_PER_REQUEST = 1.0
-    # Each batch is one command line, which passes through several shells
-    CHANGES_PER_BATCH = 5
 
     attr_reader :name
 
@@ -51,22 +49,28 @@ module BrokenLinks
       get("/projects/#{id}.json")
     end
 
-    # @param changes [Array<Array>] see Project.replace_links
+    # Send each project's changes together. Then the site saves the project
+    # once, so its history gets one new version, not one for each change.
+    # @param changes [Array<Array>] each [project ID, field, old URL, new URL]
     # @return [Array<String>] what it did about each one
     def replace_links(changes)
-      changes.each_slice(CHANGES_PER_BATCH).flat_map do |batch|
-        output, status = Open3.capture2e(
-          Rails.root.join('script/heroku_run').to_s, "#{name}-bestpractices", 'bundle', 'exec', 'rake',
-          'replace_links', "CHANGES=#{Base64.urlsafe_encode64(batch.to_json)}"
-        )
-        done = output.lines(chomp: true).grep(/\A(?:CHANGED|REJECTED)/)
-        raise Error, "Heroku command failed:\n#{output}" unless status.success? && done.size == batch.size
-
-        done
-      end
+      changes.group_by(&:first).flat_map { |id, group| edit_project(id, group.map { |change| change.drop(1) }) }
     end
 
     private
+
+    # @param edits [Array<Array>] see Project.replace_links
+    def edit_project(id, edits)
+      request = Base64.urlsafe_encode64({ project: id, edits: edits }.to_json)
+      output, status = Open3.capture2e(
+        Rails.root.join('script/heroku_run').to_s, "#{name}-bestpractices",
+        'bundle', 'exec', 'rake', 'replace_links', "EDITS=#{request}"
+      )
+      done = output.lines(chomp: true).grep(/\A(?:CHANGED|REJECTED)/)
+      raise Error, "Heroku command failed:\n#{output}" unless status.success? && done.size == edits.size
+
+      done
+    end
 
     # @return [Array<Hash>] empty if it's after the last page
     def projects_page(query)

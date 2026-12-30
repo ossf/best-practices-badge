@@ -186,16 +186,20 @@ module ProjectLinkChecking
     results.slice(:fail, :timeout).transform_values { |urls| urls.map { |url| locations[url].first } }
   end
 
-  # Replace links in justifications, e.g., because they're broken. We trust
-  # that whoever asks has checked that the new URLs are right.
-  # @param changes [Array<Hash>] each with :field, :old, and :new (Strings)
-  # @return [Array<String, nil>] for each change, why we rejected it, or nil
+  # Edit justifications, usually to replace broken links. We make every edit
+  # that we can, and save once, so the project gets at most one new version.
+  # We trust that whoever asks has checked that the new text is right.
+  # @param edits [Array<Array>] each [field, old, new] to replace a link, or
+  #   [field, old, new, links] to replace other text (e.g., to fix a link's
+  #   syntax), where links are all the links readers should see in the field
+  #   afterward
+  # @return [Array<String, nil>] for each edit, why we rejected it, or nil
   #   if we made it
-  def replace_links!(changes)
+  def replace_links!(edits)
     problems = []
     with_lock do
       old_levels = [badge_level, baseline_badge_level]
-      problems = changes.map { |change| replace_link(**change) }
+      problems = edits.map { |edit| edit_justification(*edit) }
       if problems.any?(&:nil?)
         # Forget failures of URLs we no longer use
         entries = LinkFailureState.parse(pending_findings).slice(*link_urls_in_use)
@@ -251,21 +255,45 @@ module ProjectLinkChecking
 
   private
 
-  # Replace one link, if doing that changes nothing else that readers see.
-  # @return [String, nil] why we rejected it, or nil if we replaced it
-  def replace_link(field:, old:, new:)
+  # Make one edit, if it changes only the links that readers see as expected.
+  # @return [String, nil] why we rejected it, or nil if we made it
+  def edit_justification(field, old, new, expected = nil)
     return "it isn't a justification" if LINK_CRITERIA.none? { |c| c.justification.to_s == field }
-    return "the new URL isn't acceptable" if !REPLACEMENT_URL.match?(new) || SecurityUtils.dubious_url?(new)
 
     links = LinkChecker.rendered_links(self[field])
-    return "it doesn't have that link" if links.exclude?(old)
-
-    text = text_with_link_replaced(self[field], links, old, new)
-    return "we can't replace just that link" unless text
+    problem, text = expected ? replace_text(self[field], links, old, new, expected) : replace_link(self[field], links, old, new)
+    return problem if problem
     return 'the result is too long' if text.length > Project::MAX_TEXT_LENGTH
 
     self[field] = text
     nil
+  end
+
+  # @return [Array(String, String)] why we can't (or nil), and the new text
+  def replace_link(text, links, old, new)
+    return "the new URL isn't acceptable" unless acceptable_link?(new)
+    return "it doesn't have that link" if links.exclude?(old)
+
+    text = text_with_link_replaced(text, links, old, new)
+    text ? [nil, text] : "we can't replace just that link"
+  end
+
+  # @param links [Array<String>] the links that readers see now
+  # @param expected [Array<String>] and those they should see afterward
+  # @return [Array(String, String)] why we can't (or nil), and the new text
+  def replace_text(text, links, old, new, expected)
+    before, after, *others = text.to_s.split(old, -1)
+    return "it doesn't have that text exactly once" if old.empty? || after.nil? || others.any?
+
+    text = "#{before}#{new}#{after}"
+    return "the new text isn't acceptable" unless TextValidator.new(attributes: [:text]).text_acceptable?(text)
+    return "the new URL isn't acceptable" unless (expected - links).all? { |link| acceptable_link?(link) }
+
+    LinkChecker.rendered_links(text) == expected ? [nil, text] : "it wouldn't have the links we expect"
+  end
+
+  def acceptable_link?(url)
+    REPLACEMENT_URL.match?(url) && !SecurityUtils.dubious_url?(url)
   end
 
   # @return [String, nil] the new text, or nil if any other link would change
@@ -401,21 +429,13 @@ module ProjectLinkChecking
       summary
     end
 
-    # Make many replacements (see replace_links!), e.g., for
-    # script/fix_broken_links.
-    # @param changes [Array<Array>] each [project ID, field, old URL, new URL]
+    # Edit one project's justifications, for script/fix_broken_links.
+    # @param id [Integer] the project
+    # @param edits [Array<Array>] see replace_links!
     # @return [Array<String>] what we did about each one
-    def replace_links(changes)
-      changes.group_by(&:first).flat_map do |id, group|
-        problems =
-          begin
-            find(id).replace_links!(group.map { |_id, field, old, new| { field: field, old: old, new: new } })
-          rescue StandardError => e # Don't let one project stop the rest
-            [e.message] * group.size
-          end
-        group.zip(problems).map do |(_id, field, old, new), problem|
-          "#{problem ? "REJECTED (#{problem})" : 'CHANGED'}: project #{id} #{field} #{old} to #{new}"
-        end
+    def replace_links(id, edits)
+      edits.zip(find(id).replace_links!(edits)).map do |(field, old, new), problem|
+        "#{problem ? "REJECTED (#{problem})" : 'CHANGED'}: project #{id} #{field} #{old} to #{new}".squish
       end
     end
 

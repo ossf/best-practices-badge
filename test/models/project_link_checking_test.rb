@@ -221,17 +221,17 @@ class ProjectLinkCheckingTest < ActiveSupport::TestCase
     @project.update_badge_percentages # The fixture's are out of date
     levels = [@project.badge_level, @project.baseline_badge_level]
     field = 'contribution_justification'
-    changes = [
-      [@project.id, field, "#{DOC}#how", new], [@project.id, field, DOC, new],
-      [@project.id, field, "#{DOC}/b", 'javascript:alert(1)'], [@project.id, field, "#{DOC}/b", 'http://127.0.0.1/'],
-      [@project.id, field, "#{DOC}/b", "#{new}."], [@project.id, 'homepage_url', HOME, new],
-      [@project.id, field, "#{DOC}/b", "#{new}/#{'x' * Project::MAX_TEXT_LENGTH}"], [0, field, DOC, new]
+    edits = [
+      [field, "#{DOC}#how", new], [field, DOC, new],
+      [field, "#{DOC}/b", 'javascript:alert(1)'], [field, "#{DOC}/b", 'http://127.0.0.1/'],
+      [field, "#{DOC}/b", "#{new}."], ['homepage_url', HOME, new],
+      [field, "#{DOC}/b", "#{new}/#{'x' * Project::MAX_TEXT_LENGTH}"]
     ]
-    results = Project.replace_links(changes)
+    results = Project.replace_links(@project.id, edits)
     assert_equal "CHANGED: project #{@project.id} #{field} #{DOC}#how to #{new}", results.first
     expected = [
       "it doesn't have that link", "the new URL isn't acceptable", "the new URL isn't acceptable",
-      "we can't replace just that link", "it isn't a justification", 'the result is too long', "Couldn't find Project"
+      "we can't replace just that link", "it isn't a justification", 'the result is too long'
     ]
     results.drop(1).zip(expected) { |result, reason| assert_match(/\AREJECTED \(#{reason}/, result) }
 
@@ -241,10 +241,35 @@ class ProjectLinkCheckingTest < ActiveSupport::TestCase
     assert_equal levels, [@project.badge_level, @project.baseline_badge_level]
     assert_equal ProjectLinkChecking::SYSTEM_USER_ID.to_s, @project.versions.last.whodunnit
     assert_equal [DOC], entries.keys # crypto_published still uses it
-    assert_no_difference(-> { @project.versions.count }) { Project.replace_links([changes[1]]) }
+    assert_no_difference(-> { @project.versions.count }) { Project.replace_links(@project.id, [edits[1]]) }
 
-    Project.replace_links([[@project.id, 'crypto_published_justification', DOC, new]])
+    Project.replace_links(@project.id, [['crypto_published_justification', DOC, new]])
     assert_empty entries
+  end
+
+  test 'replace_links can fix other text, and saves all edits as one version' do
+    bad = 'https://public.example.org/a b' # Its reader sees a link to only the start
+    fixed = 'https://public.example.org/a%20b'
+    @project.update_columns(contribution_justification: "Read #{bad}, now. x x", crypto_published_justification: "See #{DOC}")
+    field = 'contribution_justification'
+    edits = [
+      [field, bad, fixed], # We don't guess about text that isn't a link
+      [field, bad, fixed, [DOC]], [field, bad, "#{fixed}\0", [fixed]], [field, bad, 'http://127.0.0.1/', ['http://127.0.0.1/']],
+      [field, 'x', 'y', [fixed]], [field, '', 'y', [fixed]], [field, 'z', 'y', [fixed]],
+      [field, bad, fixed, [fixed]], ['crypto_published_justification', DOC, fixed]
+    ]
+    results = nil
+    assert_difference(-> { @project.versions.count }, 1) { results = Project.replace_links(@project.id, edits) }
+    once = "it doesn't have that text exactly once"
+    expected = [
+      "it doesn't have that link", "it wouldn't have the links we expect", "the new text isn't acceptable",
+      "the new URL isn't acceptable", once, once, once, nil, nil
+    ]
+    assert_equal(expected, results.map { |result| result[/\AREJECTED \((.*?)\): /, 1] })
+    @project.reload
+    assert_equal "Read #{fixed}, now. x x", @project.contribution_justification
+    assert_equal "See #{fixed}", @project.crypto_published_justification
+    assert_raises(ActiveRecord::RecordNotFound) { Project.replace_links(0, edits) }
   end
 
   test 'the check after a save starts with changed fields and only clears entries' do

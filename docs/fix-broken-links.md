@@ -96,13 +96,15 @@ must decide those.
 
 ## What happens on the site
 
-The script runs `rake replace_links` on Heroku, which says what it did with
-each change: `CHANGED` or `REJECTED (reason)`. It rejects a change if the field
+The script runs `rake replace_links` on Heroku once for each project, with all of
+its changes. The site makes every change it can, and saves the project once,
+so its history gets at most one new version. It says what it did with each
+change: `CHANGED` or `REJECTED (reason)`. It rejects a change if the field
 no longer has that link, or if the change would affect anything else in the
 text. It doesn't change any answers, the project's "last updated" time, or
 notify its owner.
 
-Each change is in the project's history (as PaperTrail versions with
-`whodunnit` 0). To undo one, make a file like the proposals file (including its
-header line) with the old and new URLs swapped, and use `--apply-file`.
+The new version in the project's history (from PaperTrail) has
+`whodunnit` 0. To undo a change, make a file like the proposals file (including
+its header line) with the old and new URLs swapped, and use `--apply-file`.
 That works only if the old URL is one we'd accept (e.g., `http` or `https`).

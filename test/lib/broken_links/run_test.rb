@@ -241,23 +241,26 @@ class BrokenLinksRunTest < ActiveSupport::TestCase
 
     commands = []
     success = true
-    results = [5, 1, 5, 4]
+    results = [2, 1, 2, 0]
     run =
       lambda do |*command|
         commands << command
         ["noise\r\n#{"CHANGED: x\r\n" * results.shift}", Struct.new(:success?).new(success)]
       end
-    changes = Array.new(6) { |n| [n, 'f', 'old', 'new'] }
+    # One request per project, even if a human reordered the file
+    changes = [[7, 'f', 'old1', 'new1'], [8, 'f', 'old', 'new'], [7, 'g', 'old2', 'new2']]
     Open3.stub(:capture2e, run) do
-      assert_equal ['CHANGED: x'] * 6, site.replace_links(changes)
+      assert_equal ['CHANGED: x'] * 3, site.replace_links(changes)
       success = false
       assert_raises(BrokenLinks::Site::Error) { site.replace_links(changes) }
       success = true # But it didn't tell us about every change
       assert_raises(BrokenLinks::Site::Error) { site.replace_links(changes) }
     end
     assert_equal 'staging-bestpractices', commands.first[1]
-    sent = commands.first(2).flat_map { |c| JSON.parse(Base64.urlsafe_decode64(c.last.delete_prefix('CHANGES='))) }
-    assert_equal changes, sent
+    sent = commands.first(2).map { |c| JSON.parse(Base64.urlsafe_decode64(c.last.delete_prefix('EDITS='))) }
+    assert_equal [
+      { 'project' => 7, 'edits' => [%w[f old1 new1], %w[g old2 new2]] }, { 'project' => 8, 'edits' => [%w[f old new]] }
+    ], sent
   end
 
   # Stands in for Heroku: a shell on a real terminal

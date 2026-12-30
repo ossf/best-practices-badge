@@ -2022,13 +2022,13 @@ task check_broken_links: :environment do
   true
 end
 
-# script/fix_broken_links runs this on Heroku. CHANGES is the URL-safe
-# Base64 encoding of a JSON array of [project ID, field, old URL, new URL].
-# We encode it because it goes through several shells.
-desc 'Replace links in justifications (script/fix_broken_links uses this).'
+# script/fix_broken_links runs this on Heroku. EDITS is the URL-safe Base64
+# encoding of {"project": ID, "edits": [[field, old, new], ...]}; see
+# replace_links!. We encode it because it goes through several shells.
+desc "Replace links in a project's justifications (for script/fix_broken_links)."
 task replace_links: :environment do
-  changes = JSON.parse(Base64.urlsafe_decode64(ENV.fetch('CHANGES')))
-  puts Project.replace_links(changes)
+  request = JSON.parse(Base64.urlsafe_decode64(ENV.fetch('EDITS')))
+  puts Project.replace_links(request['project'], request['edits'])
 end
 
 # rubocop:disable Style/Send
