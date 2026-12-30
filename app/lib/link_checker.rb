@@ -298,13 +298,15 @@ class LinkChecker
       @stopped_hosts[host] += 1
       return :inconclusive
     end
-    status = nil
+    statuses = []
     @retries.succ.times do
-      status = perform_request(url, @redirect_limit, HEADERS)
+      statuses << (status = perform_request(url, @redirect_limit, HEADERS))
       return confirm_not_there(url) if status == :not_there
       return status unless @conclusions.key?(status)
     end
-    @conclusions[status]
+    # A server error shows that the site exists, even if it didn't answer
+    # another try (e.g., because it's overloaded).
+    @conclusions[statuses.include?(:server_error) ? :server_error : statuses.last]
   end
 
   # Ask again as BROWSER_LIKE_HEADERS explains. Only getting the page

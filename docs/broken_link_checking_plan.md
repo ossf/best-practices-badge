@@ -125,7 +125,8 @@ We don't retry 429 within a check, and after a host returns 429 we stop
 sending it requests for the rest of the run (see "The batch").
 
 No answer at all is still a FAIL, because that's how a dead site usually
-looks. A firewall that silently drops our requests looks the same, but
+looks. If any try within the check got a 5xx, though, the site exists, so
+the result is INCONCLUSIVE. (An overloaded site can do both.) A firewall that silently drops our requests looks the same, but
 it takes weeks of failures without one success before we act.
 
 We use a site's IPv4 addresses if it has any, and IPv6 only if it doesn't

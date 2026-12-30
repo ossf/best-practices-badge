@@ -313,6 +313,21 @@ class LinkCheckerTest < ActiveSupport::TestCase
     assert_requested stub, times: 2
   end
 
+  test 'a server error is inconclusive even if other tries get no answer' do
+    url = 'https://www.example.org/overloaded'
+    [
+      [{ status: 500 }, { timeout: true }, { timeout: true }],
+      [{ timeout: true }, { status: 500 }, { timeout: true }]
+    ].each do |tries|
+      stub = stub_request(:get, url)
+      tries.each { |try| try[:timeout] ? stub.to_timeout : stub.to_return(try) }
+      assert_equal :inconclusive, LinkChecker.new(retries: 2).url_status(url)
+    end
+    # But the page not being there is still a failure
+    stub_request(:get, url).to_return(status: 500).then.to_return(status: 404)
+    assert_equal :fail, LinkChecker.new(retries: 2).url_status(url)
+  end
+
   test 'server errors that persist past retries are inconclusive' do
     url = 'https://www.example.org/down'
     stub = stub_request(:get, url).to_return(status: 502)
