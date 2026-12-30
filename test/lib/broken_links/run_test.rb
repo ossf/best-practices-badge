@@ -319,6 +319,39 @@ class BrokenLinksRunTest < ActiveSupport::TestCase
     assert_nothing_raised { BrokenLinks::Subprocess.__send__(:signal, 'TERM', [ended]) }
   end
 
+  # Run a block while the system refuses our signals to some processes, as
+  # AppArmor can.
+  # @param protected [Proc] given a process ID, true if it's protected
+  def refusing_signals(protected, &)
+    real = Process.method(:kill)
+    Process.stub(:kill, ->(name, pid) { protected.call(pid) ? raise(Errno::EACCES) : real.call(name, pid) }, &)
+  end
+
+  # @return [String] a process's command, empty if it already ended
+  def command_of(pid)
+    output, _status = Open3.capture2('ps', '-o', 'args=', '-p', pid.to_s)
+    output
+  end
+
+  test 'if we may not signal some of it, we stop the rest, and check that all of it ended' do
+    # The AI is in its own session, and what waits for it is protected
+    script = "sh -c 'setsid -w sh -c \"sleep 3; echo late > late.txt\"; exit 0 # protected'; echo cleaned up"
+    refusing_signals(->(pid) { command_of(pid).include?('# protected') && command_of(pid).start_with?('sh -c setsid') }) do
+      ask_ai(script, timeout: 1)
+    end
+    assert_match(/^cleaned up$/, File.read(file('ai.log')))
+
+    error =
+      assert_raises(BrokenLinks::Ai::Error) do
+        refusing_signals(->(pid) { command_of(pid).start_with?('sleep 5') }) do
+          ask_ai("trap '' TERM; sleep 5 & sh -c 'sleep 9'", timeout: 0.5, stop_seconds: 0.1)
+        end
+      end
+    assert_match(/still running after we stopped them: \d+\z/, error.message)
+    sleep 1.5
+    assert_not File.exist?(file('ai/late.txt'))
+  end
+
   test 'the AI shares clones, without writing their objects twice or changing our configuration' do
     clone = file('clone')
     FileUtils.mkdir_p("#{clone}/objects/pack")

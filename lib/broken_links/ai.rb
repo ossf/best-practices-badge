@@ -42,7 +42,7 @@ module BrokenLinks
     # @param clones [Array<String>] directories of Git clones to share with it
     # @return [String, nil] the worksheet, filled in. If the AI took too long,
     #   that's only what it had finished; nil if we can't read it.
-    # @raise [Error] if we couldn't run it
+    # @raise [Error] if we couldn't run it, or couldn't stop it
     def fill_in(worksheet, links: 1, clones: [])
       job = File.join(@directory, "job-#{SecureRandom.hex(8)}")
       file = set_up(job, worksheet, clones)
@@ -98,6 +98,8 @@ module BrokenLinks
       return log('We stopped it because it took too long.') unless status
 
       raise Error, "#{@command.join(' ')} failed; see #{@log}" unless status.success?
+    rescue Subprocess::StillRunning => e
+      raise Error, e.message
     rescue SystemCallError => e
       raise Error, "Can't run #{@command.first}: #{e.message}"
     end
