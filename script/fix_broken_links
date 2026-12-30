@@ -20,7 +20,7 @@ options = { site: 'staging', limit: 5, ai: true, days: 30, timeout: 600 }
 parser =
   OptionParser.new do |o|
     o.banner = "Usage: script/fix_broken_links [OPTION...] [PROJECT_ID...]\n" \
-               "With no PROJECT_ID, do the next projects with a badge that we haven't done recently.\n\n"
+               "With no PROJECT_ID, do the next projects with a badge, those we've never done first.\n\n"
     o.on('--production', 'Use www.bestpractices.dev, not staging.bestpractices.dev') { options[:site] = 'production' }
     o.on('--apply', "Really make the changes; otherwise, just show what we'd ask for") { options[:apply] = true }
     o.on('--apply-file FILE', 'Only make the changes in FILE, from an earlier run') { |file| options[:file] = file }

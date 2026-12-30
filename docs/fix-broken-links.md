@@ -26,8 +26,58 @@ file (first delete any lines you don't like):
 script/fix_broken_links --apply-file FILE
 ```
 
-You can instead use `--apply` to make changes as it finds them. Add
-`--production` to any of these to use the real site.
+You can instead use `--apply` to make changes as it finds them, without review.
+Add `--production` to any of these to use the real site. See
+[Running it every day](#running-it-every-day) for when to use which.
+
+## Running it every day
+
+Each run continues where the last one stopped, so you can use the same command
+every day. The site must already have the `replace_links` rake task (see
+[What you need](#what-you-need)). Try each of these on staging first, by omitting
+`--production`.
+
+### With review
+
+Start with this. The first command changes nothing on the site:
+
+```sh
+script/fix_broken_links --production --limit 4
+```
+
+Look at the proposals file that it names, delete any lines you don't like, and then
+run the `--apply-file` command that it prints. Do that before the next day's run: a
+project counts as checked even if you never apply its changes, so the script won't
+propose them again until it has checked every other project.
+
+### Without review
+
+Our goal is to not need review. This finds replacements and makes the changes, one
+project at a time:
+
+```sh
+script/fix_broken_links --production --limit 4 --apply
+```
+
+Switch to this once you've reviewed about 50 of the AI's replacements in a row without
+rejecting any. (Their reasons say "found by AI". The number is a judgment, not a
+measurement.) If you reject one, work out which check would have caught it, add
+that check, and start counting again.
+
+The checks described in [How it works](#how-it-works) still apply, and the site makes
+its own (see [What happens on the site](#what-happens-on-the-site)). What they can't
+tell is if a page that works, and is on a site we accept, really supports the
+project's answer. The AI's replacements are the most likely to have that problem.
+
+So look through a proposals file now and then; `--apply` writes them too. If a
+change was wrong, undo it as described in
+[What happens on the site](#what-happens-on-the-site).
+
+Don't use `--no-ai` to avoid that risk. Projects still count as checked, so their
+links that need the AI would wait until every other project has had its turn.
+
+If a Heroku command fails, the script stops without counting that project as
+checked, so the next run tries it again.
 
 ## What you need
 
@@ -57,8 +107,10 @@ one that can only read public data.
 ## How it works
 
 1. It reads projects from the site's public JSON, a page at a time: gold,
-   silver, then passing, least recently edited first. It skips projects it did
-   in the last 30 days. The site can't list projects with only a
+   silver, then passing, least recently edited first. It does projects that
+   it has never checked before any others. Once there are no more of those, it redoes
+   projects, oldest check first, but not any it checked in the last 30 days. (It keeps
+   those dates in `,broken-links/SITE/state.json`, so don't delete that.) The site can't list projects with only a
    baseline badge this way, so name those by ID.
 2. It checks the links in use with the same code as the site. If a server
    says a page isn't there (404 or 410), and says so again when we ask with a

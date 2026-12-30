@@ -27,8 +27,13 @@ module BrokenLinks
       File.rename("#{@file}.new", @file) # So stopping us can't damage it
     end
 
+    # @return [String, nil] the date (ISO 8601), nil if we never checked it
+    def checked_on(project_id)
+      @data['checked'][project_id.to_s]
+    end
+
     def checked?(project_id)
-      recent?(@data['checked'][project_id.to_s])
+      recent?(checked_on(project_id))
     end
 
     def checked!(project_id)

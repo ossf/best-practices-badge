@@ -5,6 +5,7 @@
 # SPDX-License-Identifier: MIT
 
 require 'test_helper'
+require 'minitest/mock'
 
 # These clone a small local repository with the real "git". Use classes in
 # lib/ only inside methods and tests; see database_boot_retry_test.rb.

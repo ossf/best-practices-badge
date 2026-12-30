@@ -120,6 +120,18 @@ class BrokenLinksRunTest < ActiveSupport::TestCase
     assert_match(/^Project 5/, run_it(site, today: TODAY + 30).last)
   end
 
+  test 'it does projects it never checked first, then the oldest checks' do
+    checked = { 1 => 40, 2 => 50, 3 => 60, 4 => 10 }.transform_values { |days| (TODAY - days).iso8601 }
+    text = { contribution_justification: '', crypto_published_justification: '' }
+    site = FakeSite.new((1..6).map { |id| project(id, **text) })
+    done =
+      lambda do |limit|
+        File.write(file('state.json'), { checked: checked }.to_json)
+        run_it(site, call: { limit: limit }).last.scan(/^Project (\d+)/).flatten.map(&:to_i)
+      end
+    assert_equal([[5], [5, 6], [5, 6, 3, 2], [5, 6, 3, 2, 1]], [1, 2, 4, 9].map(&done))
+  end
+
   test 'it proposes a home page if GitHub has a new one' do
     checker = fake_checker(
       ['https://github.com/our/tool', 'https://www.example.org/new'].index_with do |url|

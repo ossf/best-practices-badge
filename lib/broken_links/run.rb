@@ -43,7 +43,7 @@ module BrokenLinks
     end
 
     # @param ids [Array<Integer>] the projects to do; if none, the next ones
-    #   with a badge that we haven't checked recently
+    #   with a badge; see NextProjects
     # @param limit [Integer] how many of those to do
     # @return [Hash{Symbol=>Integer}] counts of what happened
     def call(ids: [], limit: 5)
@@ -59,7 +59,7 @@ module BrokenLinks
     def projects(ids, limit)
       return ids.lazy.map { |id| @site.project(id) } if ids.any?
 
-      @site.badged_projects.lazy.reject { |data| @state.checked?(data['id']) }.first(limit)
+      NextProjects.choose(@site, @state, limit)
     end
 
     def fix_project(data)
