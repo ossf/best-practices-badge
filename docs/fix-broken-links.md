@@ -188,6 +188,29 @@ changes the home page (`homepage_url`) only if all of these are true:
 
 We never ask the AI about a home page.
 
+## Protecting your computer
+
+This script runs on your computer, as you, and what it reads may be hostile: projects'
+text, web pages, Git repositories, and what the AI says after reading those. So:
+
+* The AI runs in its own compartment. It sees only its workspace and its RAM, and we
+  check every answer (see step 5). It can't change our files or our Git clones.
+* We never check out a repository's files, or run anything in it. Git ignores your own
+  configuration, uses no passwords, and connects only by HTTPS.
+* We limit time, how much we read from Git (100 MB) and from a web page (1 MB), and the
+  largest file in a clone (5 GB) or that the AI can write (1 GB).
+* We don't connect to private addresses for a link or a page.
+* What we show can't control your terminal: we replace control characters with `?`. The
+  file `,broken-links/ai.log` has whatever the AI said, so read it with `less` or an
+  editor, not `cat`.
+* If a project's data causes an error, we report that, skip the project, and go on.
+* Only `--apply` and `--apply-file` change the site. It checks each change itself, and
+  accepts only a simple `http` or `https` URL.
+
+This lowers the risk, but doesn't remove it: Git, and the libraries that parse web pages,
+could have vulnerabilities, so keep them updated. The script itself can't run in a
+compartment, because it starts the AI's, and needs your Heroku login to change the site.
+
 ## Temporary files are in RAM
 
 To avoid wearing out your storage, we put clones, and the AI's files for each

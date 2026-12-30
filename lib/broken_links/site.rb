@@ -14,6 +14,7 @@ module BrokenLinks
     class Error < StandardError; end
 
     HOSTS = { 'staging' => 'staging.bestpractices.dev', 'production' => 'www.bestpractices.dev' }.freeze
+    HEROKU_APPS = { 'staging' => 'staging-bestpractices', 'production' => 'production-bestpractices' }.freeze
     # [lowest, highest] tiered_percentage: gold, silver, then passing
     LEVELS = [[300, 300], [200, 299], [100, 199]].freeze
     # The site allows 31 requests in 15 seconds, and others use it too
@@ -63,7 +64,7 @@ module BrokenLinks
     def edit_project(id, edits)
       request = Base64.urlsafe_encode64({ project: id, edits: edits }.to_json)
       output, status = Open3.capture2e(
-        Rails.root.join('script/heroku_run').to_s, "#{name}-bestpractices",
+        Rails.root.join('script/heroku_run').to_s, HEROKU_APPS[@name],
         'bundle', 'exec', 'rake', 'replace_links', "EDITS=#{request}"
       )
       output = output.scrub

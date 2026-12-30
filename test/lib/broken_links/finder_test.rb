@@ -64,7 +64,7 @@ class BrokenLinksFinderTest < ActiveSupport::TestCase
       ['docs/proposals', 'plans', { 'docs/proposals' => 'plans' }]
     ].each do |old, new, renamed|
       kind = new.include?('.') ? 'blob' : 'tree'
-      new_url = "#{REPO}/#{kind}/main/#{new.sub(' ', '%20')}"
+      new_url = "#{REPO}/#{kind}/main/#{new.gsub(' ', '%20')}"
       found = finder(same(new_url), github: { paths: [new], renamed: renamed }).find("#{REPO}/#{kind}/master/#{old}")
       assert_equal new_url, found&.url, old
     end
@@ -146,7 +146,7 @@ class BrokenLinksFinderTest < ActiveSupport::TestCase
     github = { paths: ['docs/a.md'] }
     works = same("#{REPO}/blob/main/docs/a.md")
     assert_nil finder(works, github: github).find("#{REPO}/blob/v1.0/a.md") # A tag is a specific version
-    assert_nil finder(works, github: github).find("#{REPO}/isues")
+    assert_nil finder(works, github: github).find("#{REPO}/old-issues")
   end
 
   def commit(**)
@@ -172,7 +172,7 @@ class BrokenLinksFinderTest < ActiveSupport::TestCase
     assert_empty finder.clues("#{REPO}/blob/main/zz.md").notes # We couldn't tell, and the name says nothing
 
     # Links that aren't to a file in a repository
-    assert_equal ['our/tool', {}], [finder.clues("#{REPO}/isues").name, finder.clues("#{REPO}/isues").notes]
+    assert_equal ['our/tool', {}], [finder.clues("#{REPO}/old-issues").name, finder.clues("#{REPO}/old-issues").notes]
     ['https://docs.example.net/x', 'https://github.com/gone/x/blob/main/a-page.md'].each do |url|
       assert_equal [nil, {}, []], [finder.clues(url).name, finder.clues(url).notes, finder.clues(url).links]
     end

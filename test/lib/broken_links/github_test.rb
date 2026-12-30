@@ -112,6 +112,36 @@ class BrokenLinksGithubTest < ActiveSupport::TestCase
     assert_equal %w[0 false none false], settings
   end
 
+  test 'a small hostile repository cannot use up our memory' do
+    commit('Start', 'big' => "https://example.org/ x\n" * 200_000)
+    run = -> { BrokenLinks::GitCommand.run('-C', @source, 'show', 'HEAD', protocol: 'file', timeout: 60) }
+    assert_operator run.call.size, :>, 4_000_000
+    stub_const(BrokenLinks::GitCommand, :MAX_OUTPUT_BYTES, 1_000_000) do
+      _out, errors = capture_io { assert_nil run.call }
+      assert_match(/its output was too long/, errors)
+    end
+  end
+
+  test 'a repository that is too big even for the disk is as if it were not there' do
+    commit('Start', 'big' => Random.new(1).bytes(150_000).unpack1('H*'))
+    git('config', 'uploadpack.allowFilter', 'false')
+    stub_const(BrokenLinks::Clones, :MAX_DISK_BYTES, 50_000) do
+      _out, errors = capture_io { assert_nil github.clone(NAME) }
+      assert_includes errors, 'our/tool is too big'
+    end
+  end
+
+  test "Git ignores the user's configuration" do
+    commit('Start', 'a.md' => 'A')
+    File.write("#{@directory}/config", "[alias]\n  hello = !echo hello\n[log]\n  showSignature = true\n")
+    old = ENV.fetch('GIT_CONFIG_GLOBAL', nil)
+    ENV['GIT_CONFIG_GLOBAL'] = "#{@directory}/config"
+    _out, errors = capture_io { assert_nil BrokenLinks::GitCommand.run('hello', protocol: 'file', timeout: 60) }
+    assert_match(/'hello' is not a git command/, errors)
+  ensure
+    ENV['GIT_CONFIG_GLOBAL'] = old
+  end
+
   test 'gives up on files that are renamed endlessly' do
     7.times { |n| commit("Move #{n}", { "#{n}.md" => text('a') }.merge(n.zero? ? {} : { "#{n - 1}.md" => nil })) }
     assert_nil github.renamed_path(NAME, '0.md')

@@ -42,6 +42,7 @@ rescue OptionParser::ParseError, ArgumentError => e
 end
 
 $stdout.sync = true
+BrokenLinks::SafeOutput.install
 site = BrokenLinks::Site.new(options[:site])
 begin
   if options[:file]
@@ -78,6 +79,7 @@ rescue BrokenLinks::Site::Error, BrokenLinks::Ai::Error => e
 end
 
 puts "Projects: #{counts[:projects]}; broken links: #{counts[:broken]}; replacements found: #{counts[:replaced]}; " \
+     "skipped after an error: #{counts[:errors]}; " \
      "no rule for: #{counts[:not_found]}; refused: #{counts[:refused]}; " \
      "from the AI: no replacement: #{counts[:none]}, not answered: #{counts[:unanswered]}, " \
      "not asked because the repository is gone: #{counts[:repository_gone]}"

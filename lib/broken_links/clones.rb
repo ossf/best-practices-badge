@@ -7,6 +7,9 @@
 module BrokenLinks
   # Our temporary clones of GitHub repositories.
   class Clones
+    # On disk, don't let a hostile (or enormous) repository use more than this
+    MAX_DISK_BYTES = 5.gigabytes
+
     # @param directory [String] where to put clones; we delete it
     # @param ram [String, nil] where to put them if they aren't huge. We
     #   delete it too. Others mustn't be able to write to its parent.
@@ -40,16 +43,23 @@ module BrokenLinks
 
     private
 
+    # @return [String, nil] see directory
+    def clone_on_disk(name)
+      clone_in(@directory, name, max_file_bytes: MAX_DISK_BYTES)
+    rescue GitCommand::TooBig
+      warn "#{name} is too big, so we'll do without it"
+    end
+
     # Use RAM if we can. We learn that a repository is huge only by trying.
     # @return [String, nil] see directory
     def make_clone(name)
-      return clone_in(@directory, name) unless @ram && Ram.room?
+      return clone_on_disk(name) unless @ram && Ram.room?
 
       begin
         clone_in(@ram, name, max_file_bytes: Ram::MAX_FILE_BYTES)
       rescue GitCommand::TooBig
         warn "#{name} is too big for RAM, so we'll put it on disk"
-        clone_in(@directory, name)
+        clone_on_disk(name)
       end
     end
 

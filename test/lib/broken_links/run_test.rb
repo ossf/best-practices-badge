@@ -132,6 +132,36 @@ class BrokenLinksRunTest < ActiveSupport::TestCase
     assert_equal([[5], [5, 6], [5, 6, 3, 2], [5, 6, 3, 2, 1]], [1, 2, 4, 9].map(&done))
   end
 
+  test "one project's strange data doesn't stop the others, but our own problems do" do
+    site = FakeSite.new([project(5), project(6)])
+    fail_first =
+      lambda do |error|
+        checker = default_checker
+        real = checker.method(:failures)
+        calls = 0
+        checker.define_singleton_method(:failures) { |urls| (calls += 1) == 1 ? raise(error, 'odd') : real.call(urls) }
+        run_it(site, checker: checker)
+      end
+    assert_raises(Errno::ENOSPC) { fail_first.call(Errno::ENOSPC) }
+    counts, output = fail_first.call(Regexp::TimeoutError)
+    assert_equal({ projects: 2, errors: 1, broken: 2, replaced: 1 }, counts)
+    assert_match(/^ Skipped after an error: Regexp::TimeoutError: odd \(/, output)
+    assert_no_match(/^Project/, run_it(site).last) # We don't get stuck on it
+  end
+
+  test "text can't control the terminal" do
+    text = "\u00e9 \u2192\ttab\n"
+    out = StringIO.new.extend(BrokenLinks::SafeOutput)
+    out.puts "#{text}\e]0;title\a\u009b31m\u202eabc\r\u0000"
+    assert_equal "#{text}?]0;title??31m?abc??\n", out.string
+    assert_equal "x\uFFFD", BrokenLinks::SafeOutput.clean("x\xff".b)
+    # Ruby writes to the real streams in other ways, so check them too
+    script = 'BrokenLinks::SafeOutput.install; puts "a\eb", ["c\ed"]; print "e\ef\n"; warn "g\eh", "k\el"; abort "i\ej"'
+    file = Rails.root.join('lib/broken_links/safe_output.rb').to_s
+    output, _status = Open3.capture2e(RbConfig.ruby, '-r', file, '-e', script)
+    assert_equal %w[a?b c?d e?f g?h i?j k?l], output.split("\n").sort
+  end
+
   test 'it proposes a home page if GitHub has a new one' do
     checker = fake_checker(
       ['https://github.com/our/tool', 'https://www.example.org/new'].index_with do |url|

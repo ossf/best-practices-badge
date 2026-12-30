@@ -48,6 +48,16 @@ module BrokenLinks
       problem ? refuse(project, url, replacement, problem) : replace(project, url, replacement)
     end
 
+    # One new page for several old ones can be right (e.g., pyproject.toml
+    # replaced several files), but it can also mean that the AI is guessing.
+    # @return [Hash] the same answers
+    def note_repeats(answers)
+      answers.values.filter_map(&:url).tally.each do |url, count|
+        @out.puts " Please check: the AI gave #{url} for #{count} different links" if count > 1
+      end
+      answers
+    end
+
     # @param count [Symbol] what to count it as
     # @return [Array]
     def not_found(url, count, why)

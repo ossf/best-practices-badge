@@ -21,6 +21,8 @@ module BrokenLinks
     PROMPT = File.read(File.join(__dir__, 'ai_prompt.txt')).freeze
     WORKSHEET = 'links.txt'
     MAX_WORKSHEET_BYTES = 500_000
+    # No file that it writes, including our log of what it says, can be larger
+    MAX_FILE_BYTES = 1.gigabyte
 
     # @param directory [String] its workspace
     # @param ram [String, nil] where its Ram::DIRECTORY is outside its
@@ -109,7 +111,10 @@ module BrokenLinks
     end
 
     def run(prompt, seconds)
-      status = Subprocess.run([*@command, prompt], seconds, @stop_seconds, chdir: @directory, out: [@log, 'a'])
+      status = Subprocess.run(
+        [*@command, prompt], seconds, @stop_seconds,
+        chdir: @directory, out: [@log, 'a'], rlimit_fsize: MAX_FILE_BYTES, rlimit_core: 0
+      )
       return log('We stopped it because it took too long.') unless status
 
       raise Error, "#{@command.join(' ')} failed; see #{@log}" unless status.success?

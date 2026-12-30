@@ -29,3 +29,6 @@ synopsys
 # intoto - literal filename of in-toto attestations (*.intoto.jsonl),
 # the format used for SLSA provenance; not a typo of "into"
 intoto
+
+# fo - in archive.fo, a site name
+fo

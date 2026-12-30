@@ -66,11 +66,23 @@ module BrokenLinks
       project = ProjectData.new(data)
       @counts[:projects] += 1
       say "Project #{data['id']} (#{data['name'].to_s.squish.truncate(60)})"
-      make(changes(project, Finder.new(project, checker: @checker, github: @github)))
+      attempt(project)
       @state.checked!(data['id'])
       @state.save
     ensure
       @github.clear # Its clones can be large
+    end
+
+    # Don't let one project's strange data stop us, or we'd stop there every
+    # day. So report it and go on. If it's our own problem (e.g., Heroku or
+    # the disk), do stop.
+    def attempt(project)
+      make(changes(project, Finder.new(project, checker: @checker, github: @github)))
+    rescue Site::Error, Ai::Error, SystemCallError
+      raise
+    rescue StandardError => e
+      @counts[:errors] += 1
+      say " Skipped after an error: #{e.class}: #{e.message.truncate(200)} (#{e.backtrace&.first})"
     end
 
     # Show and record proposed changes and, if we were asked to, make them.
@@ -124,7 +136,7 @@ module BrokenLinks
       return repository_gone(urls) if finder.project_repo_gone?
 
       say " Asking the AI about #{urls.size} link(s)"
-      answers = note_repeats(@questions.answers(project, finder, urls, found))
+      answers = @decisions.note_repeats(@questions.answers(project, finder, urls, found))
       urls.flat_map { |url| @decisions.use_answer(project, finder, url, answers[url]) }
     end
 
@@ -132,16 +144,6 @@ module BrokenLinks
     def repository_gone(urls)
       @counts[:repository_gone] += urls.size
       say " Its repository is gone, so we won't ask the AI about #{urls.size} link(s)"
-    end
-
-    # One new page for several old ones can be right (e.g., pyproject.toml
-    # replaced several files), but it can also mean that the AI is guessing.
-    # @return [Hash] the same answers
-    def note_repeats(answers)
-      answers.values.filter_map(&:url).tally.each do |url, count|
-        say " Please check: the AI gave #{url} for #{count} different links" if count > 1
-      end
-      answers
     end
 
     # @return [Array] nothing, so callers can return what we return
