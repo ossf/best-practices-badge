@@ -319,6 +319,13 @@ class BrokenLinksRunTest < ActiveSupport::TestCase
     assert_nothing_raised { BrokenLinks::Subprocess.__send__(:signal, 'TERM', [ended]) }
   end
 
+  test 'the AI can write any text, or bytes that are not text' do
+    assert_equal "one\n— “hi”\n", ask_ai('echo "— “hi”" >> $1/links.txt')
+    assert_equal "one\n\uFFFD.\n", ask_ai("printf '\\342.\\n' >> $1/links.txt")
+    assert_equal '', ask_ai(': > $1/links.txt')
+    assert_includes File.read(file('ai.log')), '— “hi”'
+  end
+
   # Run a block while the system refuses our signals to some processes, as
   # AppArmor can.
   # @param protected [Proc] given a process ID, true if it's protected
@@ -407,7 +414,7 @@ class BrokenLinksRunTest < ActiveSupport::TestCase
     run =
       lambda do |*command|
         commands << command
-        ["noise\r\n#{"CHANGED: x\r\n" * results.shift}", Struct.new(:success?).new(success)]
+        ["noise \xE2\r\n#{"CHANGED: x\r\n" * results.shift}", Struct.new(:success?).new(success)]
       end
     # One request per project, even if a human reordered the file
     changes = [[7, 'f', 'old1', 'new1'], [8, 'f', 'old', 'new'], [7, 'g', 'old2', 'new2']]

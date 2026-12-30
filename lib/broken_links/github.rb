@@ -174,7 +174,7 @@ module BrokenLinks
       )
       return output.force_encoding(Encoding::UTF_8).scrub if status.success?
 
-      warn "A git command failed or took too long: #{errors.squish.truncate(200)}"
+      warn "A git command failed or took too long: #{errors.scrub.squish.truncate(200)}"
     end
   end
 end

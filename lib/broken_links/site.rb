@@ -66,6 +66,7 @@ module BrokenLinks
         Rails.root.join('script/heroku_run').to_s, "#{name}-bestpractices",
         'bundle', 'exec', 'rake', 'replace_links', "EDITS=#{request}"
       )
+      output = output.scrub
       done = output.lines(chomp: true).grep(/\A(?:CHANGED|REJECTED)/)
       raise Error, "Heroku command failed:\n#{output}" unless status.success? && done.size == edits.size
 

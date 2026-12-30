@@ -86,7 +86,8 @@ module BrokenLinks
     def read(file)
       return unless File.file?(file) && File.realpath(file) == File.join(File.realpath(@directory), file.delete_prefix(@directory))
 
-      File.read(file, MAX_WORKSHEET_BYTES)
+      # With a limit, Ruby gives us bytes, not text (and nil if it's empty).
+      String.new(File.read(file, MAX_WORKSHEET_BYTES).to_s, encoding: Encoding::UTF_8).scrub
     end
 
     def log(text)
