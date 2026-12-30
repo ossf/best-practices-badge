@@ -69,8 +69,11 @@ The application is configured by various environment variables:
   parentheses is each one's name there.
 * BADGEAPP_MAX_BROKEN_LINK_NOTIFICATIONS (default 10): Maximum number
   of broken-link warning emails to send in one batch run.
-* BADGEAPP_MAX_LINK_CHECKS (default 50): Maximum number of projects
+* BADGEAPP_MAX_LINK_CHECKS (default 0): Maximum number of projects
   whose links the rotation checks per "rake check_broken_links" run.
+  You must set this to turn on daily link checking. If it's 0, we only
+  warn people about broken links when they save, and (once any due
+  re-checks finish) broken links don't change any answers.
 * BADGEAPP_MAX_LINK_RECHECKS (default 20): Maximum number of projects
   with due re-checks per run, in addition to the rotation.
 * BADGEAPP_LINK_RECHECK_DAYS (R, default 3): Days between re-checks

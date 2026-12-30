@@ -26,7 +26,10 @@ module ProjectLinkChecking
   # (PostgreSQL IDs start at 1), and it keeps whodunnit a numeric string.
   SYSTEM_USER_ID = 0
 
-  MAX_LINK_CHECKS = (ENV['BADGEAPP_MAX_LINK_CHECKS'] || 50).to_i
+  # Off by default, because this can take away badges, and links often
+  # break as projects age. Before turning it on, or raising the limit a
+  # lot, estimate how many badges would be lost. See the plan's "Rollout".
+  MAX_LINK_CHECKS = (ENV['BADGEAPP_MAX_LINK_CHECKS'] || 0).to_i
   MAX_LINK_RECHECKS = (ENV['BADGEAPP_MAX_LINK_RECHECKS'] || 20).to_i
   MAX_BROKEN_LINK_NOTIFICATIONS =
     (ENV['BADGEAPP_MAX_BROKEN_LINK_NOTIFICATIONS'] || 10).to_i
@@ -311,9 +314,10 @@ module ProjectLinkChecking
     # The daily batch; see the plan's "The batch". If the canary or the
     # safeguard says our own network is the problem, it changes nothing.
     # @param today [Date]
+    # @param max_projects [Integer] the rotation's limit (0 turns it off)
     # @return [Hash] the run's summary, also emailed to the log list
     # rubocop:disable-next Metrics/MethodLength, Metrics/AbcSize
-    def check_projects_links(today: Time.now.utc.to_date)
+    def check_projects_links(today: Time.now.utc.to_date, max_projects: MAX_LINK_CHECKS)
       stopped_hosts = {}
       cache = {} # Per run; never the save check's shared cache
       new_checker =
@@ -327,7 +331,7 @@ module ProjectLinkChecking
       checks = []
       canary = new_checker.call
       if LINK_CANARY_URLS.all? { |url| canary.url_status(url) == :ok }
-        checks = link_checks(today, new_checker)
+        checks = link_checks(today, new_checker, max_projects)
         summary[:aborted] = 'safeguard' if link_safeguard_tripped?(checks)
       else
         summary[:aborted] = 'canary'
@@ -353,11 +357,11 @@ module ProjectLinkChecking
 
     # Re-checks that are due, then the rotation. A project is checked
     # once per run.
-    def link_checks(today, new_checker)
+    def link_checks(today, new_checker, max_projects)
       due = where(recheck_due_on: ..today)
             .reorder(:recheck_due_on, :id).limit(MAX_LINK_RECHECKS).to_a
       rotation = where.not(id: due.map(&:id))
-                      .reorder(Arel.sql(LINK_CHECK_ORDER)).limit(MAX_LINK_CHECKS)
+                      .reorder(Arel.sql(LINK_CHECK_ORDER)).limit(max_projects)
       due.map { |p| p.link_check(new_checker.call, p.due_link_urls(today), false) } +
         rotation.map { |p| p.link_check(new_checker.call, p.link_urls_in_use, true) }
     end

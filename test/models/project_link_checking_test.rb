@@ -245,7 +245,7 @@ class ProjectLinkCheckingTest < ActiveSupport::TestCase
       pending_findings: LinkFailureState.dump(nil, DOC => LinkFailureState.transition(nil, :fail, DAY0, base_url: false).first),
       recheck_due_on: DAY0
     )
-    summary = Project.check_projects_links(today: DAY0 + 3)
+    summary = Project.check_projects_links(today: DAY0 + 3, max_projects: 50)
     assert_nil summary[:aborted]
     assert_equal 2, entries[DOC][:failures]
     # Due projects aren't in that run's rotation.
@@ -257,8 +257,15 @@ class ProjectLinkCheckingTest < ActiveSupport::TestCase
 
     stub_request(:get, 'https://www.google.com/').to_return(status: 403)
     assert_no_changes -> { @project.reload.pending_findings } do
-      assert_equal 'canary', Project.check_projects_links(today: DAY0 + 6)[:aborted]
+      assert_equal 'canary', Project.check_projects_links(today: DAY0 + 6, max_projects: 50)[:aborted]
     end
+  end
+
+  test 'a limit of 0 turns the rotation off' do
+    stub = stub_request(:get, /./).to_return(status: 200)
+    assert_empty Project.check_projects_links(today: DAY0, max_projects: 0)[:counts]
+    assert_requested stub, times: ProjectLinkChecking::LINK_CANARY_URLS.size
+    assert_empty Project.where.not(last_link_check_at: nil)
   end
 
   test 'the rotation goes by the higher level, then least recently edited' do
@@ -288,11 +295,11 @@ class ProjectLinkCheckingTest < ActiveSupport::TestCase
   test 'the batch: safeguard and a failing project change nothing else' do
     stub_request(:get, /./).to_return(status: 200)
     Project.stub(:link_safeguard_tripped?, true) do
-      assert_equal 'safeguard', Project.check_projects_links(today: DAY0)[:aborted]
+      assert_equal 'safeguard', Project.check_projects_links(today: DAY0, max_projects: 50)[:aborted]
     end
     assert_nil @project.reload.last_link_check_at
     Project.stub(:find, ->(_id) { raise ActiveRecord::RecordNotFound }) do
-      assert_nil Project.check_projects_links(today: DAY0)[:aborted]
+      assert_nil Project.check_projects_links(today: DAY0, max_projects: 50)[:aborted]
     end
 
     @project.update_columns(recheck_due_on: DAY0)

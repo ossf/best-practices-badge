@@ -565,7 +565,7 @@ for the broken-link marker.
    project during the run), then send the log summary.
 
 `BADGEAPP_MAX_LINK_CHECKS` limits only the rotation. That's what lets us
-start slowly (currently 3 per day on staging and production).
+start slowly. It's 0 (off) by default; see "Rollout".
 
 **Stop a host after a 429.** Once any request to a host returns 429 in
 a run, every remaining URL on that host in that run counts as
@@ -673,7 +673,7 @@ and documented in `docs/implementation.md`:
 
 | Variable | Default | Meaning |
 | -------- | ------- | ------- |
-| `BADGEAPP_MAX_LINK_CHECKS` | 50 (set to 3 on staging and production for now) | existing: projects per run in the rotation |
+| `BADGEAPP_MAX_LINK_CHECKS` | 0 | existing: projects per run in the rotation (0 turns it off) |
 | `BADGEAPP_MAX_LINK_RECHECKS` | 20 | projects per run for due re-checks |
 | `BADGEAPP_LINK_RECHECK_DAYS` | 3 | R: days between re-checks of a failing URL |
 | `BADGEAPP_LINK_CONFIRM_FAILURES` | 3 | K: failures, on different days, needed to confirm |
@@ -883,14 +883,22 @@ destination; add content tests for the new summary fields.
 
 1. Implement on `pr3101-link-checks` (redoing the edited migration
    locally), run `rake default`, and push.
-2. Merge with `BADGEAPP_MAX_LINK_CHECKS=3` already set on staging and
-   production.
+2. Merge with the rotation off (`BADGEAPP_MAX_LINK_CHECKS` unset or 0), so
+   at first we only warn people when they save. On 2026-12-29 we checked
+   the 50 projects the rotation would check first (all gold). Of their
+   1,438 links, 202 failed (14 of those on one site having an outage), and
+   32 of the 50 projects would have lost at least one badge level. Those
+   were among the least recently edited projects, so we expected a lower
+   rate overall, but that was too many to leave to their owners. So before
+   turning on the rotation, help fix broken URLs, using scripts and AI to suggest replacements for a
+   human to review.
 3. Set `BADGEAPP_REPORT_LOG_EMAIL` once the
    `best-practices-badge-staging-log` and `best-practices-badge-log`
    lists exist, and watch the summaries.
 4. Before raising the limit much, implement phase 2 (GitHub links
    through the API).
-5. Raise the limit in steps (e.g., 10, then 30, then 100) as the
+5. Once far fewer projects would lose a level, turn on the rotation and
+   raise its limit in steps (e.g., 1, 3, 10, then 30) as the
    summaries show sensible results.
 
 ## Open questions
