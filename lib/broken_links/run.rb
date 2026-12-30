@@ -11,24 +11,35 @@ module BrokenLinks
     # @param site [Site]
     # @param state [State]
     # @param proposals [ChangeFile] where to put changes we propose
-    # @param refused [ChangeFile] where to put the AI's suggestions that we
-    #   refused
+    # @param refused [ChangeFile] where to put replacements that we refused
     # @param github [Github]
     # @param ai [Ai, nil]
     # @param apply [Boolean] true to really change the site's data
+    # @param saved_copy [#shared_text] see SavedCopy
     # @param out [IO] where to report
     # rubocop:disable-next Metrics/ParameterLists
-    def initialize(site:, state:, proposals:, refused:, github:, ai: nil, apply: false, checker: Checker.new, out: $stdout)
+    def initialize(
+      site:,
+      state:,
+      proposals:,
+      refused:,
+      github:,
+      ai: nil,
+      apply: false,
+      checker: Checker.new,
+      saved_copy: SavedCopy,
+      out: $stdout
+    )
       @site = site
       @state = state
       @proposals = proposals
-      @refused = refused
       @questions = Questions.new(ai, state, github) if ai
       @apply = apply
       @checker = checker
       @github = github
       @out = out
       @counts = Hash.new(0)
+      @decisions = Decisions.new(refused: refused, saved_copy: saved_copy, counts: @counts, out: out)
     end
 
     # @param ids [Array<Integer>] the projects to do; if none, the next ones
@@ -95,50 +106,32 @@ module BrokenLinks
       @counts[:replaced] += 1 if home_page.any?
       note = home_page.any? ? 'and GitHub has a new one' : 'so its owner must fix it'
       urls = broken_links(project, note)
-      found = urls.index_with { |url| finder.find(url) }.compact
-      home_page + found.flat_map { |url, replacement| replace(project, url, replacement) } +
-        ask(project, finder, urls - found.keys, found.transform_values(&:url))
+      home_page + replacements(project, finder, urls)
     end
 
-    def replace(project, url, replacement)
-      @counts[:replaced] += 1
-      project.link_locations[url].map do |field, old|
-        new = replacement.same_page ? "#{replacement.url}#{old[/#.*/]}" : replacement.url
-        [project['id'], field, old, new, replacement.reason]
-      end
+    # Use our rules, then ask the AI about the rest.
+    def replacements(project, finder, urls)
+      found = urls.index_with { |url| finder.find(url) }.compact
+      changes = found.to_h { |url, replacement| [url, @decisions.replace(project, url, replacement)] }.compact_blank
+      changes.values.flatten(1) +
+        ask(project, finder, urls - found.keys, found.slice(*changes.keys).transform_values(&:url))
     end
 
     # @param found [Hash{String=>String}] what the rules found, old => new
     def ask(project, finder, urls, found)
       return [] if urls.empty?
-      return urls.flat_map { |url| not_found(url, :not_found, 'no rule found a replacement') } unless @questions
+      return urls.flat_map { |url| @decisions.not_found(url, :not_found, 'no rule found a replacement') } unless @questions
+      return repository_gone(urls) if finder.project_repo_gone?
 
       say " Asking the AI about #{urls.size} link(s)"
       answers = note_repeats(@questions.answers(project, finder, urls, found))
-      urls.flat_map { |url| change_from(project, finder, url, answers[url]) }
+      urls.flat_map { |url| @decisions.use_answer(project, finder, url, answers[url]) }
     end
 
-    # @param answer [Worksheet::Answer]
-    def change_from(project, finder, url, answer)
-      return not_found(url, :unanswered, answer.problem) if answer.problem
-      return not_found(url, :none, "the AI found no replacement: #{answer.why}") unless answer.url
-
-      problem = finder.problem(answer.url, url)
-      return refuse(project, url, answer, problem) if problem
-
-      replace(project, url, Finder::Replacement.new(url: answer.url, reason: "found by AI: #{answer.why}", same_page: false))
-    end
-
-    def refuse(project, url, answer, problem)
-      reason = "#{problem} (the AI said: #{answer.why})"
-      @refused.add(project.link_locations[url].map { |field, old| [project['id'], field, old, answer.url, reason] })
-      not_found(url, :refused, "the AI suggested #{answer.url}, but #{problem}")
-    end
-
-    # @param count [Symbol] what to count it as
-    def not_found(url, count, why)
-      @counts[count] += 1
-      say " #{url}: #{why}"
+    # @return [Array] nothing
+    def repository_gone(urls)
+      @counts[:repository_gone] += urls.size
+      say " Its repository is gone, so we won't ask the AI about #{urls.size} link(s)"
     end
 
     # One new page for several old ones can be right (e.g., pyproject.toml

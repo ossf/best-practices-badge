@@ -80,6 +80,11 @@ class BrokenLinksRunTest < ActiveSupport::TestCase
     )
   end
 
+  # @param shared [Hash{String=>Float}] old URL => how much text is the same
+  def fake_saved_copy(shared)
+    Object.new.tap { |fake| fake.define_singleton_method(:shared_text) { |old, _new| shared[old] } }
+  end
+
   def run_it(site, today: TODAY, checker: default_checker, call: {}, **)
     out = StringIO.new
     state = BrokenLinks::State.new(file('state.json'), today: today)
@@ -89,7 +94,7 @@ class BrokenLinksRunTest < ActiveSupport::TestCase
       BrokenLinks::Run.new(
         site: site, state: state, proposals: BrokenLinks::ChangeFile.new(file('proposals.tsv')),
         refused: BrokenLinks::ChangeFile.new(file('refused.tsv')), checker: checker,
-        github: github, out: out, **
+        github: github, out: out, saved_copy: fake_saved_copy({}), **
       )
     [run.call(**call), out.string]
   end
@@ -248,14 +253,40 @@ class BrokenLinksRunTest < ActiveSupport::TestCase
     counts, output = run_it(site, ai: FakeAi.new('https://evil.example.com/y'), apply: true)
     assert_equal 1, counts[:refused]
     why = "it isn't on a site we accept"
-    assert_includes output, "#{gone(:a)}: the AI suggested https://evil.example.com/y, but #{why}"
+    assert_includes output, "#{gone(:a)}: we refused https://evil.example.com/y because #{why}"
     expected = [
       %w[project field old new reason],
-      ['5', 'contribution_justification', "#{gone(:a)}#a", 'https://evil.example.com/y', "#{why} (the AI said: Reason 1)"]
+      ['5', 'contribution_justification', "#{gone(:a)}#a", 'https://evil.example.com/y', "#{why} (found by AI: Reason 1)"]
     ]
     assert_equal expected, CSV.read(file('refused.tsv'), col_sep: "\t")
     assert_equal 1, CSV.read(file('proposals.tsv'), col_sep: "\t").size
     assert_empty site.requests
+  end
+
+  test 'it refuses a page that differs from an old copy, whatever found it' do
+    stub_repository_status(status: 403)
+    site = FakeSite.new([
+                          project(5, contribution_justification: "#{OLD} #{gone(:a)} #{gone(:b)}",
+                          crypto_published_justification: '')
+                        ])
+    ai = FakeAi.new(NEW, NEW)
+    counts, output = run_it(site, ai: ai, saved_copy: fake_saved_copy({ OLD => 0.499, gone(:a) => 0.03, gone(:b) => 0.5 }))
+    assert_equal({ projects: 1, broken: 4, refused: 2, replaced: 1 }, counts)
+    assert_includes output, "#{OLD}: we refused #{NEW} because it shares 49% of its text with an old copy (the same page"
+    assert_includes output, "#{gone(:a)}: we refused #{NEW} because it shares 3% "
+    assert_includes output, '(found by AI: Reason 2; shares 50% of its text with an old copy)'
+    assert_no_match(/already found/, ai.worksheets.first) # We don't tell the AI what we refused
+    assert_equal 1, BrokenLinks::ChangeFile.read(file('proposals.tsv')).size
+  end
+
+  test "it doesn't ask the AI if the project's repository is gone" do
+    text = "#{OLD} #{gone(:a)} #{gone(:b)}"
+    site = FakeSite.new([project(5, repo_url: 'https://github.com/our/gone', contribution_justification: text)])
+    ai = FakeAi.new
+    counts, output = run_it(site, ai: ai)
+    assert_equal({ projects: 1, broken: 5, replaced: 1, repository_gone: 2 }, counts) # Rules still work
+    assert_includes output, "Its repository is gone, so we won't ask the AI about 2 link(s)"
+    assert_empty ai.worksheets
   end
 
   test "a worksheet ignores answers that we can't be sure about" do

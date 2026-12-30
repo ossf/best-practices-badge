@@ -72,7 +72,9 @@ one that can only read public data.
    `.github` repository, as GitHub does. For GitHub, it makes a temporary clone without file contents, which
    usually takes seconds, and deletes it after each project. (We tried
    GitHub's API first, but without a token it allows only 60 requests an hour.)
-4. It asks the AI about all of a project's remaining links at once (at most 15
+4. If the project's own repository is gone (404 or 410), it stops there, and says
+   how many links that affects. Its owner must fix that first, and the AI would
+   have little to work with. Otherwise, it asks the AI about all of a project's remaining links at once (at most 15
    at a time), since what it learns about one often helps with the others. It
    gives the AI a worksheet: a text file with a block for each link, where the AI
    fills in the new URL (or `NONE`) and why. Each block already has what we
@@ -101,10 +103,18 @@ one that can only read public data.
    * a site that the commit that removed the old file points to, in its message or
      in lines it added. On GitHub, that's only the exact repository.
 
-   We never use archives. If we refuse the AI's answer, we say what it was
-   and why, and write it to `,broken-links/SITE/refused-TIME.tsv`. The
-   worksheets, and what the AI said, are in `,broken-links/ai.log`.
-6. If nothing passes, it leaves the link alone. The site's own checks will
+   We never link to archives. The worksheets, and what the AI said, are in
+   `,broken-links/ai.log`.
+6. It compares the new page with the Internet Archive's newest copy of the old
+   one, whether a rule or the AI found the new page. If they share less than 50% of
+   their text, we refuse the new page. (See `lib/broken_links/saved_copy.rb` for why
+   it's 50%.) If there's no usable copy, or the old link was to GitHub (where Git
+   tells us more), we depend on the other checks.
+
+   If we refuse a page in step 5 or 6, we say why, and write it to
+   `,broken-links/SITE/refused-TIME.tsv`. Some of those are right (e.g., a page that
+   was rewritten), so they're worth a look if you have time.
+7. If nothing passes, it leaves the link alone. The site's own checks will
    eventually warn the owner.
 
 Don't expect it to fix every link. We want to fix enough that people can handle

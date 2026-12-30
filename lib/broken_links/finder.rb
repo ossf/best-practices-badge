@@ -69,6 +69,15 @@ module BrokenLinks
       current_name(match[:name]) if match
     end
 
+    # If so, there's little to find the project's pages with, and its owner
+    # must fix the entry anyway, so it isn't worth the AI's time.
+    # @return [Boolean] true if a server says that the project's repository
+    #   isn't there, wherever it was
+    def project_repo_gone?
+      url = LinkChecker.normalize_url(@project[:repo_url])
+      url.present? && @checker[url].not_there
+    end
+
     # Does the new URL work, and can we believe that it does?
     def works?(new_url, old_url)
       return false if new_url == old_url || !ProjectLinkChecking::REPLACEMENT_URL.match?(new_url)
