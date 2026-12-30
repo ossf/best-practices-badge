@@ -29,7 +29,10 @@ parser =
     o.on('--ai-dir DIR', "The AI's workspace (default ,broken-links/ai)") { |dir| options[:ai_dir] = dir }
     o.on('--ai-timeout SECONDS', Integer, "Time for each question (default #{options[:timeout]})") { |n| options[:timeout] = n }
     o.on('--days N', Integer, "Don't redo what we did in the last N days (default #{options[:days]})") { |n| options[:days] = n }
-    o.on('-h', '--help', 'Show this') { puts o; exit }
+    o.on('-h', '--help', 'Show this') do
+      puts o
+      exit
+    end
   end
 
 begin
@@ -54,9 +57,10 @@ begin
   counts =
     BrokenLinks::Run.new(
       site: site, ai: ai, proposals: proposals, apply: options[:apply],
+      github: BrokenLinks::Github.new("#{directory}/clones"),
       state: BrokenLinks::State.new("#{directory}/state.json", keep_days: options[:days])
     ).call(ids: ids, limit: options[:limit])
-rescue BrokenLinks::Site::Error, BrokenLinks::Github::Error, BrokenLinks::Ai::Error => e
+rescue BrokenLinks::Site::Error, BrokenLinks::Ai::Error => e
   abort "Stopped: #{e.message}"
 end
 

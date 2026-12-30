@@ -21,29 +21,18 @@ module BrokenLinks
     # names a specific version, and we mustn't switch to another.
     GITHUB_FILE = %r{\A/(?<kind>blob|tree)/#{Github::BRANCH}/(?<path>[^?]+?)/?(?:\?.*)?\z}
 
-    # Names that say little, so another file with that name may be unrelated
-    GENERIC_NAME = /\A(?:readme|index|main|setup|config|package|license|licence|copying|makefile|__init__)\b/i
-
-    # Documents about a whole project. The same name elsewhere (e.g., in
-    # packages/foo/) is about only part of it.
-    PROJECT_DOCUMENT =
-      /\A(?:contributing|security|change-?log|changes|news|code[_-]of[_-]conduct|governance|maintainers|dco|support|roadmap)\b/i
-    PROJECT_DOCUMENT_DIRECTORY = /\A(?:\.|\.github|docs?)\z/i
-
-    # Other projects' files, or files that aren't about the project
-    UNRELATED_DIRECTORY =
-      %r{(?:\A|/)(?:vendor|third[_-]?party|node_modules|external|deps|examples?|templates?|tests?|testdata|fixtures)/}i
-
     MISSING_PAGE = 'no-such-page-fd3b1c'
 
     # @param project [ProjectData]
     # @param checker [Checker]
     # @param github [Github]
-    # @param ask_ai [#call, nil] given a URL, returns an AI's suggestion
+    # @param ask_ai [#call, nil] given a URL and facts about it (a
+    #   Hash), returns an AI's suggestion
     def initialize(project, checker:, github:, ask_ai: nil)
       @project = project
       @checker = checker
       @github = github
+      @moved_path = MovedPath.new(github)
       @ask_ai = ask_ai
       @scope = Scope.new([project[:repo_url], project[:homepage_url]])
     end
@@ -85,14 +74,36 @@ module BrokenLinks
     end
 
     def github_replacement(url, match)
-      repo = @github.repo(match[:name])
-      return project_repo_replacement(url, match) unless repo
+      name = current_name(match[:name])
+      return project_repo_replacement(url, match) unless name
 
+      kind, old_path = github_file(match)
+      return unless kind
+
+      path, reason = @moved_path.find(name, kind, old_path)
+      replacement(@github.file_url(name, kind, path), url, reason) if path
+    end
+
+    # @return [String, nil] a repository's OWNER/REPO now, nil if it's gone
+    def current_name(name)
+      answer = @checker["https://github.com/#{name}"]
+      GITHUB_URL.match(answer.final_url)&.[](:name) if answer.status == :ok
+    end
+
+    # @return [Array(String, String), nil] its kind and path
+    def github_file(match)
       file = GITHUB_FILE.match(match[:rest].to_s)
-      return unless file
+      [file[:kind], CGI.unescape(file[:path].gsub('+', '%2B'))] if file
+    end
 
-      path, reason = github_path(repo, file[:kind], CGI.unescape(file[:path].gsub('+', '%2B')))
-      replacement(@github.file_url(repo, file[:kind], path), url, reason) if path
+    # What Git's history says about a missing file, to help an AI
+    # @return [Hash{String=>String}]
+    def history(url)
+      match = GITHUB_URL.match(url)
+      name = current_name(match[:name]) if match
+      _kind, path = github_file(match) if name
+      commit = @github.removed_by(name, path) if path
+      commit ? commit.facts : {}
     end
 
     # The repository moved to another owner without a redirect
@@ -101,32 +112,6 @@ module BrokenLinks
       return unless ours && ours[:name].split('/').last.casecmp?(match[:name].split('/').last)
 
       replacement("https://github.com/#{ours[:name]}#{match[:rest]}", url, "the project's current repository")
-    end
-
-    # @return [Array(String, String), nil] the path now, and how we know
-    def github_path(repo, kind, path)
-      type = @github.paths(repo)
-      same_kind = type.keys.select { |other| type[other] == kind }
-      same_path = same_kind.select { |other| other.casecmp?(path) }
-      return [same_path.first, 'same path, but another branch or letter case'] if same_path.one?
-
-      renamed = @github.renamed_path(repo, path) if kind == 'blob' && type.any?
-      return [renamed, "a rename in Git's history"] if renamed
-
-      named = same_name(same_kind, path)
-      [named, 'the only file with that name'] if named
-    end
-
-    def same_name(paths, path)
-      name = File.basename(path)
-      return if GENERIC_NAME.match?(name)
-
-      found = paths.select { |other| File.basename(other).casecmp?(name) }
-      return unless found.one?
-      return if UNRELATED_DIRECTORY.match?(found.first) && !UNRELATED_DIRECTORY.match?(path)
-      return if PROJECT_DOCUMENT.match?(name) && !PROJECT_DOCUMENT_DIRECTORY.match?(File.dirname(found.first))
-
-      found.first
     end
 
     # The same page, after a common kind of change to a site
@@ -144,7 +129,7 @@ module BrokenLinks
     end
 
     def ai_replacement(url)
-      new_url = @ask_ai&.call(url)
+      new_url = @ask_ai&.call(url, history(url))
       return unless new_url && @scope.include?(new_url, url) && specific?(new_url) && works?(new_url, url)
       return if @scope.exclude?(@checker[new_url].final_url, url)
 

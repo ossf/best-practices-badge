@@ -32,11 +32,7 @@ You can instead use `--apply` to make changes as it finds them. Add
 ## What you need
 
 * A development environment for this app. It doesn't use your database.
-* Optionally, `gh` and a `GH_TOKEN`. If `GH_TOKEN` is set, we use `gh` to read
-  from GitHub. Otherwise we use plain HTTPS, but GitHub allows only 60 of those
-  requests an hour, so the script may stop early. If it does, it hasn't lost
-  anything: just run it again later. If you're logged in with `gh`, you can
-  run `GH_TOKEN="$(gh auth token)" script/fix_broken_links`.
+* `git` and `timeout` (from GNU coreutils). You don't need a GitHub account.
 * To make changes: the `heroku` command, logged in, and a deployed version of
   this app that has the `replace_links` rake task.
 * To use AI: `compart` and `pi`, set up as described below.
@@ -70,9 +66,12 @@ one that can only read public data.
    day, so run the script again then.
 3. It tries rules, e.g., the file was renamed in Git's history, the same path
    is on the default branch, or the repository moved to the project's current
-   one.
+   one. For GitHub, it makes a temporary clone without file contents, which
+   usually takes seconds, and deletes it after each project. (We tried
+   GitHub's API first, but without a token it allows only 60 requests an hour.)
 4. If no rule works, it asks the AI, and waits up to 10 minutes for an answer.
-   It remembers answers for 30 days.
+   It remembers answers for 30 days. If a commit removed the file, we tell the
+   AI about that commit, since its message often says where things went.
 5. It checks every new URL. It must work now, and not merely redirect to a
    front page. If the site claims that every page exists, we don't believe it.
    We accept the AI's answer only if it's a specific page on the old link's

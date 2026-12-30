@@ -77,7 +77,8 @@ class BrokenLinksRunTest < ActiveSupport::TestCase
     state = BrokenLinks::State.new(file('state.json'), today: today)
     run =
       BrokenLinks::Run.new(
-        site: site, state: state, proposals: file('proposals.tsv'), checker: checker, github: nil, out: out, **
+        site: site, state: state, proposals: file('proposals.tsv'), checker: checker,
+        github: BrokenLinks::Github.new(file('clones')), out: out, **
       )
     [run.call(**call), out.string]
   end
@@ -181,48 +182,6 @@ class BrokenLinksRunTest < ActiveSupport::TestCase
     assert_predicate checker, :network_ok?
   ensure
     %w[a.example.org b.example.org github.com www.google.com].each { |host| Rails.cache.delete("dns:#{host}") }
-  end
-
-  def with_gh_token(value)
-    old = ENV.fetch('GH_TOKEN', nil)
-    ENV['GH_TOKEN'] = value
-    yield
-  ensure
-    ENV['GH_TOKEN'] = old
-  end
-
-  test 'github: with GH_TOKEN, uses gh, asks once, and tells missing from an error' do
-    status = Struct.new(:success?)
-    answers = [['{"full_name":"a/b"}', '', status.new(true)], ['', 'gh: Not Found (HTTP 404)', status.new(false)]]
-    github = BrokenLinks::Github.new
-    with_gh_token('fake') do
-      Open3.stub(:capture3, ->(*command) { answers.shift || raise(KeyError, "Unexpected #{command}") }) do
-        2.times { assert_equal({ 'full_name' => 'a/b' }, github.repo('a/b')) }
-        2.times { assert_nil github.repo('a/gone') }
-      end
-      Open3.stub(:capture3, ['', 'gh: rate limit (HTTP 403)', status.new(false)]) do
-        assert_raises(BrokenLinks::Github::Error) { github.repo('a/c') }
-      end
-    end
-  end
-
-  test 'github: without GH_TOKEN, uses https and not gh' do
-    api = 'https://api.github.com/repos/a'
-    moved = 'https://api.github.com/repositories/1'
-    stub_request(:get, "#{api}/old").to_return(status: 301, headers: { 'Location' => moved })
-    stub_request(:get, moved).to_return(body: '{"full_name":"a/b"}')
-    stub_request(:get, "#{api}/gone").to_return(status: 404)
-    stub_request(:get, "#{api}/limited").to_return(status: 403)
-    stub_request(:get, "#{api}/down").to_return(status: 500)
-    github = BrokenLinks::Github.new
-    Open3.stub(:capture3, ->(*) { flunk 'should not use gh' }) do
-      [nil, ''].each { |value| with_gh_token(value) { assert_equal({ 'full_name' => 'a/b' }, github.repo('a/old')) } }
-      with_gh_token(nil) do
-        assert_nil github.repo('a/gone')
-        assert_match(/403.*GH_TOKEN/, assert_raises(BrokenLinks::Github::Error) { github.repo('a/limited') }.message)
-        assert_no_match(/GH_TOKEN/, assert_raises(BrokenLinks::Github::Error) { github.repo('a/down') }.message)
-      end
-    end
   end
 
   test 'site: reads projects by level and sends changes to Heroku' do

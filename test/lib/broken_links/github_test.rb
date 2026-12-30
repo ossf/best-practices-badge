@@ -1,0 +1,106 @@
+# frozen_string_literal: true
+
+# Copyright the Linux Foundation and the
+# OpenSSF Best Practices badge contributors
+# SPDX-License-Identifier: MIT
+
+require 'test_helper'
+
+# These clone a small local repository with the real "git". Use classes in
+# lib/ only inside methods and tests; see database_boot_retry_test.rb.
+class BrokenLinksGithubTest < ActiveSupport::TestCase
+  NAME = 'our/tool'
+
+  setup do
+    @directory = Rails.root.join("tmp/broken_links_github_test_#{Process.pid}").to_s
+    @source = "#{@directory}/#{NAME}"
+    FileUtils.mkdir_p(@source)
+    git('init', '--quiet', '--initial-branch=2.12')
+    git('config', 'uploadpack.allowFilter', 'true')
+    git('config', 'uploadpack.allowAnySHA1InWant', 'true')
+  end
+
+  teardown { FileUtils.rm_rf(@directory) }
+
+  def git(*)
+    identity = ['-c', 'user.name=Test', '-c', 'user.email=test@example.org', '-c', 'commit.gpgSign=false']
+    assert system('git', '-C', @source, *identity, *), 'git failed'
+  end
+
+  # @param files [Hash{String=>String, nil}] path => content, nil to delete
+  def commit(message, files)
+    files.each do |path, content|
+      file = "#{@source}/#{path}"
+      FileUtils.mkdir_p(File.dirname(file))
+      content ? File.write(file, content) : FileUtils.rm(file)
+    end
+    git('add', '--all')
+    git('commit', '--quiet', '--no-verify', '-m', message)
+  end
+
+  def github(**)
+    BrokenLinks::Github.new("#{@directory}/clones", base: "file://#{@directory}/", **)
+  end
+
+  def text(name)
+    Array.new(20) { |n| "#{name} line #{n}\n" }.join
+  end
+
+  test 'follows only renames we can be sure of' do
+    a, b, c, d, e = %w[a b c d e].map { |name| text(name) }
+    commit('Start', 'CONDUCT.md' => a, 'x/cfg.cjs' => b, 'reqs.txt' => c, 'setup.py' => d, 'gone.md' => e, 'é [x].md' => text('f'),
+                    'old/p/1' => text('1'), 'old/p/2' => text('2'), 'one/q' => text('q'),
+                    'split/1' => text('s1'), 'split/2' => text('s2'))
+    commit('Move', 'CONDUCT.md' => nil, 'mid.md' => a, 'x/cfg.cjs' => nil, 'x/cfg.mjs' => "#{b}more\n",
+                   'reqs.txt' => nil, 'reqs_test.txt' => c, 'setup.py' => nil, 'pyproject.toml' => "#{d}more\n",
+                   'é [x].md' => nil, 'docs/é.md' => text('f'),
+                   'old/p/1' => nil, 'old/p/2' => nil, 'new/r/1' => text('1'), 'new/r/2' => text('2'),
+                   'one/q' => nil, 'two/q' => text('q'),
+                   'split/1' => nil, 'split/2' => nil, 's/1' => text('s1'), 't/2' => text('s2'))
+    commit("Remove gone.md\n\nSee mid.md.", 'gone.md' => nil)
+    commit('Move again', 'mid.md' => nil, 'docs/behave.md' => a)
+
+    github = github()
+    expected = {
+      'CONDUCT.md' => 'docs/behave.md', 'x/cfg.cjs' => 'x/cfg.mjs', 'é [x].md' => 'docs/é.md', 'old/p' => 'new/r',
+      'old' => nil, 'reqs.txt' => nil, 'setup.py' => nil, 'one' => nil, 'split' => nil, 'gone.md' => nil, 'never.md' => nil
+    }
+    assert_equal(expected, expected.keys.index_with { |path| github.renamed_path(NAME, path) })
+    assert_equal %w[blob tree], github.paths(NAME).values_at('docs/behave.md', 'docs')
+
+    removed = github.removed_by(NAME, 'gone.md')
+    assert_equal ["Remove gone.md\n\nSee mid.md.", [['D', 'gone.md']]], [removed.message, removed.files]
+    assert_match(/\A\d{4}-\d\d-\d\d\z/, removed.date)
+    assert_includes github.removed_by(NAME, 'split').facts.values.last, 'R split/1 to s/1; R split/2 to t/2'
+    assert_nil github.removed_by(NAME, 'never.md')
+    assert_nil github.removed_by(NAME, 'CONDUCT.md')
+
+    # The default branch is a version, so don't name it.
+    assert_equal 'https://github.com/our/tool/blob/HEAD/docs/a%20b', github.file_url(NAME, 'blob', 'docs/a b')
+    github.clear
+    assert_not Dir.exist?("#{@directory}/clones")
+  end
+
+  test 'gives up on files that are renamed endlessly' do
+    7.times { |n| commit("Move #{n}", { "#{n}.md" => text('a') }.merge(n.zero? ? {} : { "#{n - 1}.md" => nil })) }
+    assert_nil github.renamed_path(NAME, '0.md')
+    assert_equal '6.md', github.renamed_path(NAME, '3.md')
+  end
+
+  test 'names a usual default branch' do
+    git('checkout', '--quiet', '-b', 'main')
+    commit('Start', 'a' => 'a')
+    assert_equal 'https://github.com/our/tool/tree/main/a', github.file_url(NAME, 'tree', 'a')
+  end
+
+  test 'if it cannot clone, it knows nothing' do
+    github = github()
+    _out, errors =
+      capture_io do
+      assert_empty github.paths('our/missing')
+      assert_nil github.renamed_path('our/missing', 'a')
+      assert_nil github.removed_by('our/missing', 'a')
+    end
+    assert_equal 1, errors.scan('A git command failed').size
+  end
+end

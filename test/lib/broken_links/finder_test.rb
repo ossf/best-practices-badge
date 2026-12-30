@@ -15,12 +15,16 @@ class BrokenLinksFinderTest < ActiveSupport::TestCase
   # (see database_boot_retry_test.rb).
   REPO = 'https://github.com/our/tool'
 
-  # Stands in for GitHub's API
-  def fake_github(answers)
-    BrokenLinks::Github.new.tap do |github|
-      github.define_singleton_method(:api) do |path|
-        answers.fetch(path) { raise(KeyError, "Unexpected request: #{path}") }
-      end
+  # Stands in for a clone
+  # @param paths [Array<String>] files in the default branch
+  # @param renamed [Hash{String=>String}] old path => its path now
+  # @param removed [Hash{String=>BrokenLinks::Commit}]
+  def fake_github(paths: [], renamed: {}, removed: {})
+    BrokenLinks::Github.new(Rails.root.join('tmp/no-such-clones').to_s).tap do |github|
+      github.define_singleton_method(:paths) { |_name| paths.index_with { |path| path.include?('.') ? 'blob' : 'tree' } }
+      github.define_singleton_method(:renamed_path) { |_name, path| renamed[path] }
+      github.define_singleton_method(:removed_by) { |_name, path| removed[path] }
+      github.define_singleton_method(:git) { |*| "main\n" }
     end
   end
 
@@ -31,83 +35,67 @@ class BrokenLinksFinderTest < ActiveSupport::TestCase
   # @param works [Hash{String=>String}] working URL => where it leads
   def finder(works, github: {}, homepage: 'https://tool.example.org/', ask_ai: nil)
     checker = Hash.new { |_hash, url| answer(status: :fail, final_url: url, not_there: true) }
-    works.each { |url, final| checker[url] = answer(status: :ok, final_url: final, not_there: false) }
+    works.reverse_merge(REPO => REPO).each { |url, final| checker[url] = answer(status: :ok, final_url: final, not_there: false) }
     project = BrokenLinks::ProjectData.new('repo_url' => REPO, 'homepage_url' => homepage)
-    BrokenLinks::Finder.new(project, checker: checker, github: fake_github(github), ask_ai: ask_ai)
+    BrokenLinks::Finder.new(project, checker: checker, github: fake_github(**github), ask_ai: ask_ai)
   end
 
   def same(*urls)
     urls.index_with(&:itself)
   end
 
-  def tree(*paths, **options)
-    {
-      'repos/our/tool' => { 'full_name' => 'our/tool', 'default_branch' => 'main' },
-      'repos/our/tool/git/trees/main?recursive=1' =>
-        { 'truncated' => false, 'tree' => paths.map { |path| { 'path' => path, 'type' => 'blob' } } }.merge(options)
-    }
-  end
-
-  def rename(old, new, changes: 0)
-    path = "repos/our/tool/commits?per_page=1&path=#{ERB::Util.url_encode(old)}"
-    files = new ? [{ 'filename' => new, 'previous_filename' => old, 'changes' => changes }] : []
-    { path => [{ 'sha' => old }], "repos/our/tool/commits/#{old}" => { 'files' => files } }
-  end
-
   test 'a repository that moved without a redirect' do
-    github = { 'repos/old/tool' => nil, 'repos/old/other' => nil }
     new_url = "#{REPO}/releases"
-    found = finder(same(new_url), github: github).find('https://github.com/old/tool/releases')
+    found = finder(same(new_url)).find('https://github.com/old/tool/releases')
     assert_equal [new_url, true], [found.url, found.same_page]
-    assert_nil finder(same("#{REPO}/x"), github: github).find('https://github.com/old/other/x')
-    assert_nil finder({}, github: github).find('https://github.com/old/tool/releases')
+    assert_nil finder(same("#{REPO}/x")).find('https://github.com/old/other/x')
+    assert_nil finder({}).find('https://github.com/old/tool/releases')
   end
 
   test 'files that moved within a repository' do
-    no_rename = { "repos/our/tool/commits?per_page=1&path=#{ERB::Util.url_encode('a/File.java')}" => nil }
     [
-      ['LICENSE.md', 'license.md', {}],
-      ['CONTRIBUTING.md', '.github/CONTRIBUTING.md', rename('CONTRIBUTING.md', nil)],
-      ['a/File.java', 'src/b/File.java', no_rename],
-      ['CONDUCT.md', 'docs/behave.md', rename('CONDUCT.md', 'docs/behave.md')],
-      ['x/cfg.cjs', 'x/cfg.mjs', rename('x/cfg.cjs', 'x/cfg.mjs', changes: 9)],
-      ['one.md', 'three x.md', rename('one.md', 'two.md').merge(rename('two.md', 'three x.md'))]
-    ].each do |old, new, history|
-      new_url = "#{REPO}/blob/main/#{ERB::Util.url_encode(new).gsub('%2F', '/')}"
-      found = finder(same(new_url), github: tree(new).merge(history)).find("#{REPO}/blob/master/#{old}")
+      ['LICENSE.md', 'license.md', {}], ['CONTRIBUTING.md', '.github/CONTRIBUTING.md', {}],
+      ['a/File.java', 'src/b/File.java', {}], ['CONDUCT.md', 'docs/be have.md', { 'CONDUCT.md' => 'docs/be have.md' }],
+      ['docs/proposals', 'plans', { 'docs/proposals' => 'plans' }]
+    ].each do |old, new, renamed|
+      kind = new.include?('.') ? 'blob' : 'tree'
+      new_url = "#{REPO}/#{kind}/main/#{new.sub(' ', '%20')}"
+      found = finder(same(new_url), github: { paths: [new], renamed: renamed }).find("#{REPO}/#{kind}/master/#{old}")
       assert_equal new_url, found&.url, old
     end
-  end
-
-  test 'a default branch named for a version' do
-    github = tree('LICENSE.md').transform_keys { |key| key.sub('/main?', '/2.12?') }
-    github['repos/our/tool'] = { 'full_name' => 'our/tool', 'default_branch' => '2.12' }
-    new_url = "#{REPO}/blob/HEAD/LICENSE.md"
-    assert_equal new_url, finder(same(new_url), github: github).find("#{REPO}/blob/main/license.md")&.url
+    # We use the repository's current name
+    works = { 'https://github.com/old/name' => REPO }.merge(same("#{REPO}/blob/main/docs/a.md"))
+    found = finder(works, github: { paths: ['docs/a.md'] }).find('https://github.com/old/name/blob/main/a.md')
+    assert_equal "#{REPO}/blob/main/docs/a.md", found.url
   end
 
   test 'files we must not guess about' do
     [
-      ['requirements.txt', ['requirements_test.txt'], rename('requirements.txt', 'requirements_test.txt', changes: 5)],
-      ['reqs.txt', ['reqs_test.txt'], rename('reqs.txt', 'reqs_test.txt')], # Same content, but a new purpose
-      ['README.rst', ['sub/README.rst'], {}], # A generic name
-      ['CHANGELOG.md', ['packages/a/CHANGELOG.md'], {}], # Only part of the project
-      ['ci.yml', ['third_party/lib/ci.yml'], {}], # Someone else's
-      ['ci.yml', ['a/ci.yml', 'b/ci.yml'], {}],
-      ['gone.md', ['other.md'], {}]
-    ].each do |old, paths, history|
-      history = rename(old, nil) if history.empty?
+      ['README.rst', ['sub/README.rst']], # A generic name
+      ['CHANGELOG.md', ['packages/a/CHANGELOG.md']], # Only part of the project
+      ['ci.yml', ['third_party/lib/ci.yml']], # Someone else's
+      ['ci.yml', ['a/ci.yml', 'b/ci.yml']], ['gone.md', ['other.md']]
+    ].each do |old, paths|
       works = same(*paths.map { |path| "#{REPO}/blob/main/#{path}" })
-      assert_nil finder(works, github: tree(*paths).merge(history)).find("#{REPO}/blob/main/#{old}"), old
+      assert_nil finder(works, github: { paths: paths }).find("#{REPO}/blob/main/#{old}"), old
     end
+    github = { paths: ['docs/a.md'] }
     works = same("#{REPO}/blob/main/docs/a.md")
-    # A tag is a specific version; an incomplete list can't show a name is unique
-    assert_nil finder(works, github: tree('docs/a.md')).find("#{REPO}/blob/v1.0/a.md")
-    assert_nil finder(works, github: tree('docs/a.md', 'truncated' => true)).find("#{REPO}/blob/main/a.md")
-    assert_nil finder(works, github: tree('docs/a.md')).find("#{REPO}/isues")
-    # Renamed endlessly
-    loop_history = rename('a.md', 'b.md').merge(rename('b.md', 'a.md'))
-    assert_nil finder({}, github: tree('c.md').merge(loop_history)).find("#{REPO}/blob/main/a.md")
+    assert_nil finder(works, github: github).find("#{REPO}/blob/v1.0/a.md") # A tag is a specific version
+    assert_nil finder(works, github: github).find("#{REPO}/isues")
+  end
+
+  test 'we tell the AI about the commit that removed a file' do
+    files = [['D', 'a.md'], ['M', 'b.toml'], ['R100', 'c', 'd']]
+    commit = BrokenLinks::Commit.new(id: 'abc', date: '2026-01-02', message: 'Move a to b', files: files)
+    facts = []
+    ask = ->(url, more) { (facts << [url, more]) && nil }
+    urls = ["#{REPO}/blob/main/a.md", "#{REPO}/blob/main/never.md", "#{REPO}/isues", 'https://docs.example.net/x']
+    urls.each { |url| finder({}, github: { removed: { 'a.md' => commit } }, ask_ai: ask).find(url) }
+    expected = {
+      'Commit that removed it' => 'abc (2026-01-02): Move a to b', 'Other files that commit changed' => 'M b.toml; R c to d'
+    }
+    assert_equal urls.zip([expected, {}, {}, {}]), facts
   end
 
   test 'common changes to a site' do
@@ -141,13 +129,13 @@ class BrokenLinksFinderTest < ActiveSupport::TestCase
     ]
     works = same(*ok, *refused)
     (ok.product([true]) + refused.product([false])).each do |new, accepted|
-      found = finder(works, ask_ai: ->(_url) { new }).find(old)
+      found = finder(works, ask_ai: ->(_url, _facts) { new }).find(old)
       accepted ? assert_equal([new, 'found by AI', false], found&.deconstruct_keys(nil)&.values) : assert_nil(found, new)
     end
-    assert_nil finder({}, ask_ai: ->(_url) { ok.first }).find(old)
-    assert_nil finder(works, ask_ai: ->(_url) {}).find(old)
+    assert_nil finder({}, ask_ai: ->(_url, _facts) { ok.first }).find(old)
+    assert_nil finder(works, ask_ai: ->(_url, _facts) {}).find(old)
     redirected = { ok.first => 'https://evil.example.com/y' }
-    assert_nil finder(redirected, ask_ai: ->(_url) { ok.first }).find(old)
+    assert_nil finder(redirected, ask_ai: ->(_url, _facts) { ok.first }).find(old)
   end
 
   test 'an unusable project URL allows nothing extra' do

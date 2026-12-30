@@ -15,11 +15,12 @@ module BrokenLinks
     # @param site [Site]
     # @param state [State]
     # @param proposals [String] file to write proposed changes to (TSV)
+    # @param github [Github]
     # @param ai [Ai, nil]
     # @param apply [Boolean] true to really change the site's data
     # @param out [IO] where to report
     # rubocop:disable-next Metrics/ParameterLists
-    def initialize(site:, state:, proposals:, ai: nil, apply: false, checker: Checker.new, github: Github.new, out: $stdout)
+    def initialize(site:, state:, proposals:, github:, ai: nil, apply: false, checker: Checker.new, out: $stdout)
       @site = site
       @state = state
       @proposals = proposals
@@ -68,6 +69,8 @@ module BrokenLinks
       make(broken_links(project).flat_map { |url| changes_for(project, data, url) })
       @state.checked!(data['id'], retry_later: @retry_later)
       @state.save
+    ensure
+      @github.clear # Its clones can be large
     end
 
     # Record proposed changes and, if we were asked to, make them.
@@ -111,14 +114,14 @@ module BrokenLinks
     end
 
     def finder(project, data, locations)
-      ask_ai = ->(url) { ai_suggestion(data, url, locations.keys.first) } if @ai
+      ask_ai = ->(url, more) { ai_suggestion(data, url, locations.keys.first, more) } if @ai
       Finder.new(project, checker: @checker, github: @github, ask_ai: ask_ai)
     end
 
-    def ai_suggestion(data, url, field)
+    def ai_suggestion(data, url, field, more)
       @state.suggestion("#{data['id']} #{url}") do
         say "  Asking the AI about #{url}"
-        @ai.suggest(facts(data, url, field))
+        @ai.suggest(facts(data, url, field).merge(more))
       end
     end
 

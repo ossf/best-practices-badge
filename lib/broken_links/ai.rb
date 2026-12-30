@@ -83,6 +83,9 @@ module BrokenLinks
           use "gh" if the environment variable GH_TOKEN is set. If it isn't, don't
           use "gh"; read https://github.com pages, or use "git clone" with the
           repository's https URL. Delete any clone when you're done.
+        * If a commit that removed the file is listed above, start there. Its message
+          and other files may show where the information went. If it was removed on
+          purpose without a replacement, the answer is NONE.
         * If a site was reorganized, look at its front page, menus, or sitemap.xml.
         * To learn what the old page said, you may ask
           https://archive.org/wayback/available?url=BROKEN_URL for a saved copy.
