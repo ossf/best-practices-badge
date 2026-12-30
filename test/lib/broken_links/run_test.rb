@@ -259,4 +259,40 @@ class BrokenLinksRunTest < ActiveSupport::TestCase
     sent = commands.first(2).flat_map { |c| JSON.parse(Base64.urlsafe_decode64(c.last.delete_prefix('CHANGES='))) }
     assert_equal changes, sent
   end
+
+  # Stands in for Heroku: a shell on a real terminal
+  FAKE_HEROKU = <<~'RUBY'
+    #!/usr/bin/env ruby
+    require 'pty'
+    puts "SECRET='it'\"'\"'s a secret'" if ARGV.first == 'config'
+    exit unless ARGV.first == 'ps:exec'
+
+    sent = $stdin.read
+    sent = sent.sub(/\n\.\n\z/, "x\n.\n") if ENV['DAMAGE']
+    PTY.spawn('bash', '--norc', '-i') do |output, input, _pid|
+      Thread.new { input.write(sent) }
+      loop { $stdout.write(output.readpartial(4096)) }
+    rescue EOFError, Errno::EIO
+      exit
+    end
+  RUBY
+
+  def heroku_run(*, environment: {})
+    FileUtils.mkdir_p(file('bin'))
+    File.write(file('bin/heroku'), FAKE_HEROKU)
+    File.chmod(0o755, file('bin/heroku'))
+    environment = environment.merge('PATH' => "#{file('bin')}:#{ENV.fetch('PATH')}")
+    output, status = Open3.capture2e(environment, Rails.root.join('script/heroku_run').to_s, 'app', *)
+    [output.delete("\r"), status.exitstatus]
+  end
+
+  test 'heroku_run sends long commands whole, or not at all' do
+    script = 'echo "${#1} $2 ${#SECRET}"; exit 3'
+    long = 'x' * 50_000
+    assert_equal ["50000 it's $HOME! 13\nErrorcode: 3\n", 3], heroku_run('sh', '-c', script, 'sh', long, "it's $HOME!")
+    output, status = heroku_run('echo', 'hello', environment: { 'DAMAGE' => 'yes' })
+    assert_equal 1, status
+    assert_match(/did not run it/, output)
+    assert_no_match(/hello|secret/, output)
+  end
 end
