@@ -8,7 +8,7 @@ module BrokenLinks
   # What we remember between runs, in a JSON file, so each run continues
   # where the last one stopped, and doesn't repeat slow questions to the AI.
   class State
-    KEYS = %w[checked retry no_answer answers].freeze
+    KEYS = %w[checked answers].freeze
 
     # @param file [String] its pathname; it needn't exist yet
     # @param today [Date]
@@ -27,23 +27,11 @@ module BrokenLinks
     end
 
     def checked?(project_id)
-      id = project_id.to_s
-      recent?(@data['checked'][id]) || @data['retry'][id] == @today.iso8601
+      recent?(@data['checked'][project_id.to_s])
     end
 
-    # @param retry_later [Boolean] true if we should check it again tomorrow
-    def checked!(project_id, retry_later: false)
-      @data[retry_later ? 'retry' : 'checked'][project_id.to_s] = @today.iso8601
-    end
-
-    # Record that a URL gave no answer. One time may be only an outage.
-    # @return [Boolean] true if it also gave none on an earlier recent day
-    def no_answer_again?(url)
-      first = @data['no_answer'][url]
-      return first != @today.iso8601 if recent?(first)
-
-      @data['no_answer'][url] = @today.iso8601
-      false
+    def checked!(project_id)
+      @data['checked'][project_id.to_s] = @today.iso8601
     end
 
     # @return [Worksheet::Answer, nil] the AI's recent answer about this URL

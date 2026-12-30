@@ -55,9 +55,8 @@ module BrokenLinks
       project = ProjectData.new(data)
       @counts[:projects] += 1
       say "Project #{data['id']} (#{data['name'].to_s.squish.truncate(60)})"
-      @retry_later = false
       make(changes(project, broken_links(project)))
-      @state.checked!(data['id'], retry_later: @retry_later)
+      @state.checked!(data['id'])
       @state.save
     ensure
       @github.clear # Its clones can be large
@@ -73,17 +72,17 @@ module BrokenLinks
       @site.replace_links(changes.map { |change| change.first(4) }).each { |line| say "  #{line}" }
     end
 
-    # @return [Array<String>] URLs that evidence uses and that are broken,
-    #   not just having an outage
+    # We replace a link only if a server said that the page isn't there (see
+    # LinkChecker::NOT_THERE_CODES). Anything else, e.g., no answer, could be
+    # an outage, however long it lasts.
+    # @return [Array<String>] URLs that evidence uses and that we may replace
     def broken_links(project)
       base_urls = project.base_link_urls
       @checker.failures(project.link_urls_in_use).select do |url|
         @counts[:broken] += 1
         note =
           if base_urls.key?(url) then "is its #{base_urls[url]}, so its owner must fix it"
-          elsif !@checker[url].not_there && !@state.no_answer_again?(url)
-            @retry_later = true
-            "didn't answer; we'll try again another day"
+          elsif !@checker[url].not_there then "failed, but no server said that it isn't there, so we leave it alone"
           end
         say "  #{url} #{note}" if note
         note.nil?

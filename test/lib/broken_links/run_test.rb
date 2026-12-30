@@ -114,11 +114,13 @@ class BrokenLinksRunTest < ActiveSupport::TestCase
     assert_includes output, '  CHANGED: 5'
   end
 
-  test 'a site that gives no answer must fail on two days' do
+  test 'we never replace a link just because its site gives no answer' do
     site = FakeSite.new([project(5, contribution_justification: SILENT, crypto_published_justification: '')])
-    assert_includes run_it(site).last, "#{SILENT} didn't answer; we'll try again another day"
-    assert_empty run_it(site).last # Already tried today
-    assert_includes run_it(site, today: TODAY + 1).last, "#{SILENT}: no rule found a replacement"
+    [TODAY, TODAY + 1, TODAY + 40].each do |today|
+      counts, output = run_it(site, today: today, call: { ids: [5] })
+      assert_includes output, "#{SILENT} failed, but no server said that it isn't there"
+      assert_equal %i[projects broken], counts.keys # Nothing replaced, nor even looked for
+    end
   end
 
   # Stands in for the AI: it answers with these, in order

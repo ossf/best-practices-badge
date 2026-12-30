@@ -61,9 +61,9 @@ one that can only read public data.
    in the last 30 days. The site can't list projects with only a
    baseline badge this way, so name those by ID.
 2. It checks the links in use with the same code as the site. If a server
-   says a page isn't there (404 or 410), it's broken. If we got some other
-   failure (e.g., no answer), it's broken only if it also fails on a later
-   day, so run the script again then.
+   says a page isn't there (404 or 410), and says so again when we ask with a
+   browser-like user agent, it's broken. We leave alone any link that fails some
+   other way (e.g., no answer), since that could be an outage.
 3. It tries rules, e.g., the file was renamed in Git's history, the same path
    is on the default branch, `README` is now `README.md`, the link omitted
    `/blob/BRANCH`, a documentation site now puts `/latest/` first, or the
