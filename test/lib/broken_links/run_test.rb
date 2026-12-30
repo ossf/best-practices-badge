@@ -408,6 +408,11 @@ class BrokenLinksRunTest < ActiveSupport::TestCase
     assert_equal 'https://a.example.org/new', checker[moved].final_url
     assert_not_requested :get, 'https://www.google.com/'
 
+    # Some sites say that only to programs; see LinkChecker::BROWSER_LIKE_HEADERS
+    picky = 'https://a.example.org/picky'
+    stub_request(:get, picky).to_return({ status: 410 }, { status: 200 })
+    assert_equal [:ok, false], [checker[picky].status, checker[picky].not_there]
+
     ProjectLinkChecking::LINK_CANARY_URLS.each { |url| stub_request(:get, url).to_return(status: 200) }
     assert_predicate checker, :network_ok?
   ensure

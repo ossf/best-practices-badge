@@ -10,7 +10,7 @@ module BrokenLinks
     # @!attribute status [Symbol] what LinkChecker#url_status returned
     # @!attribute final_url [String, nil] where any redirects led
     # @!attribute not_there [Boolean] true if a server said the page isn't
-    #   there (404 or 410), false if we merely got no answer
+    #   there (404 or 410) both times we asked, false if we merely got no answer
     Answer = Data.define(:status, :final_url, :not_there)
 
     # A LinkChecker for one URL
@@ -29,8 +29,7 @@ module BrokenLinks
       end
 
       def confirm_not_there(url)
-        @not_there = true
-        super
+        super.tap { |status| @not_there = status == :fail }
       end
     end
 
