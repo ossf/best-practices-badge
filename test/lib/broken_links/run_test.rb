@@ -419,8 +419,28 @@ class BrokenLinksRunTest < ActiveSupport::TestCase
     assert_equal(%w[ours ours], [file('ai/seen.txt'), "#{clone}/config"].map { |name| File.read(name) })
     assert_path_exists "#{clone}/objects/pack/p" # Removing the AI's version leaves ours alone
 
-    FileUtils.stub(:cp_lr, ->(*) { raise Errno::EXDEV }) do
-      assert_raises(BrokenLinks::Ai::Error) { ask_ai('true', clones: [clone]) }
+    # /proc is always another filesystem
+    assert_raises(BrokenLinks::Ai::Error) { ask_ai('true', clones: ['/proc/self']) }
+  end
+
+  test "the AI's files are in its RAM, except clones that are on disk" do
+    skip 'There is no RAM directory' unless File.directory?(BrokenLinks::Ram::DIRECTORY)
+    Dir.mktmpdir('broken-links-test-', BrokenLinks::Ram::DIRECTORY) do |ram|
+      clones = ["#{ram}/quick", file('huge')]
+      clones.each do |clone|
+        FileUtils.mkdir_p("#{clone}/objects")
+        File.write("#{clone}/objects/p", clone)
+      end
+      ai_ram = "#{ram}/ai"
+      FileUtils.mkdir_p(ai_ram)
+      # Outside a compartment, its RAM is somewhere else
+      script = "echo \"$0\" > prompt.txt; job=#{ai_ram}/$1; cat $job/*.git/objects/p >> $job/links.txt; " \
+               'test ! -L $job/quick.git && test -L $job/huge.git && test ! -e $1/links.txt'
+      assert_equal "one\n#{clones.reverse.join}", ask_ai(script, ram: ai_ram, clones: clones)
+      assert_match(%r{The file /dev/shm/job-\h+/links\.txt lists}, File.read(file('ai/prompt.txt')))
+      assert_empty Dir.children(ai_ram)
+      assert_equal ['prompt.txt'], Dir.children(file('ai'))
+      assert_equal(clones, clones.map { |clone| File.read("#{clone}/objects/p") })
     end
   end
 

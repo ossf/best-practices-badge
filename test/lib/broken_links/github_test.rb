@@ -123,6 +123,33 @@ class BrokenLinksGithubTest < ActiveSupport::TestCase
     assert_equal 'https://github.com/our/tool/tree/main/a', github.file_url(NAME, 'tree', 'a')
   end
 
+  test 'puts clones in RAM, unless they are huge or there is no room' do
+    commit('Start', 'a.md' => 'A', 'big' => Random.new(1).bytes(150_000).unpack1('H*'))
+    git('config', 'uploadpack.allowFilter', 'false') # So a clone has contents, and is big
+    ram = "#{@directory}/ram"
+    where =
+      lambda do |room, max|
+        BrokenLinks::Ram.stub(:room?, room) do
+          stub_const(BrokenLinks::Ram, :MAX_FILE_BYTES, max) do
+            github = github(ram: ram)
+            directory = github.clone(NAME)
+            assert_equal %w[a.md big], github.paths(NAME).keys
+            github.clear
+            assert_not Dir.exist?(directory)
+            File.dirname(directory).delete_prefix("#{@directory}/")
+          end
+        end
+      end
+    assert_equal 'ram', where.call(true, 10_000_000)
+    assert_equal 'clones', where.call(false, 10_000_000)
+    _out, errors = capture_io { assert_equal 'clones', where.call(true, 100_000) }
+    assert_includes errors, 'our/tool is too big for RAM'
+
+    # If it isn't there, we don't try again
+    _out, errors = capture_io { BrokenLinks::Ram.stub(:room?, true) { assert_nil github(ram: ram).clone('our/missing') } }
+    assert_equal 1, errors.lines.size
+  end
+
   test 'if it cannot clone, it knows nothing' do
     github = github()
     _out, errors =

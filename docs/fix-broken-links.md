@@ -89,8 +89,8 @@ one that can only read public data.
    accept it for them.
    The AI's version of our clones uses hard links, so we don't write
    their objects twice. We copy only their small files (e.g., `config`), so the AI
-   can't make our Git commands do something else. So the AI's workspace must be on
-   the same filesystem as `,broken-links/`.
+   can't make our Git commands do something else. If a clone is on disk (see
+   below), the AI's workspace must be on the same filesystem as `,broken-links/`.
 5. It checks every new URL. It must work now, and not merely redirect to a
    front page. If the site claims that every page exists, we don't believe it.
    The AI's answer must also be a specific page on a site we accept:
@@ -131,6 +131,25 @@ changes the home page (`homepage_url`) only if all of these are true:
   mustn't redirect to another domain.
 
 We never ask the AI about a home page.
+
+## Temporary files are in RAM
+
+To avoid wearing out your storage, we put clones, and the AI's files for each
+request, in `/dev/shm` (RAM) if we can:
+
+* Our clones are in a private directory, `/dev/shm/broken-links-RANDOM`. The AI
+  can't see it.
+* The AI's files are in its compartment's `/dev/shm`. Outside the compartment
+  that's another directory, which `compart path /dev/shm` names if you run it in the
+  AI's workspace.
+
+We put a clone in `,broken-links/SITE/clones` instead if its main file would be over
+400 MB, or if there isn't enough RAM. We learn that a repository is that big only
+by trying, so we download some of it twice. If `compart` can't tell us where its
+`/dev/shm` is, or its policy sets `ephemeral` to `yes`, all of this is on disk.
+
+We delete these files as we go, even if you press Control-C. If something kills the script
+outright (e.g., `kill -9`), they use RAM until you delete them or reboot.
 
 ## What happens on the site
 

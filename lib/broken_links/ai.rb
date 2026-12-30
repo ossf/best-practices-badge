@@ -11,7 +11,7 @@ module BrokenLinks
   #
   # Each time, it works in a new subdirectory with an unpredictable name. So
   # if an earlier one is somehow still running, or left files, it can't
-  # affect this one's answers.
+  # affect this one's answers. That's in its compartment's RAM if possible.
   #
   # We log what it says next to its workspace, not in it. If the log were in
   # it, the AI could make it a symbolic link to a file we'd then overwrite.
@@ -23,12 +23,17 @@ module BrokenLinks
     MAX_WORKSHEET_BYTES = 500_000
 
     # @param directory [String] its workspace
+    # @param ram [String, nil] where its Ram::DIRECTORY is outside its
+    #   compartment, nil to use only its workspace
     # @param timeout [Numeric] seconds to allow for each worksheet, plus
     # @param link_timeout [Numeric] seconds to allow for each link in it
     # @param stop_seconds [Numeric] how long to let it clean up after that
     # @param command [Array<String>] we add the prompt as the last argument
-    def initialize(directory, timeout: 600, link_timeout: 120, stop_seconds: 30, command: %w[compart pi -p])
+    # rubocop:disable-next Metrics/ParameterLists
+    def initialize(directory, ram: nil, timeout: 600, link_timeout: 120, stop_seconds: 30, command: %w[compart pi -p])
       @directory = directory
+      @parents = [ram, directory].compact # Where to put its files, best first
+      @prompt_parent = "#{Ram::DIRECTORY}/" if ram
       @timeout = timeout
       @link_timeout = link_timeout
       @stop_seconds = stop_seconds
@@ -44,14 +49,14 @@ module BrokenLinks
     #   that's only what it had finished; nil if we can't read it.
     # @raise [Error] if we couldn't run it, or couldn't stop it
     def fill_in(worksheet, links: 1, clones: [])
-      job = File.join(@directory, "job-#{SecureRandom.hex(8)}")
+      job = "job-#{SecureRandom.hex(8)}"
       file = set_up(job, worksheet, clones)
       seconds = @timeout + (links * @link_timeout)
-      log "=== #{Time.now.utc.iso8601} #{File.basename(job)}\n#{worksheet}"
-      run(prompt(File.basename(job), seconds), seconds)
-      read(file).tap { |filled| log "=== Filled in:\n#{filled}" }
+      log "=== #{Time.now.utc.iso8601} #{job}\n#{worksheet}"
+      run(prompt("#{@prompt_parent}#{job}", seconds), seconds)
+      read(job, file).tap { |filled| log "=== Filled in:\n#{filled}" }
     ensure
-      FileUtils.rm_rf(job) # Its links to clones would keep the space in use
+      FileUtils.rm_rf(@parents.map { |parent| File.join(parent, job) }) # Its links to clones would keep the space in use
     end
 
     # @param clone [String] its directory
@@ -64,27 +69,36 @@ module BrokenLinks
 
     # @return [String] the worksheet's file
     def set_up(job, worksheet, clones)
-      FileUtils.mkdir_p(job)
-      clones.each { |clone| share_clone(clone, File.join(job, self.class.clone_name(clone))) }
-      File.join(job, WORKSHEET).tap { |file| File.write(file, worksheet) }
+      directory = File.join(@parents.first, job)
+      FileUtils.mkdir_p(directory)
+      clones.each { |clone| share_clone(clone, job) }
+      File.join(directory, WORKSHEET).tap { |file| File.write(file, worksheet) }
     end
 
-    # The AI can see only its workspace, so the clone must be there. Use hard
-    # links for its objects (nearly all of it), so we don't write them twice.
+    # The AI can see only its workspace and its RAM, so the clone must be
+    # there. Use hard links for its objects (nearly all of it), so we don't
+    # write them twice. That works only on the clone's own filesystem, so if
+    # the clone is on disk (see Clones) but the job is in RAM, put the AI's
+    # version on disk too, and a symbolic link to it in the job. A
+    # workspace's path is the same inside its compartment.
     # Copy the rest: a misled AI could change its configuration, which can
     # make Git run any command, so it mustn't share ours. For the same
     # reason, never run Git on the AI's version ourselves.
-    def share_clone(clone, shared)
+    def share_clone(clone, job)
+      parent = @parents.find { |directory| File.stat(directory).dev == File.stat(clone).dev }
+      raise Error, "#{@directory} must be on the same filesystem as #{clone}, so we can use hard links" unless parent
+
+      name = self.class.clone_name(clone)
+      shared = File.expand_path(File.join(parent, job, name))
       FileUtils.mkdir_p(shared)
       FileUtils.cp_r(Dir.glob("#{clone}/{HEAD,config,packed-refs,refs}"), shared)
       FileUtils.cp_lr("#{clone}/objects", shared)
-    rescue Errno::EXDEV
-      raise Error, "#{@directory} must be on the same filesystem as #{clone}, so we can use hard links"
+      File.symlink(shared, File.join(@parents.first, job, name)) unless parent == @parents.first
     end
 
     # Don't follow a symbolic link, in case the AI made one to another file.
-    def read(file)
-      return unless File.file?(file) && File.realpath(file) == File.join(File.realpath(@directory), file.delete_prefix(@directory))
+    def read(job, file)
+      return unless File.file?(file) && File.realpath(file) == File.join(File.realpath(@parents.first), job, WORKSHEET)
 
       # With a limit, Ruby gives us bytes, not text (and nil if it's empty).
       String.new(File.read(file, MAX_WORKSHEET_BYTES).to_s, encoding: Encoding::UTF_8).scrub

@@ -55,14 +55,24 @@ begin
   time = Time.now.utc.strftime('%Y%m%dT%H%M%SZ')
   proposals = "#{directory}/proposals-#{time}.tsv"
   refused = "#{directory}/refused-#{time}.tsv"
-  ai = BrokenLinks::Ai.new(options[:ai_dir] || ',broken-links/ai', timeout: options[:timeout]) if options[:ai]
+  if options[:ai]
+    ai_directory = options[:ai_dir] || ',broken-links/ai'
+    FileUtils.mkdir_p(ai_directory)
+    ai_ram = BrokenLinks::Ram.of_compartment(ai_directory)
+    puts "We can't use the RAM of the AI's compartment, so we'll put clones on disk" unless ai_ram
+    ai = BrokenLinks::Ai.new(ai_directory, ram: ai_ram, timeout: options[:timeout])
+  end
   counts =
-    BrokenLinks::Run.new(
-      site: site, ai: ai, apply: options[:apply],
-      proposals: BrokenLinks::ChangeFile.new(proposals), refused: BrokenLinks::ChangeFile.new(refused),
-      github: BrokenLinks::Github.new("#{directory}/clones"),
-      state: BrokenLinks::State.new("#{directory}/state.json", keep_days: options[:days])
-    ).call(ids: ids, limit: options[:limit])
+    BrokenLinks::Ram.with_directory do |ram|
+      # We share clones with the AI, so they can be in RAM only if its files are.
+      ram = nil if ai && !ai_ram
+      BrokenLinks::Run.new(
+        site: site, ai: ai, apply: options[:apply],
+        proposals: BrokenLinks::ChangeFile.new(proposals), refused: BrokenLinks::ChangeFile.new(refused),
+        github: BrokenLinks::Github.new("#{directory}/clones", ram: ram && "#{ram}/clones"),
+        state: BrokenLinks::State.new("#{directory}/state.json", keep_days: options[:days])
+      ).call(ids: ids, limit: options[:limit])
+    end
 rescue BrokenLinks::Site::Error, BrokenLinks::Ai::Error => e
   abort "Stopped: #{e.message}"
 end

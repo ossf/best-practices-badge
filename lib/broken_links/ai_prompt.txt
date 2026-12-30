@@ -60,8 +60,8 @@ How to look:
   or -M. Don't clone those repositories again.
 * To look in another GitHub repository (e.g., its files, history, and releases),
   use "gh" if the environment variable GH_TOKEN is set. If it isn't, don't
-  use "gh"; read https://github.com pages, or use "git clone" with the
-  repository's https URL.
+  use "gh"; read https://github.com pages, or use
+  "git clone --bare --filter=blob:none" with the repository's https URL.
 * If the file names the commit that removed a page, start with that. Its
   message, its other files, and the links it added may show where it went.
 * If a site was reorganized, look at its front page, menus, or sitemap.xml.

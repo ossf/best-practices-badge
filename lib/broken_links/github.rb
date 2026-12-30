@@ -37,20 +37,15 @@ module BrokenLinks
       CGI.unescape(path.gsub('+', '%2B'))
     end
 
-    # @param directory [String] where to put clones; we delete it
-    # @param base [String] what goes before OWNER/REPO in a clone's URL
-    # @param timeout [Numeric] seconds to allow for each Git command
-    def initialize(directory, base: 'https://github.com/', timeout: 120)
-      @directory = directory
-      @base = base
-      @timeout = timeout
+    # @param directory [String] see Clones, as for the other parameters
+    def initialize(directory, **)
+      @clones = Clones.new(directory, **)
       clear
     end
 
     # Forget every repository, and delete our clones.
     def clear
-      FileUtils.rm_rf(@directory)
-      @clones = {}
+      @clones.clear
       @paths = {}
       @traces = {}
       @links = {}
@@ -60,14 +55,7 @@ module BrokenLinks
     # @param name [String] OWNER/REPO
     # @return [String, nil] the clone's directory, nil if we couldn't
     def clone(name)
-      @clones.fetch(name) do
-        directory = File.join(@directory, name.tr('/', '_'))
-        FileUtils.mkdir_p(@directory)
-        done =
-          run('clone', '--quiet', '--bare', '--filter=blob:none', '--single-branch', '--no-tags', *GitCommand::CLONE_CONFIGURATION,
-              "#{@base}#{name}", directory)
-        @clones[name] = (directory if done)
-      end
+      @clones.directory(name)
     end
 
     # @param name [String] OWNER/REPO
@@ -167,11 +155,7 @@ module BrokenLinks
     # @return [String, nil] a Git command's output, nil if it failed
     def git(name, *)
       directory = clone(name)
-      run("--git-dir=#{directory}", '--literal-pathspecs', *) if directory
-    end
-
-    def run(*)
-      GitCommand.run(*, protocol: @base[/\A\w+/], timeout: @timeout)
+      @clones.run("--git-dir=#{directory}", '--literal-pathspecs', *) if directory
     end
   end
 end
