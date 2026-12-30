@@ -98,8 +98,8 @@ class BrokenLinksRunTest < ActiveSupport::TestCase
     site = FakeSite.new([project(5), project(6)])
     counts, output = run_it(site, call: { limit: 1 })
     assert_equal({ projects: 1, broken: 2, replaced: 1 }, counts)
-    assert_includes output, "In project 5 contribution_justification change #{OLD}#how to #{NEW}#how ("
-    assert_includes output, "In project 5 crypto_published_justification change #{OLD} to #{NEW} ("
+    assert_includes output, " Field contribution_justification:\n  #{OLD}#how →\n  #{NEW}#how ("
+    assert_includes output, " Field crypto_published_justification:\n  #{OLD} →\n  #{NEW} ("
     assert_includes output, 'https://tool.example.org/ is its homepage_url, so its owner must fix it'
     assert_empty site.requests
 
@@ -130,11 +130,23 @@ class BrokenLinksRunTest < ActiveSupport::TestCase
     assert_equal expected, BrokenLinks::ChangeFile.read(file('proposals.tsv'))
   end
 
+  test 'we show each field once, with each old URL above its new one' do
+    changes = [
+      [5, 'a', 'https://o/1', 'https://n/1', 'x'], [5, 'b', 'https://o/1', 'https://n/1', 'x'],
+      [5, 'a', 'https://o/2', 'https://n/2', 'y']
+    ]
+    expected = [
+      ' Field a:', '  https://o/1 →', '  https://n/1 (x)', '  https://o/2 →', '  https://n/2 (y)',
+      ' Field b:', '  https://o/1 →', '  https://n/1 (x)'
+    ]
+    assert_equal expected, BrokenLinks::ChangeText.lines(changes)
+  end
+
   test 'it makes the changes if asked' do
     site = FakeSite.new([project(5)])
     _counts, output = run_it(site, apply: true)
     assert_equal 1, site.requests.size
-    assert_includes output, '  CHANGED: 5'
+    assert_includes output, ' CHANGED: 5'
   end
 
   test 'we never replace a link just because its site gives no answer' do
@@ -179,8 +191,8 @@ class BrokenLinksRunTest < ActiveSupport::TestCase
     ai = FakeAi.new(NEW, 'NONE', 'maybe', NEW)
     counts, output = run_it(site, ai: ai, call: { ids: [5] })
     assert_equal({ projects: 1, broken: 7, replaced: 3, none: 1, unanswered: 2 }, counts)
-    assert_includes output, "In project 5 contribution_justification change #{gone(:a)} to #{NEW} (found by AI: Reason 1)"
-    assert_includes output, "In project 5 crypto_published_justification change #{gone(:a)} to #{NEW} ("
+    assert_includes output, "  #{gone(:a)} →\n  #{NEW} (found by AI: Reason 1)\n"
+    assert_includes output, " Field crypto_published_justification:\n  #{gone(:a)} →\n  #{NEW} ("
     assert_includes output, "#{gone(:b)}: the AI found no replacement: Reason 2"
     assert_includes output, "#{gone(:c)}: the AI's answer isn't just a URL"
     assert_includes output, "#{gone(:e)}: not answered"

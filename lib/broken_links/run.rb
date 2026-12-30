@@ -64,11 +64,11 @@ module BrokenLinks
 
     # Show and record proposed changes and, if we were asked to, make them.
     def make(changes)
-      changes.each { |id, field, old, new, reason| say "  In project #{id} #{field} change #{old} to #{new} (#{reason})" }
+      ChangeText.lines(changes).each { |line| say line }
       return if changes.empty?
 
       @proposals.add(changes)
-      @site.replace_links(changes.map { |change| change.first(4) }).each { |line| say "  #{line}" } if @apply
+      @site.replace_links(changes.map { |change| change.first(4) }).each { |line| say " #{line}" } if @apply
     end
 
     # We replace a link only if a server said that the page isn't there (see
@@ -84,7 +84,7 @@ module BrokenLinks
           if base_urls.key?(url) then "is its #{base_urls[url]}, #{base_note}"
           elsif !@checker[url].not_there then "failed, but no server said that it isn't there, so we leave it alone"
           end
-        say "  #{url} #{note}" if note
+        say " #{url} #{note}" if note
         note.nil?
       end
     end
@@ -113,7 +113,7 @@ module BrokenLinks
       return [] if urls.empty?
       return urls.flat_map { |url| not_found(url, :not_found, 'no rule found a replacement') } unless @questions
 
-      say "  Asking the AI about #{urls.size} link(s)"
+      say " Asking the AI about #{urls.size} link(s)"
       answers = note_repeats(@questions.answers(project, finder, urls, found))
       urls.flat_map { |url| change_from(project, finder, url, answers[url]) }
     end
@@ -138,7 +138,7 @@ module BrokenLinks
     # @param count [Symbol] what to count it as
     def not_found(url, count, why)
       @counts[count] += 1
-      say "  #{url}: #{why}"
+      say " #{url}: #{why}"
     end
 
     # One new page for several old ones can be right (e.g., pyproject.toml
@@ -146,7 +146,7 @@ module BrokenLinks
     # @return [Hash] the same answers
     def note_repeats(answers)
       answers.values.filter_map(&:url).tally.each do |url, count|
-        say "  Please check: the AI gave #{url} for #{count} different links" if count > 1
+        say " Please check: the AI gave #{url} for #{count} different links" if count > 1
       end
       answers
     end
