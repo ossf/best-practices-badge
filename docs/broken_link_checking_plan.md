@@ -116,7 +116,8 @@ was misleading:
   after other refusals (e.g., 403), because that would be evading a block.
 * **GitHub** answers 404 for pages that only a project's maintainers can
   see (e.g., `/security/code-scanning`), so those are in
-  `KNOWN_INCONCLUSIVE_URLS`. Add other such cases there.
+  `KNOWN_INCONCLUSIVE_URLS`. GitLab does the same (e.g., for
+  `/-/security/dashboard`), so they are too. Add other such cases there.
 
 The cost is that a site that returns, e.g., 500 forever is never marked
 broken. We retry a 5xx within one check, since it's often brief.
@@ -141,13 +142,17 @@ then open...") instead of evidence. If a public-looking URL turns out to
 be private (by its DNS address or a redirect), nobody on the internet can
 use it, so it's a FAIL like any other unreachable link.
 
-An unparsable URL is different: the fault may be ours. We extract URLs
-from free text with a regex, and our validity check
+We check exactly the links readers see: we render each justification the
+same way its page does (`MarkdownProcessor.render`) and use the links in
+the result. So, e.g., we don't check a URL in backticks, since it isn't a
+link.
+
+An unparsable URL is different: the fault may be ours. Our validity check
 (`INVALID_URI_CHARS`) is stricter than browsers, rejecting non-ASCII
-characters. So before checking, we normalize the URL: convert a
-non-ASCII host name to ASCII with IDNA and percent-encode non-ASCII
-characters in the rest. Then, e.g., `https://例え.jp/` is checked
-normally. Only a URL we still can't parse after that is INCONCLUSIVE.
+characters (e.g., in a home page URL). So before checking, we normalize
+the URL: convert a non-ASCII host name to ASCII with IDNA and
+percent-encode non-ASCII characters in the rest. Then, e.g.,
+`https://例え.jp/` is checked normally. Only a URL we still can't parse after that is INCONCLUSIVE.
 
 Normalization also **removes any fragment** (the `#...` part). HTTP
 clients never send the fragment to the server, so `https://x/doc#FOO`

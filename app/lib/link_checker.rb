@@ -18,13 +18,9 @@ require 'ssrf_filter'
 # docs/broken_link_checking_plan.md, "Classifying a single check".
 # rubocop:disable-next Metrics/ClassLength
 class LinkChecker
-  # Match http:// or https:// URLs with at least 5 non-space characters
-  # (consistent with Project#contains_url?). Closing parentheses are trimmed
-  # in trim_url_delimiters so balanced parentheses inside URLs are preserved.
-  URL_SCAN_REGEX = %r{https?://[^\s<>"']{5,}}
-
-  # Trailing punctuation commonly adjacent to URLs in prose or markdown.
-  TRAILING_PUNCTUATION = /[.,;:!?]+\z/
+  # Text without a match can't have an http(s) link when rendered. Our
+  # markdown processors also turn "www.example.org" into a link.
+  POSSIBLE_LINK = %r{https?://|www\.}i
 
   # Visual cue for the automated broken-link markers: LINK + COLLISION.
   # Two single-code-point emoji-presentation glyphs, chosen for wide font and
@@ -102,6 +98,12 @@ class LinkChecker
       \Ahttps?://(?:www\.)?github\.com/[^/?]+/[^/?]+/
       (?:security/(?:code-scanning|secret-scanning|dependabot|quality)|
          network/alerts|settings)(?:[/?]|\z)
+    }x,
+    # The same for GitLab, on any host ("/-/" is specific to GitLab).
+    %r{
+      \Ahttps?://[^/?]+/[^?]+/-/
+      (?:security/(?:configuration|dashboard|discover|vulnerability_report)|
+         audit_events|dependencies|settings)(?:[/?]|\z)
     }x
   )
 
@@ -168,24 +170,16 @@ class LinkChecker
       cache
     end
 
-    # Extract all active HTTP/HTTPS URLs from justification text.
-    # Returns [] if text is blank or starts with '// ' (a comment).
-    def extract_urls(text)
-      return [] if text.blank? || text.start_with?('// ')
-
-      scan_urls(text)
-    end
-
-    # The URLs a justification cites, except any a broken-link marker in
-    # it covers (we've already acted on those; see the plan's "Markers
-    # stop repeats").
+    # The links readers see in a justification, except any a broken-link
+    # marker in it covers (we've already acted on those; see the plan's
+    # "Markers stop repeats"). There are none if it's a comment ("// ...").
     # @param text [String, nil] justification text
-    # @return [Hash{String=>String}] normalized URL => URL as written
+    # @return [Hash{String=>String}] normalized URL => URL as linked
     def urls_in_justification(text)
-      covered = marker_urls(text)
-      extract_urls(strip_broken_link_markers(text))
-        .index_by { |url| normalize_url(url) }
-        .except(nil, *covered)
+      return {} if strip_broken_link_markers(text).start_with?('// ')
+
+      rendered_links(text).index_by { |url| normalize_url(url) }
+                          .except(nil, *marker_urls(text))
     end
 
     # @return [Array<String>] normalized URLs named by broken-link markers
@@ -232,28 +226,20 @@ class LinkChecker
 
     private
 
+    # The http(s) links in the text when it's rendered. We render it just as
+    # its page does, so we check exactly the links readers see. A URL that
+    # isn't a link (e.g., in backticks, or an image's source) isn't included.
+    # The regex is safe because our markdown processors escape or remove raw
+    # HTML, so they create every "<a" here.
+    def rendered_links(text)
+      return [] unless text&.match?(POSSIBLE_LINK) # Skip slow rendering
+
+      MarkdownProcessor.render(text).scan(%r{<a href="(https?://[^"]*)"}i)
+                       .map { |(url)| CGI.unescapeHTML(url) }
+    end
+
     def format_broken_marker(broken_url, date_str)
       "// #{BROKEN_LINK_EMOJI} Broken link (FAILED): <#{broken_url}>, detected #{date_str}."
-    end
-
-    def scan_urls(text)
-      candidates = text.scan(URL_SCAN_REGEX).map { |u| trim_url_delimiters(u) }
-      candidates.grep(%r{\Ahttps?://[^ ]{5}}).uniq
-    end
-
-    def trim_url_delimiters(url)
-      cleaned = url.dup
-      loop do
-        if cleaned.match?(TRAILING_PUNCTUATION)
-          cleaned.sub!(TRAILING_PUNCTUATION, '')
-        elsif (cleaned.end_with?(')') && cleaned.count(')') > cleaned.count('(')) ||
-              (cleaned.end_with?(']') && cleaned.count(']') > cleaned.count('['))
-          cleaned.chop!
-        else
-          break
-        end
-      end
-      cleaned
     end
   end
 

@@ -11,28 +11,20 @@ require 'minitest/mock'
 class LinkCheckerTest < ActiveSupport::TestCase
   setup { stub_link_check_dns('git.example.org', 'github.com') }
 
-  test 'extract_urls extracts valid URLs and strips trailing punctuation' do
-    assert_equal(
-      ['https://www.example.org/docs', 'https://example.org/contributing'],
-      LinkChecker.extract_urls(
-        'See <https://www.example.org/docs>. Also [guide](https://example.org/contributing)!'
-      )
-    )
-    wiki_url = 'https://en.wikipedia.org/wiki/C_(programming_language)'
-    assert_equal(
-      [wiki_url],
-      LinkChecker.extract_urls("Bare #{wiki_url}, markdown [C](#{wiki_url}), and (prose #{wiki_url}).")
-    )
-    ipv6_url = 'http://[2606:4700:4700::1111]/docs'
-    assert_equal(
-      [ipv6_url],
-      LinkChecker.extract_urls(
-        "Bare #{ipv6_url}], markdown [IPv6](#{ipv6_url}), and [#{ipv6_url}]"
-      )
-    )
-    assert_equal [], LinkChecker.extract_urls(nil)
-    assert_equal [], LinkChecker.extract_urls('')
-    assert_equal [], LinkChecker.extract_urls('// https://www.example.org/comment')
+  test 'urls_in_justification finds the links readers see, and only those' do
+    a = 'https://example.org/a'
+    b = 'https://example.org/b'
+    {
+      nil => [], '' => [], 'No links' => [], "// #{a}" => [],
+      "See #{a}." => [a], "(See #{a}_(x))." => ["#{a}_(x)"], "<#{a}.>" => ["#{a}."],
+      "[text](#{a}.), *#{b}*, and #{a}" => ["#{a}.", b, a], "#{a}?q=1&r=2" => ["#{a}?q=1&r=2"],
+      "See `#{a}`" => [], "[![badge](#{a})](#{b})" => [b], "<a href='#{a}'>" => [],
+      "在[文件](#{a})中的" => [a], "#{a}；See" => ["#{a}%EF%BC%9BSee"],
+      'www.example.org/x' => ['http://www.example.org/x'], 'HTTPS://example.org' => ['HTTPS://example.org'],
+      '[mail](mailto:a@example.org)' => []
+    }.each do |text, urls|
+      assert_equal urls, LinkChecker.urls_in_justification(text).values, text
+    end
   end
 
   test 'markers: format, strip, and covered URLs' do
@@ -293,7 +285,7 @@ class LinkCheckerTest < ActiveSupport::TestCase
     end
   end
 
-  test 'GitHub pages only maintainers can see are inconclusive, unrequested' do
+  test 'pages only maintainers can see are inconclusive, unrequested' do
     repo = 'https://github.com/ossf/scorecard'
     stub_request(:get, /./).to_return(status: 404)
     %w[
@@ -301,6 +293,10 @@ class LinkCheckerTest < ActiveSupport::TestCase
       /security/secret-scanning /security/dependabot/3 /security/quality
       /network/alerts /settings /settings/branches
     ].each { |path| assert_equal :inconclusive, LinkChecker.new.url_status(repo + path), path }
+    %w[/security/dashboard /security/vulnerability_report /dependencies /settings/ci_cd].each do |path|
+      url = "https://gitlab.example.org/group/sub/project/-#{path}"
+      assert_equal :inconclusive, LinkChecker.new.url_status(url), path
+    end
     assert_not_requested :get, /./
     %w[/security /security/advisories /network/dependencies /blob/main/settings /settings-guide]
       .each { |path| assert_equal :fail, LinkChecker.new.url_status(repo + path), path }
