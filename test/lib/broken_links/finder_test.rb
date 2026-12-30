@@ -146,8 +146,42 @@ class BrokenLinksFinderTest < ActiveSupport::TestCase
     assert_nil finder(redirected, ask_ai: ->(*) { ok.first }).find(old)
   end
 
+  test 'what sites are the project\'s' do
+    old = 'https://old.example.net/x'
+    cited = %w[
+      https://tool.example.com/a https://our.example.org/ https://docs.tool.example.edu/ https://unrelated.example.com/tool
+      https://nottool.example.com/ https://wiki.example.com/ https://example.tool/ https://github.com/tool/other
+    ]
+    scope = BrokenLinks::Scope.new("#{REPO}.git", REPO, cited: cited)
+    accepted = %w[https://tool.example.com/b https://our.example.org/b https://docs.tool.example.edu/b https://github.com/our/b]
+    refused = %w[
+      https://unrelated.example.com/b https://nottool.example.com/b https://example.tool/b https://tool.example.net/b
+      https://wiki.example.com/b https://github.com/tool/other
+    ]
+    assert_equal(accepted, (accepted + refused).select { |url| scope.include?(url, old) })
+    generic = BrokenLinks::Scope.new('https://github.com/our/wiki', nil, cited: cited)
+    assert generic.exclude?('https://wiki.example.com/b', old)
+
+    # The host can be the repository's whole name
+    whole = BrokenLinks::Scope.new('https://github.com/our/tool.example', nil, cited: ['https://tool.example/a'])
+    assert whole.include?('https://tool.example/b', old)
+  end
+
+  test 'we say why we refused the AI' do
+    works = same('https://evil.example.com/y', 'https://tool.example.org/').merge('https://docs.example.net/y' => 'https://evil.example.com/y')
+    {
+      'https://evil.example.com/y' => "that isn't on a site we accept", 'https://tool.example.org/' => "that isn't a specific page",
+      'https://tool.example.org/gone' => "we can't confirm that it works",
+      'https://docs.example.net/y' => "that redirects to a site we don't accept"
+    }.each do |new, why|
+      finder = finder(works, ask_ai: ->(_url) { new })
+      assert_nil finder.find('https://docs.example.net/x')
+      assert_equal "the AI suggested #{new}, but #{why}", finder.refused
+    end
+  end
+
   test 'an unusable project URL allows nothing extra' do
-    scope = BrokenLinks::Scope.new(['https://exa mple.org:x/', nil])
+    scope = BrokenLinks::Scope.new('https://exa mple.org:x/', nil, cited: ['https://exa mple.org:x/'])
     assert scope.exclude?('https://a.example.org/', 'https://b.example.org/')
   end
 end

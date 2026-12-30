@@ -81,7 +81,10 @@ one that can only read public data.
 5. It checks every new URL. It must work now, and not merely redirect to a
    front page. If the site claims that every page exists, we don't believe it.
    We accept the AI's answer only if it's a specific page on the old link's
-   site or in the project's own repository or website. We never use archives.
+   site or in the project's own repository or website. Its website can be any
+   site that its entry links to, if part of the host's name is the repository's
+   or its owner's name. We never use archives. If we refuse the AI's answer, we
+   say what it was and why.
 6. If nothing passes, it leaves the link alone. The site's own checks will
    eventually warn the owner.
 

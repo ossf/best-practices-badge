@@ -102,15 +102,20 @@ module BrokenLinks
 
     def changes_for(project, data, url)
       locations = project.link_locations[url]
-      found = finder(project, data, locations).find(url)
+      finder = finder(project, data, locations)
+      found = finder.find(url)
       @counts[found ? :replaced : :not_found] += 1
-      return say("  #{url}: no replacement found") unless found
+      return say_not_found(url, finder.refused) unless found
 
       locations.map do |field, old|
         new = found.same_page ? "#{found.url}#{old[/#.*/]}" : found.url
         say "  In project #{data['id']} #{field} change #{old} to #{new} (#{found.reason})"
         [data['id'], field, old, new, found.reason]
       end
+    end
+
+    def say_not_found(url, refused)
+      say "  #{[url, 'no replacement found', refused].compact.join(': ')}"
     end
 
     def finder(project, data, locations)

@@ -15,8 +15,20 @@ module BrokenLinks
     # Usual names of branches, as opposed to versions
     BRANCH = /(?:main|master|develop|development|dev|trunk|HEAD)/
 
+    # A file or directory in a branch. Anything else (e.g., a tag or commit)
+    # names a specific version, and we mustn't switch to another.
+    FILE = %r{\A/(?<kind>blob|tree)/#{BRANCH}/(?<path>[^?]+?)/?(?:\?.*)?\z}
+
     # Follow a file through at most this many renames
     MAX_RENAMES = 5
+
+    # @param rest [String, nil] what's after OWNER/REPO in a URL
+    # @return [Array(String, String), nil] its kind ("blob" or "tree") and
+    #   path, nil if it isn't a file or directory in a branch
+    def self.file(rest)
+      match = FILE.match(rest.to_s)
+      [match[:kind], CGI.unescape(match[:path].gsub('+', '%2B'))] if match
+    end
 
     # @param directory [String] where to put clones; we delete it
     # @param base [String] what goes before OWNER/REPO in a clone's URL

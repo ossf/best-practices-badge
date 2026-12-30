@@ -17,11 +17,10 @@ module BrokenLinks
     GITHUB_URL =
       %r{\Ahttps?://(?:www\.)?github\.com/(?<name>[\w.-]+/[\w.-]+?)(?:\.git)?(?<rest>[/?].*)?\z}i
 
-    # A file or directory in a branch. Anything else (e.g., a tag or commit)
-    # names a specific version, and we mustn't switch to another.
-    GITHUB_FILE = %r{\A/(?<kind>blob|tree)/#{Github::BRANCH}/(?<path>[^?]+?)/?(?:\?.*)?\z}
-
     MISSING_PAGE = 'no-such-page-fd3b1c'
+
+    # @return [String, nil] what the AI suggested and why we refused it
+    attr_reader :refused
 
     # @param project [ProjectData]
     # @param checker [Checker]
@@ -35,7 +34,7 @@ module BrokenLinks
       @github = github
       @moved_path = MovedPath.new(github)
       @ask_ai = ask_ai
-      @scope = Scope.new([project[:repo_url], project[:homepage_url]])
+      @scope = Scope.new(project[:repo_url], project[:homepage_url], cited: project.link_locations.keys)
     end
 
     # @param url [String] the broken URL, normalized (so it has no fragment)
@@ -78,7 +77,7 @@ module BrokenLinks
       name = current_name(match[:name])
       return project_repo_replacement(url, match) unless name
 
-      kind, old_path = github_file(match)
+      kind, old_path = Github.file(match[:rest])
       return unless kind
 
       path, reason = @moved_path.find(name, kind, old_path)
@@ -99,12 +98,6 @@ module BrokenLinks
       GITHUB_URL.match(answer.final_url)&.[](:name) if answer.status == :ok
     end
 
-    # @return [Array(String, String), nil] its kind and path
-    def github_file(match)
-      file = GITHUB_FILE.match(match[:rest].to_s)
-      [file[:kind], CGI.unescape(file[:path].gsub('+', '%2B'))] if file
-    end
-
     # Help an AI with what Git says. We give it a clone of the broken
     # link's repository or, if that isn't one, of the project's, since that
     # may have the source of the project's website.
@@ -112,7 +105,7 @@ module BrokenLinks
     def ai_help(url)
       match = GITHUB_URL.match(url)
       name = current_name(match[:name]) if match
-      _kind, path = github_file(match) if name
+      _kind, path = Github.file(match[:rest]) if name
       name ||= project_repo_name
       clone = @github.clone(name) if name
       facts = clone ? { 'Cloned repository' => "https://github.com/#{name}" } : {}
@@ -141,10 +134,22 @@ module BrokenLinks
 
     def ai_replacement(url)
       new_url = @ask_ai&.call(url) { ai_help(url) }
-      return unless new_url && @scope.include?(new_url, url) && specific?(new_url) && works?(new_url, url)
-      return if @scope.exclude?(@checker[new_url].final_url, url)
+      return unless new_url
 
-      Replacement.new(url: new_url, reason: 'found by AI', same_page: false)
+      problem = ai_problem(new_url, url)
+      return Replacement.new(url: new_url, reason: 'found by AI', same_page: false) unless problem
+
+      @refused = "the AI suggested #{new_url}, but #{problem}"
+      nil
+    end
+
+    # @return [String, nil] why we refuse the AI's suggestion, nil if we don't
+    def ai_problem(new_url, url)
+      return "that isn't on a site we accept" if @scope.exclude?(new_url, url)
+      return "that isn't a specific page" unless specific?(new_url)
+      return "we can't confirm that it works" unless works?(new_url, url)
+
+      "that redirects to a site we don't accept" if @scope.exclude?(@checker[new_url].final_url, url)
     end
 
     # A home page isn't evidence of anything in particular.

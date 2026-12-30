@@ -8,7 +8,9 @@ module BrokenLinks
   # Is a URL that an AI suggested somewhere this project's evidence could
   # plausibly be? A page that loads isn't necessarily the project's, and web
   # pages could try to mislead the AI. We accept only the old link's site
-  # and the project's own repository and website.
+  # and the project's own repository and website. Many projects say that
+  # their website is their repository, so we also accept a site that the
+  # project's entry links to and that's named for its repository or owner.
   class Scope
     # On these, a site is a host plus its first part(s) of the path (e.g.,
     # github.com/OWNER), because unrelated projects share the host.
@@ -24,9 +26,15 @@ module BrokenLinks
     # Archives show what was true once, but we need evidence that works now.
     ARCHIVE_HOST = /(?:\A|\.)archive\.(?:org|today|is|ph|li|md|vn|fo)\z/
 
-    # @param project_urls [Array<String, nil>] its repository and home page
-    def initialize(project_urls)
-      @project_urls = project_urls.compact_blank
+    # Repositories have these names, but so do many projects' hosts.
+    GENERIC_NAMES = %w[api app blog docs web website wiki www].freeze
+
+    # @param repo_url [String, nil] the project's repository
+    # @param homepage_url [String, nil]
+    # @param cited [Enumerable<String>] every URL in the project's entry
+    def initialize(repo_url, homepage_url, cited: [])
+      named = cited.select { |url| named_for?(url, repo_url) }
+      @project_urls = [repo_url, homepage_url, *named].compact_blank
     end
 
     # @param url [String] the URL to consider
@@ -53,6 +61,14 @@ module BrokenLinks
 
     def same_site?(url, other)
       site(url) == site(other)
+    end
+
+    # Is part of the URL's host (other than its last part, e.g., "org") the
+    # name of the repository or its owner?
+    def named_for?(url, repo_url)
+      names = repo_url.to_s.downcase.delete_suffix('.git').split('/').drop(3).first(2) - GENERIC_NAMES
+      host = self.class.host(url).to_s
+      names.intersect?([host, *host.split('.')[...-1]])
     end
 
     def subdomain?(host, url)
