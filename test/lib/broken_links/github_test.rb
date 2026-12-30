@@ -8,6 +8,7 @@ require 'test_helper'
 
 # These clone a small local repository with the real "git". Use classes in
 # lib/ only inside methods and tests; see database_boot_retry_test.rb.
+# rubocop:disable-next Metrics/ClassLength
 class BrokenLinksGithubTest < ActiveSupport::TestCase
   NAME = 'our/tool'
 
@@ -93,6 +94,21 @@ class BrokenLinksGithubTest < ActiveSupport::TestCase
     ]
     assert_equal expected, github.added_links(NAME, github.removed_by(NAME, 'a.md'))
     assert_equal([true, false, false], %w[never.md a.md b.md].map { |path| github.never_there?(NAME, path) })
+  end
+
+  test 'knows what a removed file last said' do
+    commit('Start', 'a.md' => 'Old', 'b.md' => 'B')
+    commit('Change', 'a.md' => "Moved to https://new.example.org/a.\n")
+    commit('Remove', 'a.md' => nil)
+    github = github()
+    removed = github.removed_by(NAME, 'a.md')
+    assert_equal "Moved to https://new.example.org/a.\n", github.last_text(NAME, removed, 'a.md')
+    assert_nil github.last_text(NAME, removed, 'b.md')
+    settings =
+      %w[gc.auto maintenance.auto core.fsync diff.renames].map do |name|
+        `git --git-dir=#{github.clone(NAME)} config --local #{name}`.chomp
+      end
+    assert_equal %w[0 false none false], settings
   end
 
   test 'gives up on files that are renamed endlessly' do

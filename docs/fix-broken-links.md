@@ -77,11 +77,14 @@ one that can only read public data.
    gives the AI a worksheet: a text file with a block for each link, where the AI
    fills in the new URL (or `NONE`) and why. Each block already has what we
    could learn, e.g., every answer that cites the link, whether the repository is
-   archived, and the commit that removed the file and the links it added.
+   archived, the commit that removed the file and the links it added, and what
+   the file last said (some end up as a note that says where it went).
    Keeping each answer next to its question makes them hard to mix up. We ignore
    any block that's missing, repeated, or changed.
    The AI has 10 minutes, plus 2 minutes per link. If that runs out, we stop it and
-   use what it had finished. We remember answers for 30 days.
+   use what it had finished. We remember answers for 30 days. If it found where a
+   page went, we also use that for other projects that cite the same page, if we'd
+   accept it for them.
    The AI's version of our clones uses hard links, so we don't write
    their objects twice. We copy only their small files (e.g., `config`), so the AI
    can't make our Git commands do something else. So the AI's workspace must be on

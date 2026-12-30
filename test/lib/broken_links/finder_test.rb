@@ -27,6 +27,7 @@ class BrokenLinksFinderTest < ActiveSupport::TestCase
       github.define_singleton_method(:renamed_path) { |_name, path| renamed[path] }
       github.define_singleton_method(:removed_by) { |_name, path| removed[path] }
       github.define_singleton_method(:added_links) { |_name, _commit| links }
+      github.define_singleton_method(:last_text) { |_name, _commit, path| "Moved to https://z.org/#{path}." }
       github.define_singleton_method(:never_there?) { |_name, path| never.include?(path) }
       github.define_singleton_method(:git) { |*| "main\n" }
     end
@@ -163,6 +164,7 @@ class BrokenLinksFinderTest < ActiveSupport::TestCase
     expected = {
       'git' => 'removed by commit abc (2026-01-02): Move a to b', 'that commit also changed' => 'M b.toml; R c to d',
       'that commit added links to' => 'https://x.org/ https://y.org/',
+      'it last said' => 'Moved to https://z.org/a-page.md.', 'it last linked to' => 'https://z.org/a-page.md.',
       'files there now with similar names' => 'new/A_Page_2.md; page'
     }
     assert_equal expected, clues.notes

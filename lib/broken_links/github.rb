@@ -4,8 +4,6 @@
 # OpenSSF Best Practices badge contributors
 # SPDX-License-Identifier: MIT
 
-require 'open3'
-
 module BrokenLinks
   # What happened to a file or directory in a GitHub repository, according
   # to Git. We make a temporary clone without the files' contents, which
@@ -65,7 +63,9 @@ module BrokenLinks
       @clones.fetch(name) do
         directory = File.join(@directory, name.tr('/', '_'))
         FileUtils.mkdir_p(@directory)
-        done = run('clone', '--quiet', '--bare', '--filter=blob:none', "#{@base}#{name}", directory)
+        done =
+          run('clone', '--quiet', '--bare', '--filter=blob:none', '--single-branch', '--no-tags', *GitCommand::CLONE_CONFIGURATION,
+              "#{@base}#{name}", directory)
         @clones[name] = (directory if done)
       end
     end
@@ -122,6 +122,12 @@ module BrokenLinks
         end
     end
 
+    # @param commit [Commit] one that removed this file
+    # @return [String, nil] what the file said just before that
+    def last_text(name, commit, path)
+      git(name, 'show', "#{commit.id}^:#{path}") if commit.files.include?(['D', path])
+    end
+
     private
 
     # Follow a path through its renames.
@@ -164,17 +170,8 @@ module BrokenLinks
       run("--git-dir=#{directory}", '--literal-pathspecs', *) if directory
     end
 
-    # We don't trust these repositories, so we never check out their files,
-    # and we use no credentials and only the protocol we expect.
     def run(*)
-      environment = { 'GIT_TERMINAL_PROMPT' => '0', 'GIT_ALLOW_PROTOCOL' => @base[/\A\w+/] }
-      output, errors, status = Open3.capture3(
-        environment, 'timeout', '--foreground', '--kill-after=10', @timeout.to_s,
-        'git', '-c', 'credential.helper=', *
-      )
-      return output.force_encoding(Encoding::UTF_8).scrub if status.success?
-
-      warn "A git command failed or took too long: #{errors.scrub.squish.truncate(200)}"
+      GitCommand.run(*, protocol: @base[/\A\w+/], timeout: @timeout)
     end
   end
 end

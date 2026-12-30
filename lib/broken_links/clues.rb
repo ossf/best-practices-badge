@@ -10,6 +10,7 @@ module BrokenLinks
   class Clues
     MAX_LINKS = 20
     MAX_SIMILAR = 10
+    MAX_TEXT = 500
     NEVER_THERE =
       "this path was never in the default branch's history, so it didn't move. " \
       'Answer NONE unless another page clearly shows that the answer is true.'
@@ -34,7 +35,7 @@ module BrokenLinks
       # Its last entry can be empty even if the path was there, e.g., if it
       # was renamed too often.
       facts = commit ? commit.facts.merge('that commit added links to' => links.first(MAX_LINKS).join(' ')) : {}
-      facts.merge('files there now with similar names' => similar.join('; ')).compact_blank
+      facts.merge(last_text).merge('files there now with similar names' => similar.join('; ')).compact_blank
     end
 
     # Links in the message of the commit that removed the file, or in lines
@@ -45,6 +46,17 @@ module BrokenLinks
     end
 
     private
+
+    # Projects often replace a document with a note that says where it went,
+    # and later remove that. We don't accept a site merely because it links
+    # there (see Scope), since most documents link to many unrelated sites.
+    # @return [Hash{String=>String}] for a Worksheet
+    def last_text
+      return {} unless commit && MovedPath::DOCUMENT_EXTENSION.match?(@path)
+
+      text = @github.last_text(@name, commit, @path).to_s
+      { 'it last said' => text.truncate(MAX_TEXT), 'it last linked to' => text.scan(Github::LINK).uniq.first(MAX_LINKS).join(' ') }
+    end
 
     def commit
       @github.removed_by(@name, @path) if @path

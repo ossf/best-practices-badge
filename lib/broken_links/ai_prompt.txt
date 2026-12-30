@@ -12,8 +12,9 @@ Replace the first TODO-1 with only the new URL, or with only the word NONE.
 Replace the second with your reason, in one short line. Don't change any
 other line. Fill in each block as soon as you've decided, before you start
 on the next one, since we'll stop you after %{minutes} minutes and use what's
-there. If you've spent about 3 minutes on a link without a good lead, answer
-NONE and go on.
+there. So do the easiest ones first (e.g., those where a small change to the URL
+works). If you've spent about 3 minutes on a link without a good lead, answer NONE
+and go on.
 
 NONE is a normal answer, and often the best one. People will look at the
 links you leave, but nobody checks the URLs you give, so a wrong URL is much
@@ -38,6 +39,8 @@ A new URL must:
 * be likely to last (not a page about just one version, unless the old one
   was that too, and never a page for a version that will soon be removed), and
 * support every answer that cites the old one. Open it and check that it does.
+  If several pages would do, choose the one that has the evidence itself, not
+  one that only links to it.
 
 How to look:
 * Do your work in %{job}, and put any temporary files there. Ignore everything
@@ -46,12 +49,15 @@ How to look:
 * Use "curl -sL" to read web pages. Only read; don't change anything,
   anywhere.
 * The clones that the file lists are bare Git clones in %{job}. Start there,
-  e.g., "git -C %{job}/NAME.git log --stat -- PATH",
+  e.g., "git -C %{job}/NAME.git log --name-status -- PATH",
   "git -C %{job}/NAME.git ls-tree -r --name-only HEAD", and
-  "git -C %{job}/NAME.git show HEAD:PATH". They have all the history, but Git
-  downloads a file's contents when you first use them, so avoid commands
-  that need many files' contents (e.g., "git grep" or "git log -p").
-  Don't clone those repositories again.
+  "git -C %{job}/NAME.git show HEAD:PATH". They have the default branch's whole
+  history, but no files' contents; Git downloads those when you use them. So do
+  read the specific files and commits that you need to be sure of an answer
+  (e.g., "git -C %{job}/NAME.git show COMMIT -- PATH"), but never search the
+  contents of many files or commits, since that downloads them all. That means no
+  "git grep", no "git blame", and no "git log" with -p, -S, -G, --stat, --follow,
+  or -M. Don't clone those repositories again.
 * To look in another GitHub repository (e.g., its files, history, and releases),
   use "gh" if the environment variable GH_TOKEN is set. If it isn't, don't
   use "gh"; read https://github.com pages, or use "git clone" with the
