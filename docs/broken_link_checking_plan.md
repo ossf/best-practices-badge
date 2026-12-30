@@ -80,30 +80,80 @@ retries). The final result of a check is:
 
 | Result | Responses |
 | ------ | --------- |
-| OK | 2xx after following redirects |
-| FAIL | timeout; DNS failure; connection refused or reset; TLS error; 404; 410; any other 4xx not listed under INCONCLUSIVE; 5xx; too many redirects or a redirect loop; a redirect with no `Location`; a URL (or redirect target) we refuse to fetch because it's local or private (`localhost`, `.local`, private or loopback addresses, anything the SSRF filter blocks) |
-| INCONCLUSIVE | 401, 403, 407, 429, 451; our own time budget for the run ran out before we checked it; a URL we still can't parse after normalizing it |
+| OK | 2xx after following redirects, unless it's a bot challenge |
+| FAIL | 404 or 410, unless asking again with a browser-like user agent gets the page; no answer at all (timeout, DNS failure, connection refused or reset, or TLS error); a URL we refuse to fetch because it's invalid or its host name has a private address; a redirect to a URL that's invalid, local, or private |
+| INCONCLUSIVE | a local URL (`localhost`, `.local`, or a private or loopback address); a page whose 404 is known to tell us nothing (`KNOWN_INCONCLUSIVE_URLS`); a bot challenge sent with 2xx; every other 4xx or 5xx; too many redirects or a redirect loop; a redirect with no `Location`; no answer from a site that has only IPv6 addresses; an error in our own DNS lookup; our own time budget for the run ran out before we checked it; a URL we still can't parse after normalizing it |
 
-The INCONCLUSIVE responses show the server exists but won't serve
-*us* (bot protection, authentication, or rate limiting). Retrying
-doesn't change that, so counting them as failures would repeatedly
-punish owners for their host's policies. We don't retry 429 within a
-check, and after a host returns 429 we stop sending it requests for the
-rest of the run (see "The batch").
+The principle is that **we must not take away a badge merely because we
+couldn't get an answer**. An error response other than 404 or 410 shows
+that the server exists but won't serve *us* (e.g., because of bot
+protection, authentication, or rate limiting). Bot blockers use many
+codes, so we list the few codes that mean "not there" instead of trying
+to list all the ones that don't:
 
-A local or private URL can't serve as evidence for anyone on the
-internet, so it's a FAIL like any other unreachable link. We still never
-*fetch* it (that's the SSRF protection); we just record the failure.
-Like every FAIL, it has to repeat on later days before anything
-happens.
+* **Cloudflare** adds the header `cf-mitigated: challenge` to its
+  challenge pages (we've seen it with 403).
+* **Anubis** sends 200 by default for both challenges and denials, and
+  each site can choose other codes. Its challenges set a cookie whose name
+  includes `anubis-cookie-verification`; its denials don't.
+* **AWS WAF** adds the header `x-amzn-waf-action`, and sends 202 for a
+  challenge and 405 for a CAPTCHA.
 
-An unparsable URL is different: the fault may be ours. We extract URLs
-from free text with a regex, and our validity check
+A 404 or 410 means that the page isn't there, even if the site uses bot
+challenges. In theory a site could have Anubis send 404 with every
+challenge, but none of these systems normally does that. We checked 100
+projects' links on 2026-12-29, and found these cases where a 404 or 410
+was misleading:
+
+* **GitLab** answers 404 for a project's issue list unless we ask for
+  HTML, so we send an `Accept` header that does.
+* **git.libreoffice.org** answers 410 if the user agent doesn't look like
+  a browser's. Other sites may do something similar, so after any 404 or
+  410 we ask once more with a user agent that starts with `Mozilla/5.0`
+  but still names us. If that gets the page, the result is OK. Anything
+  else, even a bot challenge, leaves it a FAIL. We don't start with that
+  user agent because Anubis's default rules challenge it. We don't use it
+  after other refusals (e.g., 403), because that would be evading a block.
+* **GitHub** answers 404 for pages that only a project's maintainers can
+  see (e.g., `/security/code-scanning`), so those are in
+  `KNOWN_INCONCLUSIVE_URLS`. GitLab does the same (e.g., for
+  `/-/security/dashboard`), so they are too. Add other such cases there.
+
+The cost is that a site that returns, e.g., 500 forever is never marked
+broken. We retry a 5xx within one check, since it's often brief.
+We don't retry 429 within a check, and after a host returns 429 we stop
+sending it requests for the rest of the run (see "The batch").
+
+No answer at all is still a FAIL, because that's how a dead site usually
+looks. If any try within the check got a 5xx, though, the site exists, so
+the result is INCONCLUSIVE. (An overloaded site can do both.) A firewall that silently drops our requests looks the same, but
+it takes weeks of failures without one success before we act.
+
+We use a site's IPv4 addresses if it has any, and IPv6 only if it doesn't
+(see `CachedDnsResolver`). Heroku says that
+["IPv6 is unsupported in the Cedar generation of Heroku"](https://devcenter.heroku.com/articles/http-routing),
+and where IPv6 doesn't work, trying it can use up the whole time limit.
+For the same reason, no answer from an IPv6-only site is INCONCLUSIVE: it
+may be our network's fault.
+
+We never *fetch* a local or private URL (that's the SSRF protection). If
+the URL itself is local, e.g., `http://localhost:3000`, it's
+INCONCLUSIVE, because it's normally part of an instruction ("start it,
+then open...") instead of evidence. If a public-looking URL turns out to
+be private (by its DNS address or a redirect), nobody on the internet can
+use it, so it's a FAIL like any other unreachable link.
+
+We check exactly the links readers see: we render each justification the
+same way its page does (`MarkdownProcessor.render`) and use the links in
+the result. So, e.g., we don't check a URL in backticks, since it isn't a
+link.
+
+An unparsable URL is different: the fault may be ours. Our validity check
 (`INVALID_URI_CHARS`) is stricter than browsers, rejecting non-ASCII
-characters. So before checking, we normalize the URL: convert a
-non-ASCII host name to ASCII with IDNA and percent-encode non-ASCII
-characters in the rest. Then, e.g., `https://例え.jp/` is checked
-normally. Only a URL we still can't parse after that is INCONCLUSIVE.
+characters (e.g., in a home page URL). So before checking, we normalize
+the URL: convert a non-ASCII host name to ASCII with IDNA and
+percent-encode non-ASCII characters in the rest. Then, e.g.,
+`https://例え.jp/` is checked normally. Only a URL we still can't parse after that is INCONCLUSIVE.
 
 Normalization also **removes any fragment** (the `#...` part). HTTP
 clients never send the fragment to the server, so `https://x/doc#FOO`
@@ -115,9 +165,9 @@ never sees the fragment either way.)
 
 Implementation in `app/lib/link_checker.rb`:
 
-* `classify_response`: return `:inconclusive` for 401, 403, 407, 429, and
-  451; keep 5xx as `:transient_failure` (retried, then FAIL); treat
-  other non-success responses as `:permanent_failure`.
+* `classify_response`: return `:not_there` for 404 and 410 (a `:fail`
+  if `confirm_not_there` doesn't get the page), and
+  `:inconclusive` for other error responses (after retries, if 5xx).
 * Rename the result `:skipped` to `:inconclusive` throughout (its
   meaning is "couldn't tell"), and `:broken` to `:fail`. `url_status`
   returns `:ok`, `:fail`, or `:inconclusive`.
@@ -127,9 +177,8 @@ Implementation in `app/lib/link_checker.rb`:
   the host, and percent-encode other non-ASCII characters; return `nil`
   if the result still doesn't parse. `url_status` checks the normalized URL, returning
   `:inconclusive` when it's `nil`.
-* Local, private, and SSRF-blocked URLs (including redirect targets)
-  return `:fail` without a request to them, as `valid_http_url?` and the
-  SSRF filter already arrange today.
+* Local URLs return `:inconclusive`, and SSRF-blocked URLs and redirects
+  to local or private ones return `:fail`, all without a request to them.
 
 **Everything uses the normalized URL:** the per-run and shared caches
 (`status_cache_key`), the keys of `pending_findings`, the "URLs in use"
@@ -381,10 +430,14 @@ For each criterion whose justification contains the URL outside a
 marker, whatever its status (so the skip rule covers every place it
 appears):
 
-1. Add the broken-link marker with the date of the first failure, using
-   the existing `LinkChecker.format_broken_prefix`.
-2. If that criterion's status is Met, change it to `?`. Leave N/A,
-   Unmet, and `?` as they are. (`?` is honest: we've lost the evidence;
+1. Decide if the justification still counts (`answer_lost?`). It does if
+   it cites another link that we haven't marked broken. It also does if
+   `BADGEAPP_BROKEN_LINK_ONLY_IF_URL_REQUIRED` is `true` and the criterion
+   doesn't require a URL.
+2. Add the broken-link marker with the date of the first failure: at the
+   end if the justification still counts, and otherwise at the start.
+3. If the justification no longer counts and that criterion's status is
+   Met, change it to `?`. Leave N/A, Unmet, and `?` as they are. (`?` is honest: we've lost the evidence;
    we haven't shown the project fails the criterion. It also counts as
    not met for the badge, the same as Unmet.)
 
@@ -429,12 +482,26 @@ correct: their form doesn't include our change.
 
 ### The broken-link marker
 
-The marker is the existing format from `LinkChecker.format_broken_prefix`,
-put at the start of the justification:
+The marker is the existing format from `LinkChecker.format_broken_prefix`:
 
 ```text
 // 🔗💥 Broken link (FAILED): <https://example.org/x>, detected 2026-12-01. ...
 ```
+
+**Its position matters.** At the start of the justification, it means the
+justification no longer counts, so a Met or N/A answer there doesn't count
+toward a badge. At the end, it only tells readers (human or AI) that the
+link broke. We put it at the end while the justification cites another
+link that we haven't marked broken, because a broken link is often only an
+extra example. In a check of 50 projects with badges on 2026-12-29, some
+answers cited both broken and working links. This can be wrong, e.g., if
+the text says "because of X and Y", but we'd rather err that way. If the
+last link breaks too, its marker goes at the start.
+
+We don't normally limit this to criteria that require a URL, because
+readers need the evidence either way.
+`BADGEAPP_BROKEN_LINK_ONLY_IF_URL_REQUIRED` turns on that limit in case we
+need it.
 
 The `🔗💥` emoji (`LinkChecker::BROKEN_LINK_EMOJI`, LINK plus
 COLLISION) is the language-neutral cue, so readers who don't read
@@ -479,8 +546,10 @@ for the broken-link marker.
    have their own cap instead of sharing the rotation's: each fetches
    only a few URLs, and at a low rotation limit (e.g., 3) a few failing
    projects would otherwise take every slot and stop the rotation.
-3. **Normal rotation**, up to `BADGEAPP_MAX_LINK_CHECKS` projects, in the
-   existing order (`last_link_check_at ASC NULLS FIRST, ...`): check
+3. **Normal rotation**, up to `BADGEAPP_MAX_LINK_CHECKS` projects, least
+   recently checked first (`LINK_CHECK_ORDER`). Ties, e.g., projects we've
+   never checked, go by the higher of the metal and baseline levels (gold
+   and baseline-3 first), then least recently edited. For each, check
    every URL in use and set `last_link_check_at`. A project selected in
    step 2 isn't selected again here.
 4. **Safeguard.** Collect the results for the whole run before applying
@@ -496,7 +565,7 @@ for the broken-link marker.
    project during the run), then send the log summary.
 
 `BADGEAPP_MAX_LINK_CHECKS` limits only the rotation. That's what lets us
-start slowly (currently 3 per day on staging and production).
+start slowly. It's 0 (off) by default; see "Rollout".
 
 **Stop a host after a 429.** Once any request to a host returns 429 in
 a run, every remaining URL on that host in that run counts as
@@ -520,6 +589,8 @@ just the URLs in use:
   status cache makes repeated saves cheap.
 * OK deletes the URL's entry, including a Final base-URL entry, so the
   indicator disappears as soon as the owner fixes the site or the field.
+* A timeout is shown separately, as "took too long to answer", because one
+  3-second try can't tell a slow site from a dead one.
 * FAIL is shown to the owner but never creates, advances, confirms, or
   finalizes an entry, because one 3-second attempt is weak evidence.
 * It never writes markers or queues email.
@@ -602,12 +673,13 @@ and documented in `docs/implementation.md`:
 
 | Variable | Default | Meaning |
 | -------- | ------- | ------- |
-| `BADGEAPP_MAX_LINK_CHECKS` | 50 (set to 3 on staging and production for now) | existing: projects per run in the rotation |
+| `BADGEAPP_MAX_LINK_CHECKS` | 0 | existing: projects per run in the rotation (0 turns it off) |
 | `BADGEAPP_MAX_LINK_RECHECKS` | 20 | projects per run for due re-checks |
 | `BADGEAPP_LINK_RECHECK_DAYS` | 3 | R: days between re-checks of a failing URL |
 | `BADGEAPP_LINK_CONFIRM_FAILURES` | 3 | K: failures, on different days, needed to confirm |
 | `BADGEAPP_LINK_CONFIRM_DAYS` | 6 | D: minimum days from first failure to confirmation |
 | `BADGEAPP_BROKEN_LINK_GRACE_DAYS` | 14 | existing: G, days from confirmation to Final |
+| `BADGEAPP_BROKEN_LINK_ONLY_IF_URL_REQUIRED` | false | if `true`, broken links change an answer only if its criterion requires a URL |
 | `BADGEAPP_LINK_STALE_DAYS` | 30 | S: drop a Suspect or Confirmed entry with no counted failure for this many days; also the re-check interval for Final base URLs |
 | `BADGEAPP_LINK_ABORT_MIN_URLS` | 20 | M: safeguard applies only with at least this many URLs |
 | `BADGEAPP_LINK_ABORT_PERCENT` | 50 | X: abort if more than this percent FAIL |
@@ -707,11 +779,13 @@ Unit tests for `LinkFailureState` (no database):
 
 `LinkChecker`:
 
-* each response class maps to the right result (401, 403, 407, 429, and
-  451 as INCONCLUSIVE; 404, 410, 5xx, and timeouts as FAIL after
-  retries);
-* local, private, and SSRF-blocked URLs (and redirects to them) return
-  `:fail` without a request to them;
+* each response class maps to the right result (404, 410, and, after
+  retries, timeouts as FAIL; bot challenges sent with 2xx, other 4xx,
+  and, after retries, 5xx as INCONCLUSIVE);
+* local URLs return `:inconclusive`, and SSRF-blocked URLs and redirects
+  to local or private ones return `:fail`, without a request to them;
+* a 404 or 410 is `:ok` if the browser-like retry gets the page, and
+  otherwise `:fail`;
 * `normalize_url` converts non-ASCII host names and paths, and a URL
   that's still unparsable returns `:inconclusive`;
 * `normalize_url` removes fragments: `https://x/doc#FOO` and
@@ -809,14 +883,22 @@ destination; add content tests for the new summary fields.
 
 1. Implement on `pr3101-link-checks` (redoing the edited migration
    locally), run `rake default`, and push.
-2. Merge with `BADGEAPP_MAX_LINK_CHECKS=3` already set on staging and
-   production.
+2. Merge with the rotation off (`BADGEAPP_MAX_LINK_CHECKS` unset or 0), so
+   at first we only warn people when they save. On 2026-12-29 we checked
+   the 50 projects the rotation would check first (all gold). Of their
+   1,438 links, 202 failed (14 of those on one site having an outage), and
+   32 of the 50 projects would have lost at least one badge level. Those
+   were among the least recently edited projects, so we expected a lower
+   rate overall, but that was too many to leave to their owners. So before
+   turning on the rotation, help fix broken URLs, using scripts and AI to suggest replacements for a
+   human to review.
 3. Set `BADGEAPP_REPORT_LOG_EMAIL` once the
    `best-practices-badge-staging-log` and `best-practices-badge-log`
    lists exist, and watch the summaries.
 4. Before raising the limit much, implement phase 2 (GitHub links
    through the API).
-5. Raise the limit in steps (e.g., 10, then 30, then 100) as the
+5. Once far fewer projects would lose a level, turn on the rotation and
+   raise its limit in steps (e.g., 1, 3, 10, then 30) as the
    summaries show sensible results.
 
 ## Open questions

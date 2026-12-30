@@ -18,48 +18,101 @@ require 'ssrf_filter'
 # docs/broken_link_checking_plan.md, "Classifying a single check".
 # rubocop:disable-next Metrics/ClassLength
 class LinkChecker
-  # Match http:// or https:// URLs with at least 5 non-space characters
-  # (consistent with Project#contains_url?). Closing parentheses are trimmed
-  # in trim_url_delimiters so balanced parentheses inside URLs are preserved.
-  URL_SCAN_REGEX = %r{https?://[^\s<>"']{5,}}
-
-  # Trailing punctuation commonly adjacent to URLs in prose or markdown.
-  TRAILING_PUNCTUATION = /[.,;:!?]+\z/
+  # Text without a match can't have an http(s) link when rendered. Our
+  # markdown processors also turn "www.example.org" into a link.
+  POSSIBLE_LINK = %r{https?://|www\.}i
 
   # Visual cue for the automated broken-link markers: LINK + COLLISION.
   # Two single-code-point emoji-presentation glyphs, chosen for wide font and
   # screen-reader support. English words accompany it for accessibility.
   BROKEN_LINK_EMOJI = '🔗💥'
 
-  # The broken-link marker we put at the start of a justification when a
-  # URL in it becomes Final; one per URL. See
+  # The broken-link marker we put in a justification when a URL in it
+  # becomes Final; one per URL. At the start, it means that the justification
+  # no longer counts; at the end, that it still does. See
   # docs/broken_link_checking_plan.md, "The broken-link marker".
   # Captures: [1]=url, [2]=date first found failing.
   BROKEN_LINK_MARKER =
     %r{// #{BROKEN_LINK_EMOJI} Broken link \(FAILED\): <(https?://[^>]+)>, detected (\d{4}-\d{2}-\d{2})\.\s*}
 
-  # A justification that starts with a marker. Mirrored in project-form.js.
+  # A justification that no longer counts. Mirrored in project-form.js.
   BROKEN_LINK_PREFIX_REGEX = /\A#{BROKEN_LINK_MARKER}/
 
-  # Responses showing the server exists but won't serve *us* (e.g., bot
-  # protection or rate limiting), so they're :inconclusive, not :fail.
-  INCONCLUSIVE_CODES = [401, 403, 407, 429, 451].freeze
+  # The only responses that say the page isn't there (we believe them even if
+  # the site uses bot challenges). Every other error response means "couldn't
+  # tell" (:inconclusive), because we must not take away a badge merely
+  # because a site wouldn't answer *us*. Bot blockers use many codes (e.g.,
+  # Anubis lets each site choose), so we don't list them.
+  NOT_THERE_CODES = [404, 410].freeze
+
+  # Headers and a cookie that show we got a bot challenge instead of the
+  # page. We need these because a challenge can look like a success: by
+  # default Anubis sends 200, and AWS sends 202.
+  CHALLENGE_HEADERS = %w[cf-mitigated x-amzn-waf-action].freeze # Cloudflare, AWS
+  CHALLENGE_COOKIE = /anubis-cookie-verification/
+
+  # Problems worth retrying => our conclusion if they persist.
+  # A dead site often just times out or refuses connections, so those are
+  # failures; the batch acts only if that continues for weeks.
+  RETRYABLE = { server_error: :inconclusive, no_answer: :fail, timeout: :fail }.freeze
 
   # Characters not permitted in a valid URI string.
   INVALID_URI_CHARS = %r{[^-A-Za-z0-9_.~!*'\(\);:@&=+$,/?#\[\]%]}
 
+  TIMEOUT_ERRORS = [Timeout::Error, Errno::ETIMEDOUT].freeze # Includes Net::*Timeout
+
   DEFAULT_REDIRECT_LIMIT = 10
   DEFAULT_RETRIES = 2
   DEFAULT_TIMEOUT = 10
+
+  # Don't add "Mozilla" here: by default, Anubis challenges any user agent
+  # with that in it, so we'd learn less about the many sites that use Anubis.
   USER_AGENT = 'OpenSSF-Best-Practices-Badge-LinkChecker/1.0'
+
+  # We must ask for HTML: GitLab answers 404 for a project's issue list if
+  # we accept just anything (Net::HTTP's default).
+  HEADERS = {
+    'User-Agent' => USER_AGENT,
+    'Accept' => 'text/html,application/xhtml+xml,*/*;q=0.8'
+  }.freeze
+
+  # Why we need a second user agent: some servers claim a page isn't there
+  # if the user agent doesn't look like a browser's. The case that made this
+  # necessary, seen 2026-12-29, is LibreOffice's repository,
+  # https://gerrit.libreoffice.org/gitweb?p=core.git, which redirects to
+  # https://git.libreoffice.org/?p=core.git. With USER_AGENT that gives 410
+  # ("gone"), but with this one it gives 200 and the page.
+  # So we don't believe a 404 or 410 until we've asked again this way, which
+  # still says who we are. We can't use only this one, because Anubis
+  # challenges it (see USER_AGENT).
+  BROWSER_LIKE_HEADERS =
+    HEADERS.merge('User-Agent' => "Mozilla/5.0 (compatible; #{USER_AGENT})").freeze
+
+  # Pages where we know that even a 404 wouldn't tell us anything, so we
+  # don't request them. To add a case, add a pattern that matches its
+  # normalized URLs, and say why.
+  KNOWN_INCONCLUSIVE_URLS = Regexp.union(
+    # GitHub pages that only a project's maintainers can see. GitHub answers
+    # 404 to everyone else, so we can't tell if they're there.
+    %r{
+      \Ahttps?://(?:www\.)?github\.com/[^/?]+/[^/?]+/
+      (?:security/(?:code-scanning|secret-scanning|dependabot|quality)|
+         network/alerts|settings)(?:[/?]|\z)
+    }x,
+    # The same for GitLab, on any host ("/-/" is specific to GitLab).
+    %r{
+      \Ahttps?://[^/?]+/[^?]+/-/
+      (?:security/(?:configuration|dashboard|discover|vulnerability_report)|
+         audit_events|dependencies|settings)(?:[/?]|\z)
+    }x
+  )
 
   # SsrfFilter options that are the same for every request. We follow
   # redirects ourselves, so that each hop is checked.
   REQUEST_OPTIONS = {
     scheme_whitelist: %w[http https].freeze,
     max_redirects: 0,
-    allow_unfollowed_redirects: true,
-    headers: { 'User-Agent' => USER_AGENT }.freeze
+    allow_unfollowed_redirects: true
   }.freeze
 
   # Seconds a verified URL status stays in the shared cross-request cache.
@@ -67,7 +120,7 @@ class LinkChecker
   # the background batch still does the thorough periodic pass.
   URL_STATUS_CACHE_TTL = (ENV['BADGEAPP_LINK_STATUS_CACHE_TTL'] || (15 * 60)).to_i
 
-  # Results we cache; we never cache :inconclusive ("couldn't tell").
+  # Results we cache; we never cache a "couldn't tell" result.
   CACHEABLE_STATUSES = %i[ok fail].freeze
 
   # Hash of url => :ok/:fail that mirrors writes into Rails.cache, so a
@@ -117,24 +170,16 @@ class LinkChecker
       cache
     end
 
-    # Extract all active HTTP/HTTPS URLs from justification text.
-    # Returns [] if text is blank or starts with '// ' (a comment).
-    def extract_urls(text)
-      return [] if text.blank? || text.start_with?('// ')
-
-      scan_urls(text)
-    end
-
-    # The URLs a justification cites, except any a broken-link marker in
-    # it covers (we've already acted on those; see the plan's "Markers
-    # stop repeats").
+    # The links readers see in a justification, except any a broken-link
+    # marker in it covers (we've already acted on those; see the plan's
+    # "Markers stop repeats"). There are none if it's a comment ("// ...").
     # @param text [String, nil] justification text
-    # @return [Hash{String=>String}] normalized URL => URL as written
+    # @return [Hash{String=>String}] normalized URL => URL as linked
     def urls_in_justification(text)
-      covered = marker_urls(text)
-      extract_urls(strip_broken_link_markers(text))
-        .index_by { |url| normalize_url(url) }
-        .except(nil, *covered)
+      return {} if strip_broken_link_markers(text).start_with?('// ')
+
+      rendered_links(text).index_by { |url| normalize_url(url) }
+                          .except(nil, *marker_urls(text))
     end
 
     # @return [Array<String>] normalized URLs named by broken-link markers
@@ -154,10 +199,13 @@ class LinkChecker
     # @param date_str [String] ISO date the URL was first found failing
     # @return [String] text with the marker prefixed
     def format_broken_prefix(text, broken_url, date_str)
-      rest = text.to_s.strip
-      prefix = "// #{BROKEN_LINK_EMOJI} Broken link (FAILED): " \
-               "<#{broken_url}>, detected #{date_str}"
-      rest.present? ? "#{prefix}. #{rest}" : "#{prefix}."
+      "#{format_broken_marker(broken_url, date_str)} #{text.to_s.strip}".strip
+    end
+
+    # Like format_broken_prefix, but put the marker at the end, so readers
+    # know the link broke but the justification still counts.
+    def format_broken_suffix(text, broken_url, date_str)
+      "#{text.to_s.strip}\n\n#{format_broken_marker(broken_url, date_str)}"
     end
 
     # Normalize a URL so equivalent spellings share one check and one
@@ -178,24 +226,20 @@ class LinkChecker
 
     private
 
-    def scan_urls(text)
-      candidates = text.scan(URL_SCAN_REGEX).map { |u| trim_url_delimiters(u) }
-      candidates.grep(%r{\Ahttps?://[^ ]{5}}).uniq
+    # The http(s) links in the text when it's rendered. We render it just as
+    # its page does, so we check exactly the links readers see. A URL that
+    # isn't a link (e.g., in backticks, or an image's source) isn't included.
+    # The regex is safe because our markdown processors escape or remove raw
+    # HTML, so they create every "<a" here.
+    def rendered_links(text)
+      return [] unless text&.match?(POSSIBLE_LINK) # Skip slow rendering
+
+      MarkdownProcessor.render(text).scan(%r{<a href="(https?://[^"]*)"}i)
+                       .map { |(url)| CGI.unescapeHTML(url) }
     end
 
-    def trim_url_delimiters(url)
-      cleaned = url.dup
-      loop do
-        if cleaned.match?(TRAILING_PUNCTUATION)
-          cleaned.sub!(TRAILING_PUNCTUATION, '')
-        elsif (cleaned.end_with?(')') && cleaned.count(')') > cleaned.count('(')) ||
-              (cleaned.end_with?(']') && cleaned.count(']') > cleaned.count('['))
-          cleaned.chop!
-        else
-          break
-        end
-      end
-      cleaned
+    def format_broken_marker(broken_url, date_str)
+      "// #{BROKEN_LINK_EMOJI} Broken link (FAILED): <#{broken_url}>, detected #{date_str}."
     end
   end
 
@@ -207,7 +251,8 @@ class LinkChecker
     max_total_duration: nil,
     cache: {},
     resolver: CachedDnsResolver,
-    stopped_hosts: {}
+    stopped_hosts: {},
+    timeout_result: RETRYABLE[:timeout]
   )
     @retries = retries
     @timeout = timeout
@@ -219,19 +264,22 @@ class LinkChecker
     # Host => URLs skipped. Once a host answers 429 ("too many requests"),
     # we send it nothing more this run. Share it across one run's checkers.
     @stopped_hosts = stopped_hosts
+    # What url_status returns if the site never answers in time. A caller
+    # making only one quick try can ask for :timeout to tell them apart.
+    @conclusions = RETRYABLE.merge(timeout: timeout_result)
   end
 
   attr_reader :cache
 
   # @param url [String] the URL to check (we check its normalized form)
-  # @return [Symbol] :ok, :fail, or :inconclusive
+  # @return [Symbol] :ok, :fail, :inconclusive, or timeout_result
   def url_status(url)
     url = self.class.normalize_url(url)
     return :inconclusive unless url
     return @cache[url] if @cache.key?(url)
 
     status = check_with_retries(url)
-    @cache[url] = status unless status == :inconclusive
+    @cache[url] = status if CACHEABLE_STATUSES.include?(status)
     status
   end
 
@@ -239,18 +287,40 @@ class LinkChecker
 
   # rubocop:disable-next Metrics/MethodLength
   def check_with_retries(url)
-    return :fail unless valid_http_url?(url)
+    unless valid_http_url?(url)
+      # A local URL is normally an instruction (e.g., "start it, then open
+      # http://localhost:3000"), not evidence, so it isn't a broken link.
+      return local_url?(url) ? :inconclusive : :fail
+    end
 
     host = URI.parse(url).host
     if @stopped_hosts.key?(host)
       @stopped_hosts[host] += 1
       return :inconclusive
     end
+    statuses = []
     @retries.succ.times do
-      status = perform_request(url, @redirect_limit)
-      return status unless status == :transient_failure
+      statuses << (status = perform_request(url, @redirect_limit, HEADERS))
+      return confirm_not_there(url) if status == :not_there
+      return status unless @conclusions.key?(status)
     end
-    :fail
+    # A server error shows that the site exists, even if it didn't answer
+    # another try (e.g., because it's overloaded).
+    @conclusions[statuses.include?(:server_error) ? :server_error : statuses.last]
+  end
+
+  # Ask again as BROWSER_LIKE_HEADERS explains. Only getting the page
+  # changes our conclusion; e.g., a bot challenge doesn't, because the first
+  # answer still says that the page isn't there.
+  def confirm_not_there(url)
+    return :inconclusive if deadline_exceeded?
+
+    perform_request(url, @redirect_limit, BROWSER_LIKE_HEADERS) == :ok ? :ok : :fail
+  end
+
+  # @param url [String] a normalized URL (so Addressable can parse it)
+  def local_url?(url)
+    private_or_local_host?(Addressable::URI.parse(url).host)
   end
 
   def valid_http_url?(url)
@@ -276,26 +346,37 @@ class LinkChecker
     false
   end
 
-  # @return [Symbol] :ok, :fail, :inconclusive, or :transient_failure
-  #   (worth retrying)
+  # @return [Symbol] :ok, :fail, :inconclusive, :not_there, or a key of
+  #   RETRYABLE
   # rubocop:disable-next Metrics/MethodLength, Metrics/AbcSize
-  def perform_request(url, limit)
+  def perform_request(url, limit, headers)
     return :inconclusive if deadline_exceeded?
-    return :fail if limit <= 0
+    # Some sites redirect endlessly if you don't keep cookies, as we don't
+    return :inconclusive if limit <= 0
 
     uri = URI.parse(url)
     return :fail unless valid_http_url?(url)
+    return :inconclusive if KNOWN_INCONCLUSIVE_URLS.match?(url)
 
-    response = http_link_check(uri)
-    classify_response(uri, response, limit)
+    response = http_link_check(uri, headers)
+    classify_response(uri, response, limit, headers)
   rescue SsrfFilter::Error
     :fail
   rescue *webmock_blocked_request_errors
     :inconclusive
   rescue StandardError => e
-    return :inconclusive if test_harness_blocked?(e) || deadline_exceeded?
+    return :inconclusive if test_harness_blocked?(e) || deadline_exceeded? || maybe_our_network?(uri.hostname)
 
-    :transient_failure
+    TIMEOUT_ERRORS.any? { |error| e.is_a?(error) } ? :timeout : :no_answer
+  end
+
+  # Could a failure to connect be our network's fault instead of the site's?
+  # It could if the site has only IPv6 addresses, since our network may not
+  # support IPv6 (Heroku's Cedar generation doesn't), or if DNS itself broke.
+  def maybe_our_network?(hostname)
+    @resolver.call(hostname).none?(&:ipv4?)
+  rescue StandardError
+    true
   end
 
   # Request the URL to learn its status, without fetching its body.
@@ -309,8 +390,9 @@ class LinkChecker
   # compressed body can expand hugely. Throwing out of the block skips that
   # read, and Net::HTTP then closes the connection.
   # @param uri [URI::HTTP] the URL to check; we don't follow its redirects
+  # @param headers [Hash{String=>String}] the request headers to send
   # @return [Net::HTTPResponse] the response; do not read its body
-  def http_link_check(uri)
+  def http_link_check(uri, headers)
     req_timeout = request_timeout_budget
     # Pin a public DNS result for each hop; checking the hostname alone
     # permits DNS rebinding and redirects into internal services.
@@ -319,6 +401,7 @@ class LinkChecker
         SsrfFilter.get(
           uri.to_s,
           **REQUEST_OPTIONS,
+          headers: headers,
           resolver: @resolver,
           http_options: { open_timeout: req_timeout, read_timeout: req_timeout }
         ) { |response| throw :headers_received, response }
@@ -342,26 +425,32 @@ class LinkChecker
     [@timeout.to_f, @deadline - now].min.clamp(0.001, @timeout.to_f)
   end
 
-  def classify_response(uri, response, limit)
+  def classify_response(uri, response, limit, headers)
     case response
     when Net::HTTPSuccess
-      :ok
+      bot_challenge?(response) ? :inconclusive : :ok
     when Net::HTTPRedirection
-      follow_redirect(uri, response['location'], limit)
+      follow_redirect(uri, response['location'], limit, headers)
     when Net::HTTPServerError
-      :transient_failure
+      :server_error
     else
       code = response.code.to_i
       @stopped_hosts[uri.host] ||= 0 if code == 429
-      INCONCLUSIVE_CODES.include?(code) ? :inconclusive : :fail
+      NOT_THERE_CODES.include?(code) ? :not_there : :inconclusive
     end
   end
 
-  def follow_redirect(base_uri, location, limit)
-    return :fail if location.blank?
+  # Did we get a bot challenge instead of the page?
+  def bot_challenge?(response)
+    CHALLENGE_HEADERS.any? { |name| response.key?(name) } ||
+      CHALLENGE_COOKIE.match?(response['set-cookie'].to_s)
+  end
+
+  def follow_redirect(base_uri, location, limit, headers)
+    return :inconclusive if location.blank?
 
     target_url = URI.join(base_uri.to_s, location).to_s
-    perform_request(target_url, limit - 1)
+    perform_request(target_url, limit - 1, headers)
   rescue URI::InvalidURIError
     :fail
   end

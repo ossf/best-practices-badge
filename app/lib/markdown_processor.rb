@@ -256,7 +256,8 @@ module MarkdownProcessor
   # then this won't match.
   #
   # Our goal is to quickly match on common cases and always prevent attacks.
-  # The regex given here never backtracks, so it's fast.
+  # The regex takes linear time, so it's fast (it only backtracks over a URL
+  # that ends in punctuation, and then only once).
   # The regex never permits injection attacks like XSS, e.g., no "<".
   # If a user puts a garbage URL in, it'll create a garbage link.
   # Garbage in, garbage out, but it won't be a *security* problem because
@@ -288,8 +289,12 @@ module MarkdownProcessor
       )?
       (?:\#[a-z0-9\-._~:@!$&()*+,;=%]*)?  # Optional anchor
     )
-    (?(2)>)                               # Conditional: if < (group 2) was
+    (?<![.,;:!?\)])                       # URL doesn't end in punctuation
+    (?(2)>                                # Conditional: if < (group 2) was
                                           # present, require matching >
+      |([.,:!?]*)                         # Group 4: the sentence's punctuation
+    )                                     # (";" and ")" might be the URL's, so
+                                          # the full processor handles those)
     \z
   }ix
 
@@ -347,6 +352,7 @@ module MarkdownProcessor
     if match_data
       escaped_prefix = CGI.escapeHTML(match_data[1])
       escaped_url = CGI.escapeHTML(match_data[3]) # Group 3; group 2 is optional <
+      # Group 4 needs no escaping, since it can only have the characters .,:!?
       # Note that C Ruby turns the following into one single final string
       # allocation, and *not* the multiple intermediate allocations you
       # might expect. The VM sees this as one sequence of:
@@ -356,7 +362,7 @@ module MarkdownProcessor
       # topn ... concatstrings
       return "#{MARKDOWN_PREFIX}#{escaped_prefix}<a href=\"#{escaped_url}\"" \
              ' rel="nofollow ugc noopener noreferrer">' \
-             "#{escaped_url}</a>#{MARKDOWN_SUFFIX}".html_safe
+             "#{escaped_url}</a>#{match_data[4]}#{MARKDOWN_SUFFIX}".html_safe
     end
 
     # Skip markdown processing for simple text with no markdown syntax

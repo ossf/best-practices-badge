@@ -9,30 +9,22 @@ require 'minitest/mock'
 
 # rubocop:disable-next Metrics/ClassLength
 class LinkCheckerTest < ActiveSupport::TestCase
-  setup { stub_link_check_dns }
+  setup { stub_link_check_dns('git.example.org', 'github.com') }
 
-  test 'extract_urls extracts valid URLs and strips trailing punctuation' do
-    assert_equal(
-      ['https://www.example.org/docs', 'https://example.org/contributing'],
-      LinkChecker.extract_urls(
-        'See <https://www.example.org/docs>. Also [guide](https://example.org/contributing)!'
-      )
-    )
-    wiki_url = 'https://en.wikipedia.org/wiki/C_(programming_language)'
-    assert_equal(
-      [wiki_url],
-      LinkChecker.extract_urls("Bare #{wiki_url}, markdown [C](#{wiki_url}), and (prose #{wiki_url}).")
-    )
-    ipv6_url = 'http://[2606:4700:4700::1111]/docs'
-    assert_equal(
-      [ipv6_url],
-      LinkChecker.extract_urls(
-        "Bare #{ipv6_url}], markdown [IPv6](#{ipv6_url}), and [#{ipv6_url}]"
-      )
-    )
-    assert_equal [], LinkChecker.extract_urls(nil)
-    assert_equal [], LinkChecker.extract_urls('')
-    assert_equal [], LinkChecker.extract_urls('// https://www.example.org/comment')
+  test 'urls_in_justification finds the links readers see, and only those' do
+    a = 'https://example.org/a'
+    b = 'https://example.org/b'
+    {
+      nil => [], '' => [], 'No links' => [], "// #{a}" => [],
+      "See #{a}." => [a], "(See #{a}_(x))." => ["#{a}_(x)"], "<#{a}.>" => ["#{a}."],
+      "[text](#{a}.), *#{b}*, and #{a}" => ["#{a}.", b, a], "#{a}?q=1&r=2" => ["#{a}?q=1&r=2"],
+      "See `#{a}`" => [], "[![badge](#{a})](#{b})" => [b], "<a href='#{a}'>" => [],
+      "在[文件](#{a})中的" => [a], "#{a}；See" => ["#{a}%EF%BC%9BSee"],
+      'www.example.org/x' => ['http://www.example.org/x'], 'HTTPS://example.org' => ['HTTPS://example.org'],
+      '[mail](mailto:a@example.org)' => []
+    }.each do |text, urls|
+      assert_equal urls, LinkChecker.urls_in_justification(text).values, text
+    end
   end
 
   test 'markers: format, strip, and covered URLs' do
@@ -54,6 +46,15 @@ class LinkCheckerTest < ActiveSupport::TestCase
       "// 🔗💥 Broken link (FAILED): <#{doc}>, detected 2026-10-01.",
       LinkChecker.format_broken_prefix('', doc, '2026-10-01')
     )
+  end
+
+  test 'a marker at the end covers its URL but keeps the justification counting' do
+    doc = 'https://example.org/doc'
+    text = LinkChecker.format_broken_suffix("See #{doc} ", doc, '2026-10-01')
+    assert_equal "See #{doc}\n\n// 🔗💥 Broken link (FAILED): <#{doc}>, detected 2026-10-01.", text
+    assert_no_match LinkChecker::BROKEN_LINK_PREFIX_REGEX, text
+    assert_empty LinkChecker.urls_in_justification(text)
+    assert_equal "See #{doc}", LinkChecker.strip_broken_link_markers(text)
   end
 
   test 'normalize_url removes fragments and converts non-ASCII' do
@@ -81,9 +82,9 @@ class LinkCheckerTest < ActiveSupport::TestCase
     assert_not LinkChecker.new.send(:valid_http_url?, 'https://[::1]:badport/')
   end
 
-  test 'refusals are inconclusive without retries; other 4xx fail' do
+  test 'only 404 and 410 fail; other 4xx are inconclusive without retries' do
     checker = LinkChecker.new(retries: 2)
-    [401, 403, 407, 451].each do |code|
+    [400, 401, 403, 405, 407, 418, 451].each do |code|
       url = "https://www.example.org/refused-#{code}"
       stub = stub_request(:get, url).to_return(status: code)
       assert_equal :inconclusive, checker.url_status(url), code
@@ -91,6 +92,55 @@ class LinkCheckerTest < ActiveSupport::TestCase
     end
     stub_request(:get, 'https://www.example.org/gone').to_return(status: 410)
     assert_equal :fail, checker.url_status('https://www.example.org/gone')
+  end
+
+  test 'bot challenges are inconclusive, but 404 and 410 always fail' do
+    anubis = 'techaro.lol-anubis-cookie-verification-347ddb4a=01a2c311; Path=/'
+    challenges = [
+      { 'cf-mitigated' => 'challenge' }, { 'x-amzn-waf-action' => 'captcha' }, { 'Set-Cookie' => anubis }
+    ]
+    expected = {
+      200 => :inconclusive, 202 => :inconclusive, 403 => :inconclusive,
+      405 => :inconclusive, 503 => :inconclusive, 404 => :fail, 410 => :fail
+    }
+    challenges.product(expected.to_a).each_with_index do |(headers, (code, result)), i|
+      url = "https://www.example.org/challenge-#{i}"
+      stub_request(:get, url).to_return(status: code, headers: headers)
+      assert_equal result, LinkChecker.new(retries: 0).url_status(url), "#{headers} #{code}"
+    end
+    url = 'https://www.example.org/ordinary-cookie'
+    stub_request(:get, url).to_return(status: 200, headers: { 'Set-Cookie' => 'a=b' })
+    assert_equal :ok, LinkChecker.new.url_status(url)
+  end
+
+  test 'timeouts fail unless the caller asks to tell them apart' do
+    url = 'https://www.example.org/slow'
+    [Net::OpenTimeout, Net::ReadTimeout, Errno::ETIMEDOUT].each do |error|
+      stub_request(:get, url).to_raise(error)
+      assert_equal :fail, LinkChecker.new(retries: 0).url_status(url)
+      checker = LinkChecker.new(retries: 0, timeout_result: :timeout)
+      assert_equal :timeout, checker.url_status(url)
+      assert_empty checker.cache
+    end
+    # Other ways to get no answer aren't timeouts
+    stub_request(:get, url).to_raise(Errno::ECONNREFUSED)
+    assert_equal :fail, LinkChecker.new(retries: 0, timeout_result: :timeout).url_status(url)
+  end
+
+  test 'failing to connect is inconclusive if it may be our network' do
+    url = 'https://public.example.org/ipv6'
+    ipv6_only = ->(_host) { [IPAddr.new('2606:4700::6812:19ef')] }
+    [Errno::ENETUNREACH, Net::OpenTimeout].each do |error|
+      stub_request(:get, url).to_raise(error)
+      assert_equal :inconclusive, LinkChecker.new(retries: 0, resolver: ipv6_only).url_status(url)
+    end
+    # Where IPv6 works, IPv6-only sites are checked normally
+    stub_request(:get, url).to_return({ status: 200 }, { status: 404 })
+    assert_equal :ok, LinkChecker.new(resolver: ipv6_only).url_status(url)
+    assert_equal :fail, LinkChecker.new(resolver: ipv6_only).url_status(url)
+
+    broken_dns = ->(_host) { raise Errno::EPERM, 'getifaddrs' }
+    assert_equal :inconclusive, LinkChecker.new(retries: 0, resolver: broken_dns).url_status(url)
   end
 
   test 'after a 429, the run sends that host nothing more' do
@@ -182,13 +232,74 @@ class LinkCheckerTest < ActiveSupport::TestCase
     assert_equal :ok, checker.url_status(start_url)
   end
 
-  test 'url_status returns false for 404 Not Found without retrying' do
-    url = 'https://www.example.org/missing'
-    stub = stub_request(:get, url).to_return(status: 404, body: 'not found')
+  # @return [Hash] WebMock options matching only the browser-like retry
+  def browser_like
+    { headers: LinkChecker::BROWSER_LIKE_HEADERS.slice('User-Agent') }
+  end
 
-    checker = LinkChecker.new(retries: 2)
-    assert_equal :fail, checker.url_status(url)
+  test 'a 404 is asked again once, as a browser-like agent, and then fails' do
+    url = 'https://www.example.org/missing'
+    stub_request(:get, url).to_return(status: 404, body: 'not found')
+
+    assert_equal :fail, LinkChecker.new(retries: 2).url_status(url)
+    assert_requested :get, url, times: 2
+    assert_requested :get, url, times: 1, **browser_like
+  end
+
+  test 'after a 404 or 410, only getting the page changes the conclusion' do
+    # Like git.libreoffice.org: a redirect to a page that dislikes our agent
+    url = 'https://www.example.org/picky'
+    page = 'https://git.example.org/picky'
+    stub_request(:get, url).to_return(status: 301, headers: { 'Location' => page })
+    stub_request(:get, page).to_return(status: 410)
+    retried = stub_request(:get, page).with(**browser_like).to_return(status: 200)
+    assert_equal :ok, LinkChecker.new.url_status(url)
+
+    challenge = { status: 200, headers: { 'cf-mitigated' => 'challenge' } }
+    [challenge, { status: 403 }, { status: 500 }].each do |response|
+      retried.to_return(**response)
+      assert_equal :fail, LinkChecker.new.url_status(url), response
+    end
+    retried.to_timeout
+    assert_equal :fail, LinkChecker.new.url_status(url)
+  end
+
+  test 'a 404 with no time left to ask again is inconclusive' do
+    url = 'https://www.example.org/late'
+    stub = stub_request(:get, url).to_return(status: 404)
+    checker = LinkChecker.new
+    out_of_time = [false, true]
+    checker.stub(:deadline_exceeded?, -> { out_of_time.shift }) do
+      assert_equal :inconclusive, checker.url_status(url)
+    end
     assert_requested stub, times: 1
+  end
+
+  test 'requests ask for HTML without looking like a browser at first' do
+    url = 'https://www.example.org/html'
+    stub_request(:get, url).to_return(status: 200)
+    assert_equal :ok, LinkChecker.new.url_status(url)
+    assert_requested(:get, url) do |request|
+      request.headers['Accept'].start_with?('text/html') &&
+        request.headers['User-Agent'].exclude?('Mozilla')
+    end
+  end
+
+  test 'pages only maintainers can see are inconclusive, unrequested' do
+    repo = 'https://github.com/ossf/scorecard'
+    stub_request(:get, /./).to_return(status: 404)
+    %w[
+      /security/code-scanning /security/code-scanning?query=is%3Aopen
+      /security/secret-scanning /security/dependabot/3 /security/quality
+      /network/alerts /settings /settings/branches
+    ].each { |path| assert_equal :inconclusive, LinkChecker.new.url_status(repo + path), path }
+    %w[/security/dashboard /security/vulnerability_report /dependencies /settings/ci_cd].each do |path|
+      url = "https://gitlab.example.org/group/sub/project/-#{path}"
+      assert_equal :inconclusive, LinkChecker.new.url_status(url), path
+    end
+    assert_not_requested :get, /./
+    %w[/security /security/advisories /network/dependencies /blob/main/settings /settings-guide]
+      .each { |path| assert_equal :fail, LinkChecker.new.url_status(repo + path), path }
   end
 
   test 'url_status retries on transient 500 error and succeeds if recovered' do
@@ -202,23 +313,38 @@ class LinkCheckerTest < ActiveSupport::TestCase
     assert_requested stub, times: 2
   end
 
-  test 'url_status returns false when transient errors persist past retries' do
+  test 'a server error is inconclusive even if other tries get no answer' do
+    url = 'https://www.example.org/overloaded'
+    [
+      [{ status: 500 }, { timeout: true }, { timeout: true }],
+      [{ timeout: true }, { status: 500 }, { timeout: true }]
+    ].each do |tries|
+      stub = stub_request(:get, url)
+      tries.each { |try| try[:timeout] ? stub.to_timeout : stub.to_return(try) }
+      assert_equal :inconclusive, LinkChecker.new(retries: 2).url_status(url)
+    end
+    # But the page not being there is still a failure
+    stub_request(:get, url).to_return(status: 500).then.to_return(status: 404)
+    assert_equal :fail, LinkChecker.new(retries: 2).url_status(url)
+  end
+
+  test 'server errors that persist past retries are inconclusive' do
     url = 'https://www.example.org/down'
     stub = stub_request(:get, url).to_return(status: 502)
 
     checker = LinkChecker.new(retries: 1)
-    assert_equal :fail, checker.url_status(url)
+    assert_equal :inconclusive, checker.url_status(url)
     assert_requested stub, times: 2
   end
 
-  test 'url_status fails private/local addresses and credentials without a request' do
+  test 'local URLs are inconclusive, and credentials fail, without a request' do
     checker = LinkChecker.new
     assert_equal :fail, checker.url_status('https://user:pass@example.org/secret')
-    assert_equal :fail, checker.url_status('http://localhost/admin')
-    assert_equal :fail, checker.url_status('http://127.0.0.1/admin')
-    assert_equal :fail, checker.url_status('http://169.254.169.254/latest/meta-data/')
-    assert_equal :fail, checker.url_status('http://192.168.1.1/status')
-    assert_equal :fail, checker.url_status('http://[::1]/status')
+    assert_equal :inconclusive, checker.url_status('http://localhost/admin')
+    assert_equal :inconclusive, checker.url_status('http://127.0.0.1/admin')
+    assert_equal :inconclusive, checker.url_status('http://169.254.169.254/latest/meta-data/')
+    assert_equal :inconclusive, checker.url_status('http://192.168.1.1/status')
+    assert_equal :inconclusive, checker.url_status('http://[::1]/status')
   end
 
   test 'DNS names resolving to private addresses are rejected without a request' do
@@ -239,11 +365,11 @@ class LinkCheckerTest < ActiveSupport::TestCase
     assert_not_requested :get, target
   end
 
-  test 'redirect loops and malformed redirect locations fail cleanly' do
+  test 'redirect loops are inconclusive; malformed redirect locations fail' do
     url = 'https://public.example.org/loop'
     stub = stub_request(:get, url).to_return(status: 302, headers: { 'Location' => url })
     checker = LinkChecker.new(redirect_limit: 2, resolver: ->(_host) { [IPAddr.new('1.1.1.1')] })
-    assert_equal :fail, checker.url_status(url)
+    assert_equal :inconclusive, checker.url_status(url)
     assert_requested stub, times: 2
 
     bad_redirect_url = 'https://public.example.org/bad-redirect'

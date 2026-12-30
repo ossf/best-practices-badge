@@ -102,6 +102,47 @@ class ProjectLinkCheckingTest < ActiveSupport::TestCase
     assert_equal 1, entries[DOC][:failures]
   end
 
+  test 'an answer survives until its last link is Final' do
+    other = 'https://public.example.org/other'
+    text = "See #{DOC} and #{other}"
+    @project.update_columns(contribution_justification: text)
+    fail_until_final(DOC)
+    @project.reload
+    marker = "// 🔗💥 Broken link (FAILED): <#{DOC}>, detected 2026-12-01."
+    assert_equal "#{text}\n\n#{marker}", @project.contribution_justification
+    assert_equal CriterionStatus::MET, @project.contribution_status
+    contribution = Criteria['0'][:contribution]
+    assert_equal :criterion_passing, @project.get_criterion_result(contribution)
+    assert_not_includes @project.link_urls_in_use, DOC
+
+    [30, 33, 36].each { |day| apply({ other => :fail }, day) }
+    assert_equal CriterionStatus::MET, @project.reload.contribution_status
+    apply({ other => :fail }, 50)
+    assert @project.reload.contribution_justification.start_with?("// 🔗💥 Broken link (FAILED): <#{other}>")
+    assert_equal CriterionStatus::UNKNOWN, @project.contribution_status
+  end
+
+  test 'an answer is lost if all its links become Final together' do
+    other = 'https://public.example.org/other'
+    @project.update_columns(contribution_justification: "See #{DOC} and #{other}")
+    fail_until_final(DOC, other)
+    assert_equal CriterionStatus::UNKNOWN, @project.reload.contribution_status
+    assert @project.contribution_justification.start_with?('// 🔗💥')
+  end
+
+  test 'optionally, only criteria that require a URL lose their answers' do
+    criteria = %i[contribution description_good]
+    [false, true].each do |only_if_required|
+      lost =
+        criteria.map do |criterion|
+          @project.answer_lost?(criterion, [DOC], [DOC], only_if_required: only_if_required)
+        end
+      assert_equal [true, !only_if_required], lost
+    end
+    assert_not @project.answer_lost?(:contribution, [DOC], [])
+    assert_not ProjectLinkChecking::BROKEN_LINK_ONLY_IF_URL_REQUIRED
+  end
+
   test 'an unrelated invalid field does not block Final' do
     # Stand in for an entry saved before we added or tightened a rule.
     @project.update_columns(name: 'x' * (Project::MAX_SHORT_STRING_LENGTH + 1)) # rubocop:disable Rails/SkipsModelValidations
@@ -180,7 +221,7 @@ class ProjectLinkCheckingTest < ActiveSupport::TestCase
       calls << url
       url == DOC ? :fail : :ok
     end
-    broken = [[:contribution_justification, "#{DOC}#how"]]
+    broken = { fail: [[:contribution_justification, "#{DOC}#how"]] }
     assert_equal broken, @project.check_links_after_save!([:contribution_justification], checker: checker)
     assert_equal [DOC, HOME, REPO], calls
     assert_empty entries
@@ -189,6 +230,11 @@ class ProjectLinkCheckingTest < ActiveSupport::TestCase
     stub_request(:get, HOME).to_return(status: 200)
     stub_request(:get, REPO).to_return(status: 200)
     assert_equal broken, @project.check_links_after_save!([])
+    # A site too slow for this quick check isn't called broken.
+    stub_request(:get, HOME).to_timeout
+    Rails.cache.delete(LinkChecker.status_cache_key(HOME))
+    assert_equal broken.merge(timeout: [[:homepage_url, @project.homepage_url]]),
+                 @project.check_links_after_save!([])
     assert_nil @project.reload.pending_findings
   end
 
@@ -199,7 +245,7 @@ class ProjectLinkCheckingTest < ActiveSupport::TestCase
       pending_findings: LinkFailureState.dump(nil, DOC => LinkFailureState.transition(nil, :fail, DAY0, base_url: false).first),
       recheck_due_on: DAY0
     )
-    summary = Project.check_projects_links(today: DAY0 + 3)
+    summary = Project.check_projects_links(today: DAY0 + 3, max_projects: 50)
     assert_nil summary[:aborted]
     assert_equal 2, entries[DOC][:failures]
     # Due projects aren't in that run's rotation.
@@ -211,18 +257,49 @@ class ProjectLinkCheckingTest < ActiveSupport::TestCase
 
     stub_request(:get, 'https://www.google.com/').to_return(status: 403)
     assert_no_changes -> { @project.reload.pending_findings } do
-      assert_equal 'canary', Project.check_projects_links(today: DAY0 + 6)[:aborted]
+      assert_equal 'canary', Project.check_projects_links(today: DAY0 + 6, max_projects: 50)[:aborted]
     end
+  end
+
+  test 'a limit of 0 turns the rotation off' do
+    stub = stub_request(:get, /./).to_return(status: 200)
+    assert_empty Project.check_projects_links(today: DAY0, max_projects: 0)[:counts]
+    assert_requested stub, times: ProjectLinkChecking::LINK_CANARY_URLS.size
+    assert_empty Project.where.not(last_link_check_at: nil)
+  end
+
+  test 'the rotation goes by the higher level, then least recently edited' do
+    # [metal percentage, baseline percentage, days since the last edit]
+    expected = [[0, 300, 9], [300, 0, 8], [299, 0, 1], [120, 210, 0], [100, 0, 7], [190, 0, 6], [0, 99, 5]]
+    projects = Project.limit(expected.size).to_a
+    Project.where.not(id: projects).update_all(last_link_check_at: Time.now.utc)
+    projects.zip(expected) do |project, (metal, baseline, days)|
+      project.update_columns(
+        tiered_percentage: metal, baseline_tiered_percentage: baseline,
+        updated_at: days.days.ago, last_link_check_at: nil
+      )
+    end
+    order = Project.reorder(Arel.sql(ProjectLinkChecking::LINK_CHECK_ORDER))
+    assert_equal projects.map(&:id), order.limit(expected.size).ids
+  end
+
+  test "the rotation's order matches its index, so it needs no sort" do
+    connection = Project.connection
+    connection.execute('SET LOCAL enable_seqscan = off')
+    order = ProjectLinkChecking::LINK_CHECK_ORDER
+    plan = connection.select_values("EXPLAIN SELECT * FROM projects ORDER BY #{order} LIMIT 5").join("\n")
+    assert_includes plan, 'Index Scan using index_projects_on_link_check_order'
+    assert_not_includes plan, 'Sort'
   end
 
   test 'the batch: safeguard and a failing project change nothing else' do
     stub_request(:get, /./).to_return(status: 200)
     Project.stub(:link_safeguard_tripped?, true) do
-      assert_equal 'safeguard', Project.check_projects_links(today: DAY0)[:aborted]
+      assert_equal 'safeguard', Project.check_projects_links(today: DAY0, max_projects: 50)[:aborted]
     end
     assert_nil @project.reload.last_link_check_at
     Project.stub(:find, ->(_id) { raise ActiveRecord::RecordNotFound }) do
-      assert_nil Project.check_projects_links(today: DAY0)[:aborted]
+      assert_nil Project.check_projects_links(today: DAY0, max_projects: 50)[:aborted]
     end
 
     @project.update_columns(recheck_due_on: DAY0)

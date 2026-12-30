@@ -69,8 +69,11 @@ The application is configured by various environment variables:
   parentheses is each one's name there.
 * BADGEAPP_MAX_BROKEN_LINK_NOTIFICATIONS (default 10): Maximum number
   of broken-link warning emails to send in one batch run.
-* BADGEAPP_MAX_LINK_CHECKS (default 50): Maximum number of projects
+* BADGEAPP_MAX_LINK_CHECKS (default 0): Maximum number of projects
   whose links the rotation checks per "rake check_broken_links" run.
+  You must set this to turn on daily link checking. If it's 0, we only
+  warn people about broken links when they save, and (once any due
+  re-checks finish) broken links don't change any answers.
 * BADGEAPP_MAX_LINK_RECHECKS (default 20): Maximum number of projects
   with due re-checks per run, in addition to the rotation.
 * BADGEAPP_LINK_RECHECK_DAYS (R, default 3): Days between re-checks
@@ -80,6 +83,10 @@ The application is configured by various environment variables:
   (and the owner warned) after at least K failures over at least D days.
 * BADGEAPP_BROKEN_LINK_GRACE_DAYS (G, default 14): Days after
   confirmation before a still-failing URL is marked broken.
+* BADGEAPP_BROKEN_LINK_ONLY_IF_URL_REQUIRED (default false): If "true",
+  broken links can change an answer only if its criterion requires a URL.
+  Either way, they never do while another link in the answer isn't marked
+  broken, and we always mark the broken links.
 * BADGEAPP_LINK_STALE_DAYS (S, default 30): Days without a counted
   failure before an entry expires; also how often a broken homepage or
   repository URL is re-checked.

@@ -615,8 +615,11 @@ en:
         on your project page (see the "how to embed it" text just
         below if you don't know how to do that).
       lost_badge: Project has lost a badge.
-      broken_links: "We couldn't reach %{total} of your links just now;
-        please check them: %{urls}"
+      link_problems:
+        fail: "We couldn't reach %{total} of your links just now;
+          please check them: %{urls}"
+        timeout: "%{total} of your links took too long to answer just now,
+          so we couldn't tell if they work; please check them: %{urls}"
       new_owner: Owner id (a positive integer), change to change ownership
       new_owner_repeat: Repeated new owner id (to confirm an ownership change)
       current_owner: "Current owner ID:"
@@ -1055,17 +1058,17 @@ en:
     broken_links_after_html: |-
       <p>
       If a link works again, or you replace it, nothing more happens.
-      Otherwise, for a link in a justification, we'll mark it broken there
-      and change that criterion from Met to "?". For your home page or
-      repository URL, we'll show a broken-link note next to it; we never
-      change those ourselves.
+      Otherwise, for a link in a justification, we'll mark it broken there.
+      If none of that justification's links work, we may also change that
+      criterion from Met to "?". For your home page or repository URL, we'll
+      show a broken-link note next to it; we never change those ourselves.
       </p>
     broken_links_after_text: |-
       If a link works again, or you replace it, nothing more happens.
-      Otherwise, for a link in a justification, we'll mark it broken there
-      and change that criterion from Met to "?". For your home page or
-      repository URL, we'll show a broken-link note next to it; we never
-      change those ourselves.
+      Otherwise, for a link in a justification, we'll mark it broken there.
+      If none of that justification's links work, we may also change that
+      criterion from Met to "?". For your home page or repository URL, we'll
+      show a broken-link note next to it; we never change those ourselves.
     new_project_heading: >-
       Thanks for adding your project to the Best Practices Badging
       Program

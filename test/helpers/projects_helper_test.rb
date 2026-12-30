@@ -447,6 +447,23 @@ class ProjectsHelperTest < ActionView::TestCase
            'Parameter name "amp" should be preserved with proper & escaping'
   end
 
+  test "markdown - a link doesn't include the sentence's punctuation" do
+    url = 'https://example.org/a_(b)/SECURITY.md'
+    ['', '.', ',', ';', ':', '!', '?', ')', ').', '.)', ')).', '...'].each do |ending|
+      assert_includes markdown("See (#{url}#{ending}"),
+                      "<a href=\"#{url}\" rel=\"nofollow ugc noopener noreferrer\">#{url}</a>#{ending}</p>"
+    end
+    # The shortcut and the full processor agree
+    ['https://example.org.', 'https://example.org/a.', 'See https://example.org/a?b=c&d!?'].each do |text|
+      assert_match MarkdownProcessor::PREFIXED_URL_REGEX, text
+      assert_equal InvokeCommonmarker.invoke_and_sanitize(text), markdown(text)
+    end
+    # We keep a URL's own final parenthesis, and everything within <...>
+    ['https://example.org/a_(b)', '<https://example.org/Inc.>'].each do |text|
+      assert_includes markdown(text), "href=\"#{text.delete('<>')}\""
+    end
+  end
+
   # Detailed unit tests for PREFIXED_URL_REGEX
   test 'PREFIXED_URL_REGEX matches valid simple URLs' do
     valid_urls = [
@@ -578,7 +595,7 @@ class ProjectsHelperTest < ActionView::TestCase
       'https://example.com/path!bang',
       'https://example.com/path$dollar',
       'https://example.com/path&amp',
-      'https://example.com/path(parens)',
+      'https://example.com/path(parens)/file',
       'https://example.com/path*star',
       'https://example.com/path+plus',
       'https://example.com/path,comma',
