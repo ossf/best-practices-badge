@@ -27,31 +27,55 @@ if [ "$#" -eq 0 ]; then
   exec heroku ps:exec --app "$app"
 fi
 
-# Show the remote output, minus the first two lines and the last line
-# (shell setup noise), and exit with the remote command's status.
+# Show what the command printed, from our start marker through its
+# "Errorcode:" line, and exit with its status. The rest is noise from
+# setting up the shell. That can include an echo of what we sent, and thus
+# config vars, so never show the long lines that hold them.
 # If there's no "Errorcode:" line, ps:exec failed (e.g., it prompted to
 # enable Heroku Exec and read our piped input as the answer), so show
-# everything we hid and fail, instead of silently printing nothing.
+# the rest and fail, instead of silently printing nothing.
 filter_output() {
   # The remote side is a pty, so lines may end in CR; strip it first.
   awk '
     { sub(/\r$/, "") }
-    NR <= 2 { head[NR] = $0 }
-    NR > 3 { print prev }
-    { prev = $0 }
-    /^Errorcode: [0-9]+$/ { code = $2 + 0; seen = 1 }
+    started && !seen { print }
+    !started && length($0) < 200 { hidden[++n] = $0 }
+    /heroku_run:start$/ { started = 1 }
+    started && /^Errorcode: [0-9]+$/ { code = $2 + 0; seen = 1 }
     END {
       if (seen) exit code
-      for (i = 1; i <= NR && i <= 2; i++) print head[i] > "/dev/stderr"
-      if (NR > 2) print prev > "/dev/stderr"
+      for (i = 1; i <= n; i++) print hidden[i] > "/dev/stderr"
       print "heroku_run: no Errorcode line; heroku ps:exec failed?" > "/dev/stderr"
       exit 1
     }'
 }
 
 # Run non-interactive command, hiding irrelevant info where we can.
-# End with "exit" so the remote shell (and thus ps:exec) ends instead of
-# waiting forever for more input.
-cmd="$(printf '%q ' "$@")"
-{ echo 'stty -echo'; echo 'PS1='; echo "env $kv $cmd; echo Errorcode: \$?"; echo exit; } | \
-  heroku ps:exec --app "$app" | filter_output
+#
+# IMPORTANT: keep each line we send short. The remote side is a terminal,
+# and Linux drops whatever is past 4,095 bytes of a line typed to one. Our
+# command can be much longer, e.g., script/fix_broken_links sends all of a
+# project's changes at once. So we encode the command, send it as short
+# lines that the remote shell joins, and run it only if its checksum shows
+# that it all arrived. Otherwise we'd risk running part of a command.
+#
+# The remote shell must "exit", or ps:exec would wait forever for more input.
+# That's in the same line as the command, and we limit how long we wait for
+# our lines, so losing one can't leave it waiting either.
+encoded="$(printf '%s' "env $kv $(printf '%q ' "$@")" | base64 | tr -d '\n')"
+checksum="$(printf '%s' "$encoded" | sha256sum)"
+{
+  echo 'stty -echo'
+  echo 'PS1='
+  # The marker is in two parts so an echo of this line doesn't have it.
+  # shellcheck disable=SC2016 # The remote shell expands these.
+  printf '%s' 'printf "heroku_run:%s\n" start; c="$(while IFS= read -r -t 30 l && [ "$l" != . ]; do printf %s "$l"; done)"; ' \
+    "if [ \"\$(printf %s \"\$c\" | sha256sum)\" = '$checksum' ]; " \
+    'then eval "$(printf %s "$c" | base64 -d)"; ' \
+    'else echo "heroku_run: the command was damaged on its way, so we did not run it."; false; fi; ' \
+    'echo Errorcode: $?; exit'
+  echo
+  printf '%s' "$encoded" | fold -w 1000
+  echo
+  echo .
+} | heroku ps:exec --app "$app" | filter_output

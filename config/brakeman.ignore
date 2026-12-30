@@ -112,6 +112,29 @@
         352
       ],
       "note": ""
+    },
+    {
+      "warning_type": "Command Injection",
+      "warning_code": 14,
+      "fingerprint": "1fd56abe33dc249e3609377a01d85077e2f9835678015f643aa2fb86195f866d",
+      "check_name": "Execute",
+      "message": "Possible command injection",
+      "file": "lib/broken_links/site.rb",
+      "line": 68,
+      "link": "https://brakemanscanner.org/docs/warning_types/command_injection/",
+      "code": "Open3.capture2e(Rails.root.join(\"script/heroku_run\").to_s, :BRAKEMAN_SAFE_LITERAL, \"bundle\", \"exec\", \"rake\", \"replace_links\", \"EDITS=#{Base64.urlsafe_encode64({ :project => id, :edits => edits }.to_json)}\")",
+      "render_path": null,
+      "location": {
+        "type": "method",
+        "class": "BrokenLinks::Site",
+        "method": "edit_project"
+      },
+      "user_input": "Base64.urlsafe_encode64({ :project => id, :edits => edits }.to_json)",
+      "confidence": "Medium",
+      "cwe_id": [
+        77
+      ],
+      "note": "The only interpolated value is URL-safe Base64 (A-Z, a-z, 0-9, \"-\", \"_\", and \"=\"), so it can't have shell metacharacters. We also use no local shell (we pass separate arguments), and script/heroku_run quotes each argument with printf %q for the remote one. Only a command-line script runs this, never the web server."
     }
   ],
   "updated": "2026-06-21 19:42:48 -0400",

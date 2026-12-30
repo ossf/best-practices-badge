@@ -2022,6 +2022,15 @@ task check_broken_links: :environment do
   true
 end
 
+# script/fix_broken_links runs this on Heroku. EDITS is the URL-safe Base64
+# encoding of {"project": ID, "edits": [[field, old, new], ...]}; see
+# replace_links!. We encode it because it goes through several shells.
+desc "Replace links in a project's justifications or its homepage_url (for script/fix_broken_links)."
+task replace_links: :environment do
+  request = JSON.parse(Base64.urlsafe_decode64(ENV.fetch('EDITS')))
+  puts Project.replace_links(request['project'], request['edits'])
+end
+
 # rubocop:disable Style/Send
 desc 'Send monthly announcement of passing projects'
 task monthly_announcement: :environment do

@@ -48,6 +48,14 @@ module ProjectLinkChecking
   BROKEN_LINK_ONLY_IF_URL_REQUIRED =
     ENV['BADGEAPP_BROKEN_LINK_ONLY_IF_URL_REQUIRED'] == 'true'
 
+  # What follows a URL if it's really the start of a longer one
+  LONGER_URL = %r{\A(?:[\w/?#&=%~+-]|[.,:;!]\w)}
+
+  # What replace_links! accepts as a new URL. We leave out characters that
+  # are legal in URLs but mean something in Markdown.
+  REPLACEMENT_URL =
+    %r{\Ahttps?://[A-Za-z0-9.-]+(?::\d+)?(?:/[-\w.~/%+@!,:;=&?\#]*)?\z}
+
   # Known-good URLs on unrelated infrastructure. If either fails, our own
   # network is probably the problem, so the batch changes nothing.
   LINK_CANARY_URLS = %w[
@@ -178,6 +186,31 @@ module ProjectLinkChecking
     results.slice(:fail, :timeout).transform_values { |urls| urls.map { |url| locations[url].first } }
   end
 
+  # Edit justifications, usually to replace broken links, or homepage_url (if
+  # field is "homepage_url", old must be its whole value). We make every edit
+  # that we can, and save once, so the project gets at most one new version.
+  # We trust that whoever asks has checked that the new text is right.
+  # @param edits [Array<Array>] each [field, old, new] to replace a link, or
+  #   [field, old, new, links] to replace other text (e.g., to fix a link's
+  #   syntax), where links are all the links readers should see in the field
+  #   afterward
+  # @return [Array<String, nil>] for each edit, why we rejected it, or nil
+  #   if we made it
+  def replace_links!(edits)
+    problems = []
+    with_lock do
+      old_levels = [badge_level, baseline_badge_level]
+      problems = edits.map { |edit| edit_field(*edit) }
+      if problems.any?(&:nil?)
+        # Forget failures of URLs we no longer use
+        entries = LinkFailureState.parse(pending_findings).slice(*link_urls_in_use)
+        write_link_failures(entries, true, false, false, old_levels)
+      end
+    end
+    self.class.__send__(:purge_project_cdn_data, self) if problems.any?(&:nil?)
+    problems
+  end
+
   # Record that the owner's warning covered these URLs (or was skipped).
   def mark_links_notified(urls, today)
     with_lock do
@@ -223,6 +256,72 @@ module ProjectLinkChecking
 
   private
 
+  # Make one edit, if it changes only the links that readers see as expected.
+  # @return [String, nil] why we rejected it, or nil if we made it
+  def edit_field(field, old, new, expected = nil)
+    return edit_homepage_url(old, new) if field == 'homepage_url'
+    return "it isn't a justification" if LINK_CRITERIA.none? { |c| c.justification.to_s == field }
+
+    links = LinkChecker.rendered_links(self[field])
+    problem, text = expected ? replace_text(self[field], links, old, new, expected) : replace_link(self[field], links, old, new)
+    return problem if problem
+    return 'the result is too long' if text.length > Project::MAX_TEXT_LENGTH
+
+    self[field] = text
+    nil
+  end
+
+  # @return [String, nil] why we rejected it, or nil if we made it
+  def edit_homepage_url(old, new)
+    return "it doesn't have that URL" if self[:homepage_url] != old
+
+    # Our save skips validation (see save_link_edits!), so do this field's now.
+    self[:homepage_url] = new
+    self.class.validators_on(:homepage_url).each { |validator| validator.validate(self) }
+    return if new.present? && errors[:homepage_url].empty?
+
+    self[:homepage_url] = old
+    "the new URL isn't acceptable"
+  ensure
+    errors.delete(:homepage_url)
+  end
+
+  # @return [Array(String, String)] why we can't (or nil), and the new text
+  def replace_link(text, links, old, new)
+    return "the new URL isn't acceptable" unless acceptable_link?(new)
+    return "it doesn't have that link" if links.exclude?(old)
+
+    text = text_with_link_replaced(text, links, old, new)
+    text ? [nil, text] : "we can't replace just that link"
+  end
+
+  # @param links [Array<String>] the links that readers see now
+  # @param expected [Array<String>] and those they should see afterward
+  # @return [Array(String, String)] why we can't (or nil), and the new text
+  def replace_text(text, links, old, new, expected)
+    before, after, *others = text.to_s.split(old, -1)
+    return "it doesn't have that text exactly once" if old.empty? || after.nil? || others.any?
+
+    text = "#{before}#{new}#{after}"
+    return "the new text isn't acceptable" unless TextValidator.new(attributes: [:text]).text_acceptable?(text)
+    return "the new URL isn't acceptable" unless (expected - links).all? { |link| acceptable_link?(link) }
+
+    LinkChecker.rendered_links(text) == expected ? [nil, text] : "it wouldn't have the links we expect"
+  end
+
+  def acceptable_link?(url)
+    REPLACEMENT_URL.match?(url) && !SecurityUtils.dubious_url?(url)
+  end
+
+  # @return [String, nil] the new text, or nil if any other link would change
+  def text_with_link_replaced(text, links, old, new)
+    # We split on the String because users write these URLs, and we never
+    # build a regex from untrusted data (see DynamicRegexAuditTest).
+    first, *others = text.split(old, -1)
+    text = first + others.map { |after| "#{LONGER_URL.match?(after) ? old : new}#{after}" }.join
+    text if LinkChecker.rendered_links(text) == links.map { |link| link == old ? new : link }
+  end
+
   # Final for a justification URL: mark each justification that cites it.
   # @return [Boolean] true if anything changed
   # It changes the project, so it isn't a predicate despite the Boolean.
@@ -250,10 +349,8 @@ module ProjectLinkChecking
     end
   end
 
-  # Save the new pending_findings and its derived columns. An edit to the
-  # owner's text is a real content change, so it's a normal save that
-  # PaperTrail records; touch: false keeps updated_at, which inactivity
-  # reminders use. Otherwise it's only bookkeeping.
+  # Save the new pending_findings and its derived columns, and any edits to
+  # the owner's text. Without such edits it's only bookkeeping.
   # rubocop:disable-next Metrics/MethodLength, Metrics/ParameterLists
   def write_link_failures(entries, edited, confirmed, rotation, old_levels)
     columns = {
@@ -272,6 +369,13 @@ module ProjectLinkChecking
       return
     end
     assign_attributes(columns)
+    save_link_edits!(old_levels)
+  end
+
+  # Save our edits to the owner's text. This is a real content change, so
+  # PaperTrail records it; touch: false keeps updated_at, which inactivity
+  # reminders use.
+  def save_link_edits!(old_levels)
     update_badge_percentages
     self.class.__send__(:record_pending_losses, self, *old_levels)
     # Skip Rails' validation of the project's fields, for one narrow case:
@@ -280,9 +384,9 @@ module ProjectLinkChecking
     # stopped allowing N/A). Rails validates every field, so that old value
     # would block this save, and we'd fail again every day.
     # This does NOT skip any link checking: we get here only once a link has
-    # failed long enough to be Final. It's safe because we only add markers
-    # and change Met to "?", which are always valid. Saves of users' edits
-    # must still validate.
+    # failed long enough to be Final, or to replace a broken link. It's safe
+    # because we only add markers, change Met to "?", and use new URLs that
+    # edit_field has checked. Saves of users' edits must still validate.
     PaperTrail.request(whodunnit: SYSTEM_USER_ID) do
       save!(touch: false, validate: false)
     end
@@ -340,6 +444,16 @@ module ProjectLinkChecking
       summary.merge!(link_check_statistics(checks, today))
       ReportMailer.report_broken_links_summary(summary).deliver_now
       summary
+    end
+
+    # Edit one project's links, for script/fix_broken_links.
+    # @param id [Integer] the project
+    # @param edits [Array<Array>] see replace_links!
+    # @return [Array<String>] what we did about each one
+    def replace_links(id, edits)
+      edits.zip(find(id).replace_links!(edits)).map do |(field, old, new), problem|
+        "#{problem ? "REJECTED (#{problem})" : 'CHANGED'}: project #{id} #{field} #{old} to #{new}".squish
+      end
     end
 
     # Send warnings for Confirmed broken links, reusing the badge-loss

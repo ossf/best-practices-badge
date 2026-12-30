@@ -1,0 +1,92 @@
+#!/usr/bin/env -S bin/rails runner
+# frozen_string_literal: true
+
+# Find broken links in projects' justifications, and propose replacements.
+# By default it changes nothing, and works on the staging site.
+#
+# Copyright the Linux Foundation and the OpenSSF Best Practices badge
+# contributors
+# SPDX-License-Identifier: MIT
+#
+# Usage: script/fix_broken_links [OPTION...] [PROJECT_ID...]
+#        script/fix_broken_links --help
+#
+# Run this from the top directory, outside any compartment. See
+# docs/fix-broken-links.md for how it works and what you must set up first.
+
+require 'optparse'
+
+options = { site: 'staging', limit: 5, ai: true, compartment: true, days: 30, timeout: 600 }
+parser =
+  OptionParser.new do |o|
+    o.banner = "Usage: script/fix_broken_links [OPTION...] [PROJECT_ID...]\n" \
+               "With no PROJECT_ID, do the next projects with a badge, those we've never done first.\n\n"
+    o.on('--production', 'Use www.bestpractices.dev, not staging.bestpractices.dev') { options[:site] = 'production' }
+    o.on('--apply', "Really make the changes; otherwise, just show what we'd ask for") { options[:apply] = true }
+    o.on('--apply-file FILE', 'Only make the changes in FILE, from an earlier run') { |file| options[:file] = file }
+    o.on('--limit N', Integer, "Do at most N projects (default #{options[:limit]})") { |n| options[:limit] = n }
+    o.on('--no-ai', "Don't ask the local AI about links that our rules can't fix") { options[:ai] = false }
+    o.on('--no-compartment', 'Run Git and parse web pages as you, unprotected (the AI still needs compart)') do
+      options[:compartment] = false
+    end
+    o.on('--ai-dir DIR', "The AI's workspace (default ,broken-links/ai)") { |dir| options[:ai_dir] = dir }
+    o.on('--ai-timeout SECONDS', Integer, "Time for each project, plus 2 minutes per link (default #{options[:timeout]})") do |n|
+      options[:timeout] = n
+    end
+    o.on('--days N', Integer, "Don't redo what we did in the last N days (default #{options[:days]})") { |n| options[:days] = n }
+    o.on('-h', '--help', 'Show this') do
+      puts o
+      exit
+    end
+  end
+
+begin
+  ids = parser.parse(ARGV).map { |id| Integer(id, 10) }
+rescue OptionParser::ParseError, ArgumentError => e
+  abort "#{e.message}\n#{parser}"
+end
+
+$stdout.sync = true
+BrokenLinks::SafeOutput.install
+site = BrokenLinks::Site.new(options[:site])
+begin
+  if options[:file]
+    puts site.replace_links(BrokenLinks::ChangeFile.read(options[:file]))
+    exit
+  end
+
+  Rails.cache = ActiveSupport::Cache::MemoryStore.new # For DNS answers
+  directory = ",broken-links/#{options[:site]}"
+  FileUtils.mkdir_p(directory)
+  time = Time.now.utc.strftime('%Y%m%dT%H%M%SZ')
+  proposals = "#{directory}/proposals-#{time}.tsv"
+  refused = "#{directory}/refused-#{time}.tsv"
+  if options[:ai]
+    ai_directory = options[:ai_dir] || ',broken-links/ai'
+    FileUtils.mkdir_p(ai_directory)
+    ai_ram = BrokenLinks::Ram.of_compartment(ai_directory)
+    ai = BrokenLinks::Ai.new(ai_directory, ram: ai_ram, timeout: options[:timeout])
+  end
+  counts =
+    BrokenLinks::Worker.open(',broken-links/worker', compart: ('compart' if options[:compartment])) do |worker|
+      BrokenLinks::Run.new(
+        site: site, ai: ai, apply: options[:apply],
+        proposals: BrokenLinks::ChangeFile.new(proposals), refused: BrokenLinks::ChangeFile.new(refused),
+        github: BrokenLinks::Github.new(worker), saved_copy: BrokenLinks::SavedCopy.new(worker),
+        state: BrokenLinks::State.new("#{directory}/state.json", keep_days: options[:days])
+      ).call(ids: ids, limit: options[:limit])
+    end
+rescue BrokenLinks::Site::Error, BrokenLinks::Ai::Error, BrokenLinks::Worker::Error => e
+  abort "Stopped: #{e.message}"
+end
+
+puts "Projects: #{counts[:projects]}; broken links: #{counts[:broken]}; replacements found: #{counts[:replaced]}; " \
+     "skipped after an error: #{counts[:errors]}; " \
+     "no rule for: #{counts[:not_found]}; refused: #{counts[:refused]}; " \
+     "from the AI: no replacement: #{counts[:none]}, not answered: #{counts[:unanswered]}, " \
+     "not asked because the repository is gone: #{counts[:repository_gone]}"
+puts "Replacements that we refused, for a person to look at: #{refused}"
+puts "Proposed changes: #{proposals}"
+unless options[:apply]
+  puts "To make them: script/fix_broken_links#{' --production' if site.name == 'production'} --apply-file #{proposals}"
+end

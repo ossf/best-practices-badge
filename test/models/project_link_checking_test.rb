@@ -213,6 +213,86 @@ class ProjectLinkCheckingTest < ActiveSupport::TestCase
     assert_raises(ActiveRecord::StaleObjectError) { editor.save! }
   end
 
+  test 'replace_links changes only that link, and says what it did' do
+    new = 'https://public.example.org/new_doc'
+    @project.update_columns(contribution_justification: "See #{DOC}#how, #{DOC}/b, and [it](#{DOC}#how).")
+    apply({ DOC => :fail }, 0)
+    updated_at = @project.updated_at
+    @project.update_badge_percentages # The fixture's are out of date
+    levels = [@project.badge_level, @project.baseline_badge_level]
+    field = 'contribution_justification'
+    edits = [
+      [field, "#{DOC}#how", new], [field, DOC, new],
+      [field, "#{DOC}/b", 'javascript:alert(1)'], [field, "#{DOC}/b", 'http://127.0.0.1/'],
+      [field, "#{DOC}/b", "#{new}."], ['repo_url', REPO, new],
+      [field, "#{DOC}/b", "#{new}/#{'x' * Project::MAX_TEXT_LENGTH}"]
+    ]
+    results = Project.replace_links(@project.id, edits)
+    assert_equal "CHANGED: project #{@project.id} #{field} #{DOC}#how to #{new}", results.first
+    expected = [
+      "it doesn't have that link", "the new URL isn't acceptable", "the new URL isn't acceptable",
+      "we can't replace just that link", "it isn't a justification", 'the result is too long'
+    ]
+    results.drop(1).zip(expected) { |result, reason| assert_match(/\AREJECTED \(#{reason}/, result) }
+
+    @project.reload
+    assert_equal "See #{new}, #{DOC}/b, and [it](#{new}).", @project.contribution_justification
+    assert_equal updated_at, @project.updated_at
+    assert_equal levels, [@project.badge_level, @project.baseline_badge_level]
+    assert_equal ProjectLinkChecking::SYSTEM_USER_ID.to_s, @project.versions.last.whodunnit
+    assert_equal [DOC], entries.keys # crypto_published still uses it
+    assert_no_difference(-> { @project.versions.count }) { Project.replace_links(@project.id, [edits[1]]) }
+
+    Project.replace_links(@project.id, [['crypto_published_justification', DOC, new]])
+    assert_empty entries
+  end
+
+  test 'replace_links can change homepage_url, but nothing else outside justifications' do
+    old = @project.homepage_url
+    new = 'https://public.example.org/home'
+    apply({ HOME => :fail }, 0)
+    bad = "the new URL isn't acceptable"
+    edits = [
+      ['homepage_url', "#{old}x", new], ['homepage_url', old, 'javascript:alert(1)'], ['homepage_url', old, 'http://127.0.0.1'],
+      ['homepage_url', old, "#{new}?q"], ['homepage_url', old, ''], ['homepage_url', old, nil],
+      ['homepage_url', old, "#{new}/#{'x' * 300}"], ['repo_url', @project.repo_url, new], ['homepage_url', old, new]
+    ]
+    results = nil
+    updated_at = @project.reload.updated_at
+    assert_difference(-> { @project.versions.count }, 1) { results = Project.replace_links(@project.id, edits) }
+    expected = ["it doesn't have that URL", *([bad] * 6), "it isn't a justification", nil]
+    assert_equal(expected, results.map { |result| result[/\AREJECTED \((.*?)\): /, 1] })
+    repo = @project.repo_url
+    @project.reload
+    assert_equal [new, repo, updated_at], [@project.homepage_url, @project.repo_url, @project.updated_at]
+    assert_empty entries.keys - @project.link_urls_in_use.to_a
+  end
+
+  test 'replace_links can fix other text, and saves all edits as one version' do
+    bad = 'https://public.example.org/a b' # Its reader sees a link to only the start
+    fixed = 'https://public.example.org/a%20b'
+    @project.update_columns(contribution_justification: "Read #{bad}, now. x x", crypto_published_justification: "See #{DOC}")
+    field = 'contribution_justification'
+    edits = [
+      [field, bad, fixed], # We don't guess about text that isn't a link
+      [field, bad, fixed, [DOC]], [field, bad, "#{fixed}\0", [fixed]], [field, bad, 'http://127.0.0.1/', ['http://127.0.0.1/']],
+      [field, 'x', 'y', [fixed]], [field, '', 'y', [fixed]], [field, 'z', 'y', [fixed]],
+      [field, bad, fixed, [fixed]], ['crypto_published_justification', DOC, fixed]
+    ]
+    results = nil
+    assert_difference(-> { @project.versions.count }, 1) { results = Project.replace_links(@project.id, edits) }
+    once = "it doesn't have that text exactly once"
+    expected = [
+      "it doesn't have that link", "it wouldn't have the links we expect", "the new text isn't acceptable",
+      "the new URL isn't acceptable", once, once, once, nil, nil
+    ]
+    assert_equal(expected, results.map { |result| result[/\AREJECTED \((.*?)\): /, 1] })
+    @project.reload
+    assert_equal "Read #{fixed}, now. x x", @project.contribution_justification
+    assert_equal "See #{fixed}", @project.crypto_published_justification
+    assert_raises(ActiveRecord::RecordNotFound) { Project.replace_links(0, edits) }
+  end
+
   test 'the check after a save starts with changed fields and only clears entries' do
     apply({ REPO => :fail }, 0)
     calls = []

@@ -74,6 +74,7 @@ The application is configured by various environment variables:
   You must set this to turn on daily link checking. If it's 0, we only
   warn people about broken links when they save, and (once any due
   re-checks finish) broken links don't change any answers.
+  To fix projects' broken links, see docs/fix-broken-links.md.
 * BADGEAPP_MAX_LINK_RECHECKS (default 20): Maximum number of projects
   with due re-checks per run, in addition to the rotation.
 * BADGEAPP_LINK_RECHECK_DAYS (R, default 3): Days between re-checks
