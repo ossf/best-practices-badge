@@ -1,0 +1,73 @@
+# frozen_string_literal: true
+
+# Copyright the Linux Foundation and the
+# OpenSSF Best Practices badge contributors
+# SPDX-License-Identifier: MIT
+
+module BrokenLinks
+  # Check links as the site does, but remember more about each answer.
+  class Checker
+    # @!attribute status [Symbol] what LinkChecker#url_status returned
+    # @!attribute final_url [String, nil] where any redirects led
+    # @!attribute not_there [Boolean] true if a server said the page isn't
+    #   there (404 or 410), false if we merely got no answer
+    Answer = Data.define(:status, :final_url, :not_there)
+
+    # A LinkChecker for one URL
+    class Tracer < LinkChecker
+      # @return [Answer]
+      def answer(url)
+        status = url_status(url)
+        Answer.new(status: status, final_url: @final_url, not_there: @not_there || false)
+      end
+
+      private
+
+      def perform_request(url, limit, headers)
+        @final_url = url
+        super
+      end
+
+      def confirm_not_there(url)
+        @not_there = true
+        super
+      end
+    end
+
+    THREADS = 8
+
+    def initialize
+      @answers = {}
+      @stopped_hosts = {} # Hosts that told us to slow down (see LinkChecker)
+    end
+
+    # @param url [String]
+    # @return [Answer]
+    def [](url)
+      @answers[url] ||= Tracer.new(stopped_hosts: @stopped_hosts).answer(url)
+    end
+
+    # @return [Boolean] false if known-good sites fail, so our own network
+    #   is probably the problem
+    def network_ok?
+      ProjectLinkChecking::LINK_CANARY_URLS.all? { |url| self[url].status == :ok }
+    end
+
+    # Check URLs, different hosts in parallel but each host one at a time.
+    # @param urls [Enumerable<String>] normalized URLs
+    # @return [Array<String>] the URLs that failed
+    def failures(urls)
+      hosts = Queue.new
+      urls.group_by { |url| Addressable::URI.parse(url).host }.each_value { |group| hosts << group }
+      hosts.close
+      Array.new(THREADS) do
+        # Only a command-line script uses this, never the web server.
+        # rubocop:disable-next ThreadSafety/NewThread
+        Thread.new do
+          while (group = hosts.pop) do group.each { |url| self[url] } end
+        end
+      end.each(&:join)
+      urls.select { |url| self[url].status == :fail }
+    end
+  end
+end

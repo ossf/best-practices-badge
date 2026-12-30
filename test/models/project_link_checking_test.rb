@@ -213,6 +213,40 @@ class ProjectLinkCheckingTest < ActiveSupport::TestCase
     assert_raises(ActiveRecord::StaleObjectError) { editor.save! }
   end
 
+  test 'replace_links changes only that link, and says what it did' do
+    new = 'https://public.example.org/new_doc'
+    @project.update_columns(contribution_justification: "See #{DOC}#how, #{DOC}/b, and [it](#{DOC}#how).")
+    apply({ DOC => :fail }, 0)
+    updated_at = @project.updated_at
+    @project.update_badge_percentages # The fixture's are out of date
+    levels = [@project.badge_level, @project.baseline_badge_level]
+    field = 'contribution_justification'
+    changes = [
+      [@project.id, field, "#{DOC}#how", new], [@project.id, field, DOC, new],
+      [@project.id, field, "#{DOC}/b", 'javascript:alert(1)'], [@project.id, field, "#{DOC}/b", 'http://127.0.0.1/'],
+      [@project.id, field, "#{DOC}/b", "#{new}."], [@project.id, 'homepage_url', HOME, new],
+      [@project.id, field, "#{DOC}/b", "#{new}/#{'x' * Project::MAX_TEXT_LENGTH}"], [0, field, DOC, new]
+    ]
+    results = Project.replace_links(changes)
+    assert_equal "CHANGED: project #{@project.id} #{field} #{DOC}#how to #{new}", results.first
+    expected = [
+      "it doesn't have that link", "the new URL isn't acceptable", "the new URL isn't acceptable",
+      "we can't replace just that link", "it isn't a justification", 'the result is too long', "Couldn't find Project"
+    ]
+    results.drop(1).zip(expected) { |result, reason| assert_match(/\AREJECTED \(#{reason}/, result) }
+
+    @project.reload
+    assert_equal "See #{new}, #{DOC}/b, and [it](#{new}).", @project.contribution_justification
+    assert_equal updated_at, @project.updated_at
+    assert_equal levels, [@project.badge_level, @project.baseline_badge_level]
+    assert_equal ProjectLinkChecking::SYSTEM_USER_ID.to_s, @project.versions.last.whodunnit
+    assert_equal [DOC], entries.keys # crypto_published still uses it
+    assert_no_difference(-> { @project.versions.count }) { Project.replace_links([changes[1]]) }
+
+    Project.replace_links([[@project.id, 'crypto_published_justification', DOC, new]])
+    assert_empty entries
+  end
+
   test 'the check after a save starts with changed fields and only clears entries' do
     apply({ REPO => :fail }, 0)
     calls = []

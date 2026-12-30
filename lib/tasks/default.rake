@@ -2022,6 +2022,15 @@ task check_broken_links: :environment do
   true
 end
 
+# script/fix_broken_links runs this on Heroku. CHANGES is the URL-safe
+# Base64 encoding of a JSON array of [project ID, field, old URL, new URL].
+# We encode it because it goes through several shells.
+desc 'Replace links in justifications (script/fix_broken_links uses this).'
+task replace_links: :environment do
+  changes = JSON.parse(Base64.urlsafe_decode64(ENV.fetch('CHANGES')))
+  puts Project.replace_links(changes)
+end
+
 # rubocop:disable Style/Send
 desc 'Send monthly announcement of passing projects'
 task monthly_announcement: :environment do

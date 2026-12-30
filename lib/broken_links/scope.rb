@@ -1,0 +1,71 @@
+# frozen_string_literal: true
+
+# Copyright the Linux Foundation and the
+# OpenSSF Best Practices badge contributors
+# SPDX-License-Identifier: MIT
+
+module BrokenLinks
+  # Is a URL that an AI suggested somewhere this project's evidence could
+  # plausibly be? A page that loads isn't necessarily the project's, and web
+  # pages could try to mislead the AI. We accept only the old link's site
+  # and the project's own repository and website.
+  class Scope
+    # On these, a site is a host plus its first part(s) of the path (e.g.,
+    # github.com/OWNER), because unrelated projects share the host.
+    SHARED_HOSTS = {
+      'github.com' => 1, 'gitlab.com' => 1, 'bitbucket.org' => 1, 'codeberg.org' => 1, 'gitee.com' => 1,
+      'git.sr.ht' => 1, 'sr.ht' => 1, 'medium.com' => 1, 'launchpad.net' => 1, 'salsa.debian.org' => 1,
+      'raw.githubusercontent.com' => 1, 'gitlab.freedesktop.org' => 1, 'gitlab.gnome.org' => 1,
+      'sourceforge.net' => 2, 'pypi.org' => 2, 'npmjs.com' => 2, 'crates.io' => 2, 'rubygems.org' => 2,
+      'packagist.org' => 2, 'hub.docker.com' => 2, 'groups.google.com' => 2, 'sites.google.com' => 2,
+      'docs.google.com' => 3, 'drive.google.com' => 3, 'youtube.com' => 2
+    }.freeze
+
+    # Archives show what was true once, but we need evidence that works now.
+    ARCHIVE_HOST = /(?:\A|\.)archive\.(?:org|today|is|ph|li|md|vn|fo)\z/
+
+    # @param project_urls [Array<String, nil>] its repository and home page
+    def initialize(project_urls)
+      @project_urls = project_urls.compact_blank
+    end
+
+    # @param url [String] the URL to consider
+    # @param old_url [String] the broken URL it would replace
+    def include?(url, old_url)
+      host = self.class.host(url)
+      return false if host.blank? || ARCHIVE_HOST.match?(host)
+
+      same_site?(url, old_url) || @project_urls.any? { |ours| same_site?(url, ours) || subdomain?(host, ours) }
+    end
+
+    def exclude?(url, old_url)
+      !include?(url, old_url)
+    end
+
+    # @return [String, nil] the URL's host, without any "www.", if it's valid
+    def self.host(url)
+      Addressable::URI.parse(url)&.host.to_s.downcase.delete_prefix('www.')
+    rescue Addressable::URI::InvalidURIError
+      nil
+    end
+
+    private
+
+    def same_site?(url, other)
+      site(url) == site(other)
+    end
+
+    def subdomain?(host, url)
+      parent = self.class.host(url)
+      parent.present? && !SHARED_HOSTS.key?(parent) && host.end_with?(".#{parent}")
+    end
+
+    def site(url)
+      host = self.class.host(url)
+      parts = SHARED_HOSTS.fetch(host, 0)
+      [host, *Addressable::URI.parse(url).path.downcase.split('/').compact_blank.first(parts)]
+    rescue Addressable::URI::InvalidURIError
+      [url]
+    end
+  end
+end

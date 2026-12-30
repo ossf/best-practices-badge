@@ -1,0 +1,92 @@
+# Fixing broken links
+
+Projects' justifications cite many URLs as evidence, and over time many of
+those pages move. `script/fix_broken_links` finds broken links, looks for
+where each page went, and (only if you ask) changes the links.
+See [the broken-link checking plan](broken_link_checking_plan.md) for what
+the site itself does about broken links.
+
+## Quick start
+
+Run it from the top directory of this repository, outside any compartment.
+By default it uses the staging site and changes nothing:
+
+```sh
+script/fix_broken_links --no-ai --limit 2  # Try it, without AI
+script/fix_broken_links                    # Do the next 5 projects
+script/fix_broken_links 126 223            # Do these projects
+script/fix_broken_links --help
+```
+
+It shows each change it would ask for, and writes them to
+`,broken-links/SITE/proposals-TIME.tsv`. To make those changes, give it that
+file (first delete any lines you don't like):
+
+```sh
+script/fix_broken_links --apply-file FILE
+```
+
+You can instead use `--apply` to make changes as it finds them. Add
+`--production` to any of these to use the real site.
+
+## What you need
+
+* A development environment for this app. It doesn't use your database.
+* `gh`, logged in. We only read from GitHub.
+* To make changes: the `heroku` command, logged in, and a deployed version of
+  this app that has the `replace_links` rake task.
+* To use AI: `compart` and `pi`, set up as described below.
+
+## Setting up the AI's workspace
+
+We run `compart pi -p PROMPT` in `,broken-links/ai`, so the AI has its own
+compartment and can't see or change this repository. `compart` asks you to
+confirm a new workspace, and the script can't answer for you, so do this once:
+
+```sh
+mkdir -p ,broken-links/ai
+cd ,broken-links/ai
+compart pi -p 'Run "gh api repos/ossf/scorecard" and "curl -sL https://example.com" and tell me if they worked.'
+```
+
+If those didn't work, give that workspace's policy access to read websites
+and to use `gh` (see `compart policy`). It needs no way to change anything,
+so if you give it a GitHub token, use one that can only read public data.
+
+## How it works
+
+1. It reads projects from the site's public JSON, a page at a time: gold,
+   silver, then passing, least recently edited first. It skips projects it did
+   in the last 30 days. The site can't list projects with only a
+   baseline badge this way, so name those by ID.
+2. It checks the links in use with the same code as the site. If a server
+   says a page isn't there (404 or 410), it's broken. If we got some other
+   failure (e.g., no answer), it's broken only if it also fails on a later
+   day, so run the script again then.
+3. It tries rules, e.g., the file was renamed in Git's history, the same path
+   is on the default branch, or the repository moved to the project's current
+   one.
+4. If no rule works, it asks the AI, and waits up to 10 minutes for an answer.
+   It remembers answers for 30 days.
+5. It checks every new URL. It must work now, and not merely redirect to a
+   front page. If the site claims that every page exists, we don't believe it.
+   We accept the AI's answer only if it's a specific page on the old link's
+   site or in the project's own repository or website. We never use archives.
+6. If nothing passes, it leaves the link alone. The site's own checks will
+   eventually warn the owner.
+
+It never changes a project's home page or repository URL, since the owner
+must decide those.
+
+## What happens on the site
+
+The script runs `rake replace_links` on Heroku, which says what it did with
+each change: `CHANGED` or `REJECTED (reason)`. It rejects a change if the field
+no longer has that link, or if the change would affect anything else in the
+text. It doesn't change any answers, the project's "last updated" time, or
+notify its owner.
+
+Each change is in the project's history (as PaperTrail versions with
+`whodunnit` 0). To undo one, make a file like the proposals file (including its
+header line) with the old and new URLs swapped, and use `--apply-file`.
+That works only if the old URL is one we'd accept (e.g., `http` or `https`).

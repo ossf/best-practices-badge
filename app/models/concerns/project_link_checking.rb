@@ -48,6 +48,14 @@ module ProjectLinkChecking
   BROKEN_LINK_ONLY_IF_URL_REQUIRED =
     ENV['BADGEAPP_BROKEN_LINK_ONLY_IF_URL_REQUIRED'] == 'true'
 
+  # What follows a URL if it's really the start of a longer one
+  LONGER_URL = %r{\A(?:[\w/?#&=%~+-]|[.,:;!]\w)}
+
+  # What replace_links! accepts as a new URL. We leave out characters that
+  # are legal in URLs but mean something in Markdown.
+  REPLACEMENT_URL =
+    %r{\Ahttps?://[A-Za-z0-9.-]+(?::\d+)?(?:/[-\w.~/%+@!,:;=&?\#]*)?\z}
+
   # Known-good URLs on unrelated infrastructure. If either fails, our own
   # network is probably the problem, so the batch changes nothing.
   LINK_CANARY_URLS = %w[
@@ -178,6 +186,26 @@ module ProjectLinkChecking
     results.slice(:fail, :timeout).transform_values { |urls| urls.map { |url| locations[url].first } }
   end
 
+  # Replace links in justifications, e.g., because they're broken. We trust
+  # that whoever asks has checked that the new URLs are right.
+  # @param changes [Array<Hash>] each with :field, :old, and :new (Strings)
+  # @return [Array<String, nil>] for each change, why we rejected it, or nil
+  #   if we made it
+  def replace_links!(changes)
+    problems = []
+    with_lock do
+      old_levels = [badge_level, baseline_badge_level]
+      problems = changes.map { |change| replace_link(**change) }
+      if problems.any?(&:nil?)
+        # Forget failures of URLs we no longer use
+        entries = LinkFailureState.parse(pending_findings).slice(*link_urls_in_use)
+        write_link_failures(entries, true, false, false, old_levels)
+      end
+    end
+    self.class.__send__(:purge_project_cdn_data, self) if problems.any?(&:nil?)
+    problems
+  end
+
   # Record that the owner's warning covered these URLs (or was skipped).
   def mark_links_notified(urls, today)
     with_lock do
@@ -223,6 +251,32 @@ module ProjectLinkChecking
 
   private
 
+  # Replace one link, if doing that changes nothing else that readers see.
+  # @return [String, nil] why we rejected it, or nil if we replaced it
+  def replace_link(field:, old:, new:)
+    return "it isn't a justification" if LINK_CRITERIA.none? { |c| c.justification.to_s == field }
+    return "the new URL isn't acceptable" if !REPLACEMENT_URL.match?(new) || SecurityUtils.dubious_url?(new)
+
+    links = LinkChecker.rendered_links(self[field])
+    return "it doesn't have that link" if links.exclude?(old)
+
+    text = text_with_link_replaced(self[field], links, old, new)
+    return "we can't replace just that link" unless text
+    return 'the result is too long' if text.length > Project::MAX_TEXT_LENGTH
+
+    self[field] = text
+    nil
+  end
+
+  # @return [String, nil] the new text, or nil if any other link would change
+  def text_with_link_replaced(text, links, old, new)
+    # We split on the String because users write these URLs, and we never
+    # build a regex from untrusted data (see DynamicRegexAuditTest).
+    first, *others = text.split(old, -1)
+    text = first + others.map { |after| "#{LONGER_URL.match?(after) ? old : new}#{after}" }.join
+    text if LinkChecker.rendered_links(text) == links.map { |link| link == old ? new : link }
+  end
+
   # Final for a justification URL: mark each justification that cites it.
   # @return [Boolean] true if anything changed
   # It changes the project, so it isn't a predicate despite the Boolean.
@@ -250,10 +304,8 @@ module ProjectLinkChecking
     end
   end
 
-  # Save the new pending_findings and its derived columns. An edit to the
-  # owner's text is a real content change, so it's a normal save that
-  # PaperTrail records; touch: false keeps updated_at, which inactivity
-  # reminders use. Otherwise it's only bookkeeping.
+  # Save the new pending_findings and its derived columns, and any edits to
+  # the owner's text. Without such edits it's only bookkeeping.
   # rubocop:disable-next Metrics/MethodLength, Metrics/ParameterLists
   def write_link_failures(entries, edited, confirmed, rotation, old_levels)
     columns = {
@@ -272,6 +324,13 @@ module ProjectLinkChecking
       return
     end
     assign_attributes(columns)
+    save_link_edits!(old_levels)
+  end
+
+  # Save our edits to the owner's text. This is a real content change, so
+  # PaperTrail records it; touch: false keeps updated_at, which inactivity
+  # reminders use.
+  def save_link_edits!(old_levels)
     update_badge_percentages
     self.class.__send__(:record_pending_losses, self, *old_levels)
     # Skip Rails' validation of the project's fields, for one narrow case:
@@ -280,9 +339,9 @@ module ProjectLinkChecking
     # stopped allowing N/A). Rails validates every field, so that old value
     # would block this save, and we'd fail again every day.
     # This does NOT skip any link checking: we get here only once a link has
-    # failed long enough to be Final. It's safe because we only add markers
-    # and change Met to "?", which are always valid. Saves of users' edits
-    # must still validate.
+    # failed long enough to be Final, or to replace a broken link. It's safe
+    # because we only add markers, change Met to "?", and use new URLs that
+    # replace_link has checked. Saves of users' edits must still validate.
     PaperTrail.request(whodunnit: SYSTEM_USER_ID) do
       save!(touch: false, validate: false)
     end
@@ -340,6 +399,24 @@ module ProjectLinkChecking
       summary.merge!(link_check_statistics(checks, today))
       ReportMailer.report_broken_links_summary(summary).deliver_now
       summary
+    end
+
+    # Make many replacements (see replace_links!), e.g., for
+    # script/fix_broken_links.
+    # @param changes [Array<Array>] each [project ID, field, old URL, new URL]
+    # @return [Array<String>] what we did about each one
+    def replace_links(changes)
+      changes.group_by(&:first).flat_map do |id, group|
+        problems =
+          begin
+            find(id).replace_links!(group.map { |_id, field, old, new| { field: field, old: old, new: new } })
+          rescue StandardError => e # Don't let one project stop the rest
+            [e.message] * group.size
+          end
+        group.zip(problems).map do |(_id, field, old, new), problem|
+          "#{problem ? "REJECTED (#{problem})" : 'CHANGED'}: project #{id} #{field} #{old} to #{new}"
+        end
+      end
     end
 
     # Send warnings for Confirmed broken links, reusing the badge-loss

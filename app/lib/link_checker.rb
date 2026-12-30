@@ -224,19 +224,21 @@ class LinkChecker
       nil
     end
 
-    private
-
     # The http(s) links in the text when it's rendered. We render it just as
     # its page does, so we check exactly the links readers see. A URL that
     # isn't a link (e.g., in backticks, or an image's source) isn't included.
     # The regex is safe because our markdown processors escape or remove raw
     # HTML, so they create every "<a" here.
+    # @param text [String, nil]
+    # @return [Array<String>] the links' URLs, in order
     def rendered_links(text)
       return [] unless text&.match?(POSSIBLE_LINK) # Skip slow rendering
 
       MarkdownProcessor.render(text).scan(%r{<a href="(https?://[^"]*)"}i)
                        .map { |(url)| CGI.unescapeHTML(url) }
     end
+
+    private
 
     def format_broken_marker(broken_url, date_str)
       "// #{BROKEN_LINK_EMOJI} Broken link (FAILED): <#{broken_url}>, detected #{date_str}."

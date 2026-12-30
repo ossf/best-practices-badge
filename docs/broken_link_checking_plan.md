@@ -890,8 +890,8 @@ destination; add content tests for the new summary fields.
    32 of the 50 projects would have lost at least one badge level. Those
    were among the least recently edited projects, so we expected a lower
    rate overall, but that was too many to leave to their owners. So before
-   turning on the rotation, help fix broken URLs, using scripts and AI to suggest replacements for a
-   human to review.
+   turning on the rotation, fix many broken links using
+   `script/fix_broken_links` (see [its documentation](fix-broken-links.md)).
 3. Set `BADGEAPP_REPORT_LOG_EMAIL` once the
    `best-practices-badge-staging-log` and `best-practices-badge-log`
    lists exist, and watch the summaries.

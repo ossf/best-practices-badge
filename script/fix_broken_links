@@ -1,0 +1,66 @@
+#!/usr/bin/env -S bin/rails runner
+# frozen_string_literal: true
+
+# Find broken links in projects' justifications, and propose replacements.
+# By default it changes nothing, and works on the staging site.
+#
+# Copyright the Linux Foundation and the OpenSSF Best Practices badge
+# contributors
+# SPDX-License-Identifier: MIT
+#
+# Usage: script/fix_broken_links [OPTION...] [PROJECT_ID...]
+#        script/fix_broken_links --help
+#
+# Run this from the top directory, outside any compartment. See
+# docs/fix-broken-links.md for how it works and what you must set up first.
+
+require 'optparse'
+
+options = { site: 'staging', limit: 5, ai: true, days: 30, timeout: 600 }
+parser =
+  OptionParser.new do |o|
+    o.banner = "Usage: script/fix_broken_links [OPTION...] [PROJECT_ID...]\n" \
+               "With no PROJECT_ID, do the next projects with a badge that we haven't done recently.\n\n"
+    o.on('--production', 'Use www.bestpractices.dev, not staging.bestpractices.dev') { options[:site] = 'production' }
+    o.on('--apply', "Really make the changes; otherwise, just show what we'd ask for") { options[:apply] = true }
+    o.on('--apply-file FILE', 'Only make the changes in FILE, from an earlier run') { |file| options[:file] = file }
+    o.on('--limit N', Integer, "Do at most N projects (default #{options[:limit]})") { |n| options[:limit] = n }
+    o.on('--no-ai', "Don't ask the local AI about links that our rules can't fix") { options[:ai] = false }
+    o.on('--ai-dir DIR', "The AI's workspace (default ,broken-links/ai)") { |dir| options[:ai_dir] = dir }
+    o.on('--ai-timeout SECONDS', Integer, "Time for each question (default #{options[:timeout]})") { |n| options[:timeout] = n }
+    o.on('--days N', Integer, "Don't redo what we did in the last N days (default #{options[:days]})") { |n| options[:days] = n }
+    o.on('-h', '--help', 'Show this') { puts o; exit }
+  end
+
+begin
+  ids = parser.parse(ARGV).map { |id| Integer(id, 10) }
+rescue OptionParser::ParseError, ArgumentError => e
+  abort "#{e.message}\n#{parser}"
+end
+
+$stdout.sync = true
+site = BrokenLinks::Site.new(options[:site])
+begin
+  if options[:file]
+    puts BrokenLinks::Run.apply_file(site, options[:file])
+    exit
+  end
+
+  Rails.cache = ActiveSupport::Cache::MemoryStore.new # For DNS answers
+  directory = ",broken-links/#{options[:site]}"
+  FileUtils.mkdir_p(directory)
+  proposals = "#{directory}/proposals-#{Time.now.utc.strftime('%Y%m%dT%H%M%SZ')}.tsv"
+  ai = BrokenLinks::Ai.new(options[:ai_dir] || ',broken-links/ai', timeout: options[:timeout]) if options[:ai]
+  counts =
+    BrokenLinks::Run.new(
+      site: site, ai: ai, proposals: proposals, apply: options[:apply],
+      state: BrokenLinks::State.new("#{directory}/state.json", keep_days: options[:days])
+    ).call(ids: ids, limit: options[:limit])
+rescue BrokenLinks::Site::Error, BrokenLinks::Github::Error, BrokenLinks::Ai::Error => e
+  abort "Stopped: #{e.message}"
+end
+
+puts "Projects: #{counts[:projects]}; broken links: #{counts[:broken]}; " \
+     "replacements found: #{counts[:replaced]}; not found: #{counts[:not_found]}"
+puts "Proposed changes: #{proposals}"
+puts "To make them: script/fix_broken_links#{' --production' if site.name == 'production'} --apply-file #{proposals}" unless options[:apply]
