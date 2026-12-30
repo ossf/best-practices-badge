@@ -36,6 +36,8 @@ A new URL must:
   where the commit that removed the page says that it went,
 * be as specific as the old one (not a home page, or a list of pages, unless
   the old one was that too),
+* be a page that people can read, if the old one was (not raw data, e.g., an
+  API's JSON),
 * be likely to last (not a page about just one version, unless the old one
   was that too, and never a page for a version that will soon be removed), and
 * support every answer that cites the old one. Open it and check that it does.

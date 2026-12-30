@@ -48,7 +48,9 @@ module BrokenLinks
       return "it isn't a specific page" unless specific?(new_url)
       return "we can't confirm that it works" unless works?(new_url, url)
 
-      "it redirects to a site we don't accept" if outside?(@checker[new_url].final_url, url)
+      return "it redirects to a site we don't accept" if outside?(@checker[new_url].final_url, url)
+
+      RawData.problem(@checker[new_url].content_type, url)
     end
 
     # @param url [String] a broken URL
@@ -65,8 +67,7 @@ module BrokenLinks
 
     # @return [String, nil] OWNER/REPO, nil if it isn't on GitHub now
     def project_repo_name
-      match = GITHUB_URL.match(@project[:repo_url].to_s)
-      current_name(match[:name]) if match
+      GITHUB_URL.match(@project[:repo_url].to_s)&.then { |match| current_name(match[:name]) }
     end
 
     # If so, there's little to find the project's pages with, and its owner

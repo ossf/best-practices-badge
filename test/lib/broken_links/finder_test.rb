@@ -285,6 +285,28 @@ class BrokenLinksFinderTest < ActiveSupport::TestCase
     end
   end
 
+  test "raw data can't replace a page for people, but can replace data" do
+    page = 'https://app.swaggerhub.com/apis-docs/ayltai/hknews-backend/1.0.0/' # A real case
+    refused = ->(type, old) { BrokenLinks::RawData.problem(type, old) }
+    data = %w[
+      application/json application/xml text/xml application/yaml text/x-yaml application/rss+xml application/vnd.oai.openapi+json
+    ]
+    pages = [nil, 'text/html', 'application/xhtml+xml', 'text/plain', 'text/csv', 'application/pdf']
+    assert_equal(data, (data + pages).select { |type| refused.call(type, page) })
+    data_urls = %w[
+      https://a.example.net/x.json https://a.example.net/x.yml?raw=1 https://a.example.net/x?format=json https://api.example.net/x
+    ]
+    page_urls = [page, 'https://a.example.net/api/json-guide', 'https://a.example.net/x.json.html']
+    assert_equal(page_urls, (data_urls + page_urls).select { |old| refused.call('application/json', old) })
+
+    new = 'https://docs.example.net/y'
+    finder = finder(same(new))
+    assert_nil finder.problem(new, 'https://docs.example.net/x')
+    checker = finder.instance_variable_get(:@checker)
+    checker[new] = checker[new].with(content_type: 'application/json')
+    assert_match(/\Ait's data for programs/, finder.problem(new, 'https://docs.example.net/x'))
+  end
+
   test 'an unusable project URL allows nothing extra' do
     scope = BrokenLinks::Scope.new('https://exa mple.org:x/', nil, cited: ['https://exa mple.org:x/'])
     assert scope.exclude?('https://a.example.org/', 'https://b.example.net/')

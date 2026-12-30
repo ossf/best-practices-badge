@@ -11,14 +11,19 @@ module BrokenLinks
     # @!attribute final_url [String, nil] where any redirects led
     # @!attribute not_there [Boolean] true if a server said the page isn't
     #   there (404 or 410) both times we asked, false if we merely got no answer
-    Answer = Data.define(:status, :final_url, :not_there)
+    # @!attribute content_type [String, nil] what the last server said the
+    #   page is, e.g., "text/html"
+    Answer =
+      Data.define(:status, :final_url, :not_there, :content_type) do
+        def initialize(content_type: nil, **) = super
+      end
 
     # A LinkChecker for one URL
     class Tracer < LinkChecker
       # @return [Answer]
       def answer(url)
         status = url_status(url)
-        Answer.new(status: status, final_url: @final_url, not_there: @not_there || false)
+        Answer.new(status: status, final_url: @final_url, not_there: @not_there || false, content_type: @content_type)
       end
 
       private
@@ -26,6 +31,10 @@ module BrokenLinks
       def perform_request(url, limit, headers)
         @final_url = url
         super
+      end
+
+      def http_link_check(...)
+        super.tap { |response| @content_type = response.content_type }
       end
 
       def confirm_not_there(url)

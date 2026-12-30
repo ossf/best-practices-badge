@@ -464,11 +464,13 @@ class BrokenLinksRunTest < ActiveSupport::TestCase
     stub_request(:get, gone).to_return(status: 404)
     stub_request(:get, silent).to_timeout
     stub_request(:get, moved).to_return(status: 302, headers: { 'Location' => '/new' })
-    stub_request(:get, 'https://a.example.org/new').to_return(status: 200)
+    stub_request(:get, 'https://a.example.org/new')
+      .to_return(status: 200, headers: { 'Content-Type' => 'application/json; charset=utf-8' })
     checker = BrokenLinks::Checker.new
     assert_equal [gone, silent], checker.failures([gone, moved, silent])
     assert_equal [true, false], [checker[gone].not_there, checker[silent].not_there]
-    assert_equal 'https://a.example.org/new', checker[moved].final_url
+    assert_equal ['https://a.example.org/new', 'application/json'], [checker[moved].final_url, checker[moved].content_type]
+    assert_nil checker[silent].content_type
     assert_not_requested :get, 'https://www.google.com/'
 
     # Some sites say that only to programs; see LinkChecker::BROWSER_LIKE_HEADERS

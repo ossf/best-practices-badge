@@ -155,6 +155,10 @@ one that can only read public data.
    * a site that the commit that removed the old file points to, in its message or
      in lines it added. On GitHub, that's only the exact repository.
 
+   If the old link was probably a page for people, we also refuse raw data (JSON, XML,
+   or YAML) as the AI's answer. Data is fine if the old URL looks like data too (e.g.,
+   it ends in `.json`), or if GitHub shows it in a page.
+
    We never link to archives. The worksheets, and what the AI said, are in
    `,broken-links/ai.log`.
 6. It compares the new page with the Internet Archive's newest copy of the old
