@@ -49,8 +49,16 @@ class BrokenLinksRunTest < ActiveSupport::TestCase
     BrokenLinks::Checker::Answer.new(**)
   end
 
-  setup { @directory = Rails.root.join("tmp/broken_links_test_#{Process.pid}").to_s.tap { |d| FileUtils.mkdir_p(d) } }
+  setup do
+    @directory = Rails.root.join("tmp/broken_links_test_#{Process.pid}").to_s.tap { |d| FileUtils.mkdir_p(d) }
+    github_website(nil)
+  end
   teardown { FileUtils.rm_rf(@directory) }
+
+  # Set the website that GitHub's API gives for the project's repository
+  def github_website(url)
+    stub_request(:get, 'https://api.github.com/repos/our/tool').to_return(status: 200, body: { homepage: url }.to_json)
+  end
 
   def file(name) = File.join(@directory, name)
 
@@ -105,6 +113,21 @@ class BrokenLinksRunTest < ActiveSupport::TestCase
     assert_match(/^Project 6/, output)
     assert_match(/^Project 5/, run_it(site, call: { ids: [5] }).last)
     assert_match(/^Project 5/, run_it(site, today: TODAY + 30).last)
+  end
+
+  test 'it proposes a home page if GitHub has a new one' do
+    checker = fake_checker(
+      ['https://github.com/our/tool', 'https://www.example.org/new'].index_with do |url|
+        answer(status: :ok, final_url: url, not_there: false)
+      end
+    )
+    github_website('https://www.example.org/new')
+    site = FakeSite.new([project(5, contribution_justification: '', crypto_published_justification: '')])
+    counts, output = run_it(site, checker: checker)
+    assert_equal({ projects: 1, broken: 1, replaced: 1 }, counts)
+    assert_includes output, 'https://tool.example.org/ is its homepage_url, and GitHub has a new one'
+    expected = [[5, 'homepage_url', 'https://tool.example.org/', 'https://www.example.org/new']]
+    assert_equal expected, BrokenLinks::ChangeFile.read(file('proposals.tsv'))
   end
 
   test 'it makes the changes if asked' do

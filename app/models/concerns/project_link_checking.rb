@@ -186,7 +186,8 @@ module ProjectLinkChecking
     results.slice(:fail, :timeout).transform_values { |urls| urls.map { |url| locations[url].first } }
   end
 
-  # Edit justifications, usually to replace broken links. We make every edit
+  # Edit justifications, usually to replace broken links, or homepage_url (if
+  # field is "homepage_url", old must be its whole value). We make every edit
   # that we can, and save once, so the project gets at most one new version.
   # We trust that whoever asks has checked that the new text is right.
   # @param edits [Array<Array>] each [field, old, new] to replace a link, or
@@ -199,7 +200,7 @@ module ProjectLinkChecking
     problems = []
     with_lock do
       old_levels = [badge_level, baseline_badge_level]
-      problems = edits.map { |edit| edit_justification(*edit) }
+      problems = edits.map { |edit| edit_field(*edit) }
       if problems.any?(&:nil?)
         # Forget failures of URLs we no longer use
         entries = LinkFailureState.parse(pending_findings).slice(*link_urls_in_use)
@@ -257,7 +258,8 @@ module ProjectLinkChecking
 
   # Make one edit, if it changes only the links that readers see as expected.
   # @return [String, nil] why we rejected it, or nil if we made it
-  def edit_justification(field, old, new, expected = nil)
+  def edit_field(field, old, new, expected = nil)
+    return edit_homepage_url(old, new) if field == 'homepage_url'
     return "it isn't a justification" if LINK_CRITERIA.none? { |c| c.justification.to_s == field }
 
     links = LinkChecker.rendered_links(self[field])
@@ -267,6 +269,21 @@ module ProjectLinkChecking
 
     self[field] = text
     nil
+  end
+
+  # @return [String, nil] why we rejected it, or nil if we made it
+  def edit_homepage_url(old, new)
+    return "it doesn't have that URL" if self[:homepage_url] != old
+
+    # Our save skips validation (see save_link_edits!), so do this field's now.
+    self[:homepage_url] = new
+    self.class.validators_on(:homepage_url).each { |validator| validator.validate(self) }
+    return if new.present? && errors[:homepage_url].empty?
+
+    self[:homepage_url] = old
+    "the new URL isn't acceptable"
+  ensure
+    errors.delete(:homepage_url)
   end
 
   # @return [Array(String, String)] why we can't (or nil), and the new text
@@ -369,7 +386,7 @@ module ProjectLinkChecking
     # This does NOT skip any link checking: we get here only once a link has
     # failed long enough to be Final, or to replace a broken link. It's safe
     # because we only add markers, change Met to "?", and use new URLs that
-    # replace_link has checked. Saves of users' edits must still validate.
+    # edit_field has checked. Saves of users' edits must still validate.
     PaperTrail.request(whodunnit: SYSTEM_USER_ID) do
       save!(touch: false, validate: false)
     end
@@ -429,7 +446,7 @@ module ProjectLinkChecking
       summary
     end
 
-    # Edit one project's justifications, for script/fix_broken_links.
+    # Edit one project's links, for script/fix_broken_links.
     # @param id [Integer] the project
     # @param edits [Array<Array>] see replace_links!
     # @return [Array<String>] what we did about each one

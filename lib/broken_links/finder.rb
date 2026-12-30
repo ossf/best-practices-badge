@@ -69,13 +69,6 @@ module BrokenLinks
       current_name(match[:name]) if match
     end
 
-    private
-
-    def outside?(new_url, url)
-      # Getting the pointers can be slow, so do it only if they matter.
-      @scope.exclude?(new_url, url) && @scope.exclude?(new_url, url, clues(url).links)
-    end
-
     # Does the new URL work, and can we believe that it does?
     def works?(new_url, old_url)
       return false if new_url == old_url || !ProjectLinkChecking::REPLACEMENT_URL.match?(new_url)
@@ -84,6 +77,13 @@ module BrokenLinks
       # Many sites redirect a missing page to their front page
       answer.status == :ok && (path(answer.final_url).present? || path(new_url).empty?) &&
         reports_missing_pages?(new_url)
+    end
+
+    private
+
+    def outside?(new_url, url)
+      # Getting the pointers can be slow, so do it only if they matter.
+      @scope.exclude?(new_url, url) && @scope.exclude?(new_url, url, clues(url).links)
     end
 
     # If a site says that every page exists, "it works" means nothing.

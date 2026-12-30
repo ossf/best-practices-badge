@@ -108,8 +108,16 @@ Don't expect it to fix every link. We want to fix enough that people can handle
 the rest. If it "fixes" nearly all of them, be suspicious: the AI may be finding
 pages that merely sound right.
 
-It never changes a project's home page or repository URL, since the owner
-must decide those.
+It never changes a project's repository URL, since the owner must decide that. It
+changes the home page (`homepage_url`) only if all of these are true:
+
+* A server says the old one isn't there (404 or 410).
+* The project's repository is on GitHub, works, and isn't archived.
+* The repository's website, according to GitHub ("Website" in the "About" box on
+  its page), isn't the repository itself, and passes the checks in step 5. It also
+  mustn't redirect to another domain.
+
+We never ask the AI about a home page.
 
 ## What happens on the site
 

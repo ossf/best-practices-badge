@@ -224,7 +224,7 @@ class ProjectLinkCheckingTest < ActiveSupport::TestCase
     edits = [
       [field, "#{DOC}#how", new], [field, DOC, new],
       [field, "#{DOC}/b", 'javascript:alert(1)'], [field, "#{DOC}/b", 'http://127.0.0.1/'],
-      [field, "#{DOC}/b", "#{new}."], ['homepage_url', HOME, new],
+      [field, "#{DOC}/b", "#{new}."], ['repo_url', REPO, new],
       [field, "#{DOC}/b", "#{new}/#{'x' * Project::MAX_TEXT_LENGTH}"]
     ]
     results = Project.replace_links(@project.id, edits)
@@ -245,6 +245,27 @@ class ProjectLinkCheckingTest < ActiveSupport::TestCase
 
     Project.replace_links(@project.id, [['crypto_published_justification', DOC, new]])
     assert_empty entries
+  end
+
+  test 'replace_links can change homepage_url, but nothing else outside justifications' do
+    old = @project.homepage_url
+    new = 'https://public.example.org/home'
+    apply({ HOME => :fail }, 0)
+    bad = "the new URL isn't acceptable"
+    edits = [
+      ['homepage_url', "#{old}x", new], ['homepage_url', old, 'javascript:alert(1)'], ['homepage_url', old, 'http://127.0.0.1'],
+      ['homepage_url', old, "#{new}?q"], ['homepage_url', old, ''], ['homepage_url', old, nil],
+      ['homepage_url', old, "#{new}/#{'x' * 300}"], ['repo_url', @project.repo_url, new], ['homepage_url', old, new]
+    ]
+    results = nil
+    updated_at = @project.reload.updated_at
+    assert_difference(-> { @project.versions.count }, 1) { results = Project.replace_links(@project.id, edits) }
+    expected = ["it doesn't have that URL", *([bad] * 6), "it isn't a justification", nil]
+    assert_equal(expected, results.map { |result| result[/\AREJECTED \((.*?)\): /, 1] })
+    repo = @project.repo_url
+    @project.reload
+    assert_equal [new, repo, updated_at], [@project.homepage_url, @project.repo_url, @project.updated_at]
+    assert_empty entries.keys - @project.link_urls_in_use.to_a
   end
 
   test 'replace_links can fix other text, and saves all edits as one version' do

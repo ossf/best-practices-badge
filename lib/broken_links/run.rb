@@ -55,33 +55,33 @@ module BrokenLinks
       project = ProjectData.new(data)
       @counts[:projects] += 1
       say "Project #{data['id']} (#{data['name'].to_s.squish.truncate(60)})"
-      make(changes(project, broken_links(project)))
+      make(changes(project, Finder.new(project, checker: @checker, github: @github)))
       @state.checked!(data['id'])
       @state.save
     ensure
       @github.clear # Its clones can be large
     end
 
-    # Record proposed changes and, if we were asked to, make them.
+    # Show and record proposed changes and, if we were asked to, make them.
     def make(changes)
+      changes.each { |id, field, old, new, reason| say "  In project #{id} #{field} change #{old} to #{new} (#{reason})" }
       return if changes.empty?
 
       @proposals.add(changes)
-      return unless @apply
-
-      @site.replace_links(changes.map { |change| change.first(4) }).each { |line| say "  #{line}" }
+      @site.replace_links(changes.map { |change| change.first(4) }).each { |line| say "  #{line}" } if @apply
     end
 
     # We replace a link only if a server said that the page isn't there (see
     # LinkChecker::NOT_THERE_CODES). Anything else, e.g., no answer, could be
     # an outage, however long it lasts.
+    # @param base_note [String] what to say about a home page or repository
     # @return [Array<String>] URLs that evidence uses and that we may replace
-    def broken_links(project)
+    def broken_links(project, base_note)
       base_urls = project.base_link_urls
       @checker.failures(project.link_urls_in_use).select do |url|
         @counts[:broken] += 1
         note =
-          if base_urls.key?(url) then "is its #{base_urls[url]}, so its owner must fix it"
+          if base_urls.key?(url) then "is its #{base_urls[url]}, #{base_note}"
           elsif !@checker[url].not_there then "failed, but no server said that it isn't there, so we leave it alone"
           end
         say "  #{url} #{note}" if note
@@ -89,20 +89,21 @@ module BrokenLinks
       end
     end
 
-    # @param urls [Array<String>] broken URLs
     # @return [Array<Array>] with the values that ChangeFile::HEADERS names
-    def changes(project, urls)
-      finder = Finder.new(project, checker: @checker, github: @github)
+    def changes(project, finder)
+      home_page = HomePage.new(project, finder, @checker).changes
+      @counts[:replaced] += 1 if home_page.any?
+      note = home_page.any? ? 'and GitHub has a new one' : 'so its owner must fix it'
+      urls = broken_links(project, note)
       found = urls.index_with { |url| finder.find(url) }.compact
-      from_rules = found.flat_map { |url, replacement| replace(project, url, replacement) }
-      from_rules + ask(project, finder, urls - found.keys, found.transform_values(&:url))
+      home_page + found.flat_map { |url, replacement| replace(project, url, replacement) } +
+        ask(project, finder, urls - found.keys, found.transform_values(&:url))
     end
 
     def replace(project, url, replacement)
       @counts[:replaced] += 1
       project.link_locations[url].map do |field, old|
         new = replacement.same_page ? "#{replacement.url}#{old[/#.*/]}" : replacement.url
-        say "  In project #{project['id']} #{field} change #{old} to #{new} (#{replacement.reason})"
         [project['id'], field, old, new, replacement.reason]
       end
     end
@@ -144,8 +145,9 @@ module BrokenLinks
     # replaced several files), but it can also mean that the AI is guessing.
     # @return [Hash] the same answers
     def note_repeats(answers)
-      repeats = answers.values.filter_map(&:url).tally.select { |_url, count| count > 1 }
-      repeats.each { |url, count| say "  Please check: the AI gave #{url} for #{count} different links" }
+      answers.values.filter_map(&:url).tally.each do |url, count|
+        say "  Please check: the AI gave #{url} for #{count} different links" if count > 1
+      end
       answers
     end
 
