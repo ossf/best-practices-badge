@@ -45,18 +45,21 @@ $stdout.sync = true
 site = BrokenLinks::Site.new(options[:site])
 begin
   if options[:file]
-    puts BrokenLinks::Run.apply_file(site, options[:file])
+    puts site.replace_links(BrokenLinks::ChangeFile.read(options[:file]))
     exit
   end
 
   Rails.cache = ActiveSupport::Cache::MemoryStore.new # For DNS answers
   directory = ",broken-links/#{options[:site]}"
   FileUtils.mkdir_p(directory)
-  proposals = "#{directory}/proposals-#{Time.now.utc.strftime('%Y%m%dT%H%M%SZ')}.tsv"
+  time = Time.now.utc.strftime('%Y%m%dT%H%M%SZ')
+  proposals = "#{directory}/proposals-#{time}.tsv"
+  refused = "#{directory}/refused-#{time}.tsv"
   ai = BrokenLinks::Ai.new(options[:ai_dir] || ',broken-links/ai', timeout: options[:timeout]) if options[:ai]
   counts =
     BrokenLinks::Run.new(
-      site: site, ai: ai, proposals: proposals, apply: options[:apply],
+      site: site, ai: ai, apply: options[:apply],
+      proposals: BrokenLinks::ChangeFile.new(proposals), refused: BrokenLinks::ChangeFile.new(refused),
       github: BrokenLinks::Github.new("#{directory}/clones"),
       state: BrokenLinks::State.new("#{directory}/state.json", keep_days: options[:days])
     ).call(ids: ids, limit: options[:limit])
@@ -66,5 +69,6 @@ end
 
 puts "Projects: #{counts[:projects]}; broken links: #{counts[:broken]}; " \
      "replacements found: #{counts[:replaced]}; not found: #{counts[:not_found]}"
+puts "The AI's suggestions that we refused: #{refused}"
 puts "Proposed changes: #{proposals}"
 puts "To make them: script/fix_broken_links#{' --production' if site.name == 'production'} --apply-file #{proposals}" unless options[:apply]

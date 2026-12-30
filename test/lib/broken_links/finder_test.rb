@@ -131,7 +131,7 @@ class BrokenLinksFinderTest < ActiveSupport::TestCase
       'https://docs.tool.example.org/y', "#{REPO}/wiki/y", 'https://github.com/our/docs/blob/main/y.md'
     ]
     refused = [
-      'https://evil.example.com/y', 'https://nottool.example.org/y', 'https://github.com/evil/tool/wiki',
+      'https://evil.example.com/y', 'https://nottool.example.info/y', 'https://github.com/evil/tool/wiki',
       'https://web.archive.org/web/2020/https://docs.example.net/x', 'https://tool.example.org/', 'https://tool.example.org',
       REPO, "#{REPO}/", 'https://docs.example.net/y(z)', 'https://docs.example.net:x/y', 'https://', old
     ]
@@ -155,7 +155,7 @@ class BrokenLinksFinderTest < ActiveSupport::TestCase
     scope = BrokenLinks::Scope.new("#{REPO}.git", REPO, cited: cited)
     accepted = %w[https://tool.example.com/b https://our.example.org/b https://docs.tool.example.edu/b https://github.com/our/b]
     refused = %w[
-      https://unrelated.example.com/b https://nottool.example.com/b https://example.tool/b https://tool.example.net/b
+      https://unrelated.example.com/b https://nottool.example.com/b https://example.tool/b https://tool.example.info/b
       https://wiki.example.com/b https://github.com/tool/other
     ]
     assert_equal(accepted, (accepted + refused).select { |url| scope.include?(url, old) })
@@ -167,21 +167,34 @@ class BrokenLinksFinderTest < ActiveSupport::TestCase
     assert whole.include?('https://tool.example/b', old)
   end
 
+  test 'other hosts in a registered domain, if they have the same owner' do
+    scope = BrokenLinks::Scope.new(REPO, 'https://tool.example.co.uk/', cited: ['https://tool.example.com/a'])
+    [
+      ['https://docs.example.net/x', 'https://www.example.net/y', true], # The old link's domain
+      ['https://docs.example.net/x', 'https://new.example.co.uk/y', true], # The home page's domain
+      ['https://docs.example.net/x', 'https://other.co.uk/y', false],
+      ['https://docs.example.net/x', 'https://other.example.com/y', false], # Only its name matched
+      ['https://a.github.io/x', 'https://b.github.io/y', false], ['https://a.gitbooks.io/x', 'https://b.gitbooks.io/y', false],
+      ['https://a.sourceforge.net/x', 'https://b.sourceforge.net/y', false], ['http://10.1.2.3/x', 'http://10.9.2.3/y', false],
+      ['https://groups.google.com/g/x', 'https://sites.google.com/g/y', false], ['http://a/x', 'http://b/y', false]
+    ].each { |old, new, accepted| assert_equal accepted, scope.include?(new, old), new }
+  end
+
   test 'we say why we refused the AI' do
     works = same('https://evil.example.com/y', 'https://tool.example.org/').merge('https://docs.example.net/y' => 'https://evil.example.com/y')
     {
-      'https://evil.example.com/y' => "that isn't on a site we accept", 'https://tool.example.org/' => "that isn't a specific page",
+      'https://evil.example.com/y' => "it isn't on a site we accept", 'https://tool.example.org/' => "it isn't a specific page",
       'https://tool.example.org/gone' => "we can't confirm that it works",
-      'https://docs.example.net/y' => "that redirects to a site we don't accept"
+      'https://docs.example.net/y' => "it redirects to a site we don't accept"
     }.each do |new, why|
       finder = finder(works, ask_ai: ->(_url) { new })
       assert_nil finder.find('https://docs.example.net/x')
-      assert_equal "the AI suggested #{new}, but #{why}", finder.refused
+      assert_equal [new, why], finder.refused
     end
   end
 
   test 'an unusable project URL allows nothing extra' do
     scope = BrokenLinks::Scope.new('https://exa mple.org:x/', nil, cited: ['https://exa mple.org:x/'])
-    assert scope.exclude?('https://a.example.org/', 'https://b.example.org/')
+    assert scope.exclude?('https://a.example.org/', 'https://b.example.net/')
   end
 end

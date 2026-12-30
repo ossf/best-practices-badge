@@ -19,7 +19,8 @@ module BrokenLinks
 
     MISSING_PAGE = 'no-such-page-fd3b1c'
 
-    # @return [String, nil] what the AI suggested and why we refused it
+    # @return [Array(String, String), nil] what the AI suggested, and why we
+    #   refused it
     attr_reader :refused
 
     # @param project [ProjectData]
@@ -139,17 +140,17 @@ module BrokenLinks
       problem = ai_problem(new_url, url)
       return Replacement.new(url: new_url, reason: 'found by AI', same_page: false) unless problem
 
-      @refused = "the AI suggested #{new_url}, but #{problem}"
+      @refused = [new_url, problem]
       nil
     end
 
     # @return [String, nil] why we refuse the AI's suggestion, nil if we don't
     def ai_problem(new_url, url)
-      return "that isn't on a site we accept" if @scope.exclude?(new_url, url)
-      return "that isn't a specific page" unless specific?(new_url)
+      return "it isn't on a site we accept" if @scope.exclude?(new_url, url)
+      return "it isn't a specific page" unless specific?(new_url)
       return "we can't confirm that it works" unless works?(new_url, url)
 
-      "that redirects to a site we don't accept" if @scope.exclude?(@checker[new_url].final_url, url)
+      "it redirects to a site we don't accept" if @scope.exclude?(@checker[new_url].final_url, url)
     end
 
     # A home page isn't evidence of anything in particular.

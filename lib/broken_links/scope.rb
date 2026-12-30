@@ -4,11 +4,14 @@
 # OpenSSF Best Practices badge contributors
 # SPDX-License-Identifier: MIT
 
+require 'public_suffix'
+
 module BrokenLinks
   # Is a URL that an AI suggested somewhere this project's evidence could
   # plausibly be? A page that loads isn't necessarily the project's, and web
   # pages could try to mislead the AI. We accept only the old link's site
-  # and the project's own repository and website. Many projects say that
+  # and the project's own repository and website, including other hosts in
+  # those sites' registered domains (e.g., example.org). Many projects say that
   # their website is their repository, so we also accept a site that the
   # project's entry links to and that's named for its repository or owner.
   class Scope
@@ -23,6 +26,14 @@ module BrokenLinks
       'docs.google.com' => 3, 'drive.google.com' => 3, 'youtube.com' => 2
     }.freeze
 
+    # In these domains, each host can belong to someone else. PublicSuffix
+    # already knows about many others, e.g., github.io.
+    SHARED_DOMAINS =
+      (SHARED_HOSTS.keys.map { |host| PublicSuffix.domain(host) } + %w[
+        apache.org atlassian.net eclipse.org fandom.com gitbooks.io slack.com sourceforge.io substack.com
+        wordpress.com zendesk.com zulipchat.com
+      ]).uniq.freeze
+
     # Archives show what was true once, but we need evidence that works now.
     ARCHIVE_HOST = /(?:\A|\.)archive\.(?:org|today|is|ph|li|md|vn|fo)\z/
 
@@ -33,8 +44,9 @@ module BrokenLinks
     # @param homepage_url [String, nil]
     # @param cited [Enumerable<String>] every URL in the project's entry
     def initialize(repo_url, homepage_url, cited: [])
-      named = cited.select { |url| named_for?(url, repo_url) }
-      @project_urls = [repo_url, homepage_url, *named].compact_blank
+      @main_urls = [repo_url, homepage_url].compact_blank
+      # A name is weaker evidence, so accept only that host, not its domain.
+      @project_urls = @main_urls + cited.select { |url| named_for?(url, repo_url) }
     end
 
     # @param url [String] the URL to consider
@@ -43,7 +55,8 @@ module BrokenLinks
       host = self.class.host(url)
       return false if host.blank? || ARCHIVE_HOST.match?(host)
 
-      same_site?(url, old_url) || @project_urls.any? { |ours| same_site?(url, ours) || subdomain?(host, ours) }
+      same_site?(url, old_url) || [old_url, *@main_urls].any? { |other| same_domain?(url, other) } ||
+        @project_urls.any? { |ours| same_site?(url, ours) || subdomain?(host, ours) }
     end
 
     def exclude?(url, old_url)
@@ -61,6 +74,21 @@ module BrokenLinks
 
     def same_site?(url, other)
       site(url) == site(other)
+    end
+
+    def same_domain?(url, other)
+      domain = domain(url)
+      domain.present? && domain == domain(other)
+    end
+
+    # @return [String, nil] the URL's registered domain, nil if it has none or
+    #   its hosts may have different owners
+    def domain(url)
+      host = self.class.host(url).to_s
+      return if host.match?(/\A[\d.]*\z/) # An IP address
+
+      domain = PublicSuffix.domain(host)
+      domain if SHARED_DOMAINS.exclude?(domain)
     end
 
     # Is part of the URL's host (other than its last part, e.g., "org") the

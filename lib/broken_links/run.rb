@@ -4,26 +4,25 @@
 # OpenSSF Best Practices badge contributors
 # SPDX-License-Identifier: MIT
 
-require 'csv'
-
 module BrokenLinks
   # One run of script/fix_broken_links: check projects' links, look for
   # replacements for broken ones, and propose (or make) the changes.
   class Run
-    PROPOSAL_HEADERS = %w[project field old new reason].freeze
-
     # @param site [Site]
     # @param state [State]
-    # @param proposals [String] file to write proposed changes to (TSV)
+    # @param proposals [ChangeFile] where to put changes we propose
+    # @param refused [ChangeFile] where to put the AI's suggestions that we
+    #   refused
     # @param github [Github]
     # @param ai [Ai, nil]
     # @param apply [Boolean] true to really change the site's data
     # @param out [IO] where to report
     # rubocop:disable-next Metrics/ParameterLists
-    def initialize(site:, state:, proposals:, github:, ai: nil, apply: false, checker: Checker.new, out: $stdout)
+    def initialize(site:, state:, proposals:, refused:, github:, ai: nil, apply: false, checker: Checker.new, out: $stdout)
       @site = site
       @state = state
       @proposals = proposals
+      @refused = refused
       @ai = ai
       @apply = apply
       @checker = checker
@@ -39,17 +38,8 @@ module BrokenLinks
     def call(ids: [], limit: 5)
       raise Site::Error, "Known-good sites didn't answer, so our network has a problem" unless @checker.network_ok?
 
-      CSV.open(@proposals, 'w', col_sep: "\t") { |tsv| tsv << PROPOSAL_HEADERS }
       projects(ids, limit).each { |data| fix_project(data) }
       @counts
-    end
-
-    # Make the changes in a file of proposals (perhaps after you deleted
-    # some lines). It needs only the first 4 columns.
-    # @return [Array<String>] what the site did about each one
-    def self.apply_file(site, file)
-      changes = CSV.read(file, col_sep: "\t", headers: true).map { |row| row.fields.first(4) }
-      site.replace_links(changes.map { |id, *rest| [Integer(id, 10), *rest] })
     end
 
     private
@@ -77,7 +67,7 @@ module BrokenLinks
     def make(changes)
       return if changes.empty?
 
-      CSV.open(@proposals, 'a', col_sep: "\t") { |tsv| changes.each { |change| tsv << change } }
+      @proposals.add(changes)
       return unless @apply
 
       @site.replace_links(changes.map { |change| change.first(4) }).each { |line| say "  #{line}" }
@@ -105,7 +95,7 @@ module BrokenLinks
       finder = finder(project, data, locations)
       found = finder.find(url)
       @counts[found ? :replaced : :not_found] += 1
-      return say_not_found(url, finder.refused) unless found
+      return not_found(data['id'], url, locations, finder.refused) unless found
 
       locations.map do |field, old|
         new = found.same_page ? "#{found.url}#{old[/#.*/]}" : found.url
@@ -114,8 +104,13 @@ module BrokenLinks
       end
     end
 
-    def say_not_found(url, refused)
-      say "  #{[url, 'no replacement found', refused].compact.join(': ')}"
+    # @param refused [Array(String, String), nil] see Finder#refused
+    def not_found(id, url, locations, refused)
+      return say("  #{url}: no replacement found") unless refused
+
+      suggestion, problem = refused
+      @refused.add(locations.map { |field, old| [id, field, old, suggestion, problem] })
+      say "  #{url}: no replacement found; the AI suggested #{suggestion}, but #{problem}"
     end
 
     def finder(project, data, locations)

@@ -77,7 +77,8 @@ class BrokenLinksRunTest < ActiveSupport::TestCase
     state = BrokenLinks::State.new(file('state.json'), today: today)
     run =
       BrokenLinks::Run.new(
-        site: site, state: state, proposals: file('proposals.tsv'), checker: checker,
+        site: site, state: state, proposals: BrokenLinks::ChangeFile.new(file('proposals.tsv')),
+        refused: BrokenLinks::ChangeFile.new(file('refused.tsv')), checker: checker,
         github: BrokenLinks::Github.new(file('clones')), out: out, **
       )
     [run.call(**call), out.string]
@@ -92,11 +93,10 @@ class BrokenLinksRunTest < ActiveSupport::TestCase
     assert_includes output, 'https://tool.example.org/ is its homepage_url, so its owner must fix it'
     assert_empty site.requests
 
-    BrokenLinks::Run.apply_file(site, file('proposals.tsv'))
     expected = [
       [5, 'contribution_justification', "#{OLD}#how", "#{NEW}#how"], [5, 'crypto_published_justification', OLD, NEW]
     ]
-    assert_equal [expected], site.requests
+    assert_equal expected, BrokenLinks::ChangeFile.read(file('proposals.tsv'))
 
     _counts, output = run_it(site)
     assert_no_match(/^Project 5/, output)
@@ -137,6 +137,23 @@ class BrokenLinksRunTest < ActiveSupport::TestCase
     assert_match(/contribut/i, questions.first['Question'])
   end
 
+  test 'it records what it refused' do
+    broken = 'https://docs.example.net/gone'
+    site = FakeSite.new([project(5, contribution_justification: "#{broken}#a", crypto_published_justification: '')])
+    ai = Object.new
+    ai.define_singleton_method(:suggest) { |*, **| 'https://evil.example.com/y' }
+    _counts, output = run_it(site, ai: ai, apply: true)
+    why = "it isn't on a site we accept"
+    assert_includes output, "#{broken}: no replacement found; the AI suggested https://evil.example.com/y, but #{why}"
+    expected = [
+      %w[project field old new reason],
+      ['5', 'contribution_justification', "#{broken}#a", 'https://evil.example.com/y', why]
+    ]
+    assert_equal expected, CSV.read(file('refused.tsv'), col_sep: "\t")
+    assert_equal 1, CSV.read(file('proposals.tsv'), col_sep: "\t").size
+    assert_empty site.requests
+  end
+
   test 'it stops if our own network has a problem' do
     checker = fake_checker({}, network_ok: false)
     assert_raises(BrokenLinks::Site::Error) { run_it(FakeSite.new([]), checker: checker) }
@@ -159,6 +176,13 @@ class BrokenLinksRunTest < ActiveSupport::TestCase
     assert_nil ask.call('exec sleep 60', timeout: 0.1)
     assert_nil ask.call("trap '' TERM; while :; do sleep 0.1; done", timeout: 1, stop_seconds: 0.1)
     assert_raises(BrokenLinks::Ai::Error) { ask.call('exit 3') }
+
+    # It can't make our log overwrite other files
+    File.write(file('precious'), 'ours')
+    2.times { ask.call('echo hello; ln -sf ../precious log.txt') }
+    assert_equal 'ours', File.read(file('precious'))
+    assert_match(/^=== https:.*^hello$.*^=== https:.*^hello$/m, File.read(file('ai.log')))
+    assert_includes File.read(file('ai.log')), 'took too long'
     missing = BrokenLinks::Ai.new(file('ai'), command: ['no-such-command-fd3b1c'])
     assert_raises(BrokenLinks::Ai::Error) { missing.suggest({}) }
   end

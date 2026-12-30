@@ -10,11 +10,12 @@ module BrokenLinks
   # Ask a local AI to find where a page went. It runs in its own workspace
   # (a directory) in a compartment, so a web page that misleads it can't
   # make it change our files. We treat its answer as untrusted.
+  # We log what it says next to its workspace, not in it. If the log were in
+  # it, the AI could make it a symbolic link to a file we'd then overwrite.
   class Ai
     class Error < StandardError; end
 
     ANSWER_FILE = 'answer.txt'
-    LOG_FILE = 'log.txt'
     CLONE = 'repo.git'
     MAX_ANSWER_BYTES = 2000
 
@@ -27,6 +28,7 @@ module BrokenLinks
       @timeout = timeout
       @stop_seconds = stop_seconds
       @command = command
+      @log = "#{directory}.log"
       FileUtils.mkdir_p(directory)
     end
 
@@ -38,6 +40,7 @@ module BrokenLinks
       answer = File.join(@directory, ANSWER_FILE)
       FileUtils.rm_f(answer)
       share_clone(clone)
+      log "=== #{facts['Broken URL']}"
       return unless run(prompt(facts))
       return unless File.file?(answer) && !File.symlink?(answer)
 
@@ -69,16 +72,20 @@ module BrokenLinks
       File.join(@directory, CLONE).tap { |shared| FileUtils.rm_rf(shared) }
     end
 
+    def log(text)
+      File.write(@log, "#{text}\n", mode: 'a')
+    end
+
     # @return [Boolean] true if it finished, false if it took too long
     def run(prompt)
-      log = File.join(@directory, LOG_FILE)
-      pid = Process.spawn(*@command, prompt, chdir: @directory, in: File::NULL, out: log, err: %i[child out])
+      pid = Process.spawn(*@command, prompt, chdir: @directory, in: File::NULL, out: [@log, 'a'], err: %i[child out])
       _pid, status = Timeout.timeout(@timeout) { Process.wait2(pid) }
-      raise Error, "#{@command.join(' ')} failed; see #{log}" unless status.success?
+      raise Error, "#{@command.join(' ')} failed; see #{@log}" unless status.success?
 
       true
     rescue Timeout::Error
       stop(pid)
+      log 'We stopped it because it took too long.'
       false
     rescue SystemCallError => e
       raise Error, "Can't run #{@command.first}: #{e.message}"
