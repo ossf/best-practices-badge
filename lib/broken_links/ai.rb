@@ -77,9 +77,12 @@ module BrokenLinks
         #{facts.map { |name, value| "#{name}: #{value.to_s.squish.truncate(1500)}" }.join("\n")}
 
         How to look:
-        * Use "gh" to look in the project's repository (e.g., its files, history,
-          and releases), and "curl -sL" to read web pages. Only read; don't change
-          anything, anywhere.
+        * Use "curl -sL" to read web pages. Only read; don't change anything,
+          anywhere.
+        * To look in a GitHub repository (e.g., its files, history, and releases),
+          use "gh" if the environment variable GH_TOKEN is set. If it isn't, don't
+          use "gh"; read https://github.com pages, or use "git clone" with the
+          repository's https URL. Delete any clone when you're done.
         * If a site was reorganized, look at its front page, menus, or sitemap.xml.
         * To learn what the old page said, you may ask
           https://archive.org/wayback/available?url=BROKEN_URL for a saved copy.

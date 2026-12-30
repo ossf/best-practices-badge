@@ -5,12 +5,18 @@
 # SPDX-License-Identifier: MIT
 
 require 'open3'
+require 'open-uri'
 
 module BrokenLinks
-  # What we need from GitHub's API, using the "gh" command so it handles
-  # authentication.
+  # What we need from GitHub's API. If GH_TOKEN is set we use the "gh"
+  # command, which handles authentication. Otherwise we use plain HTTPS,
+  # which needs no setup, but GitHub allows only 60 such requests an hour.
   class Github
     class Error < StandardError; end
+
+    # No such thing, an empty repository, a commit it doesn't have, or
+    # unavailable for legal reasons
+    MISSING = /\b(?:404|409|422|451)\b/
 
     # Usual names of branches, as opposed to versions
     BRANCH = /(?:main|master|develop|development|dev|trunk|HEAD)/
@@ -91,12 +97,29 @@ module BrokenLinks
     # @return [Hash, Array, nil] the JSON, nil if there's no such thing
     def api(path)
       @answers.fetch(path) do
-        output, errors, status = Open3.capture3('gh', 'api', path)
-        # 409 is an empty repository, and 422 a commit it doesn't have
-        raise Error, "gh api #{path}: #{errors}" unless status.success? || errors.match?(/HTTP (404|409|422|451)/)
-
-        @answers[path] = (JSON.parse(output) if status.success?)
+        json = ENV['GH_TOKEN'].present? ? gh_api(path) : https_api(path)
+        @answers[path] = json && JSON.parse(json)
       end
+    end
+
+    # @return [String, nil]
+    def gh_api(path)
+      output, errors, status = Open3.capture3('gh', 'api', path)
+      return output if status.success?
+
+      raise Error, "gh api #{path}: #{errors}" unless errors[/HTTP \d+/]&.match?(MISSING)
+    end
+
+    # This follows redirects, which GitHub uses for renamed repositories.
+    # @return [String, nil]
+    def https_api(path)
+      URI("https://api.github.com/#{path}").open(&:read)
+    rescue OpenURI::HTTPError => e
+      code = e.io.status.first
+      return if MISSING.match?(code)
+
+      hint = ' (perhaps its hourly limit; set GH_TOKEN to raise that)' if %w[403 429].include?(code)
+      raise Error, "GitHub answered #{code} for #{path}#{hint}"
     end
   end
 end

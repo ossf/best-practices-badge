@@ -32,7 +32,11 @@ You can instead use `--apply` to make changes as it finds them. Add
 ## What you need
 
 * A development environment for this app. It doesn't use your database.
-* `gh`, logged in. We only read from GitHub.
+* Optionally, `gh` and a `GH_TOKEN`. If `GH_TOKEN` is set, we use `gh` to read
+  from GitHub. Otherwise we use plain HTTPS, but GitHub allows only 60 of those
+  requests an hour, so the script may stop early. If it does, it hasn't lost
+  anything: just run it again later. If you're logged in with `gh`, you can
+  run `GH_TOKEN="$(gh auth token)" script/fix_broken_links`.
 * To make changes: the `heroku` command, logged in, and a deployed version of
   this app that has the `replace_links` rake task.
 * To use AI: `compart` and `pi`, set up as described below.
@@ -46,12 +50,13 @@ confirm a new workspace, and the script can't answer for you, so do this once:
 ```sh
 mkdir -p ,broken-links/ai
 cd ,broken-links/ai
-compart pi -p 'Run "gh api repos/ossf/scorecard" and "curl -sL https://example.com" and tell me if they worked.'
+compart pi -p 'Run "curl -sL https://github.com/ossf/scorecard" and tell me if it worked.'
 ```
 
-If those didn't work, give that workspace's policy access to read websites
-and to use `gh` (see `compart policy`). It needs no way to change anything,
-so if you give it a GitHub token, use one that can only read public data.
+If that didn't work, give that workspace's policy access to read websites
+(see `compart policy`). The AI uses `gh` only if `GH_TOKEN` is set in its
+compartment. It needs no way to change anything, so if you give it a token, use
+one that can only read public data.
 
 ## How it works
 
