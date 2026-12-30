@@ -65,8 +65,11 @@ one that can only read public data.
    failure (e.g., no answer), it's broken only if it also fails on a later
    day, so run the script again then.
 3. It tries rules, e.g., the file was renamed in Git's history, the same path
-   is on the default branch, or the repository moved to the project's current
-   one. For GitHub, it makes a temporary clone without file contents, which
+   is on the default branch, `README` is now `README.md`, the link omitted
+   `/blob/BRANCH`, a documentation site now puts `/latest/` first, or the
+   repository moved to the project's current one. If a project has no code of
+   conduct, governance, security, or support file, we use the one in its owner's
+   `.github` repository, as GitHub does. For GitHub, it makes a temporary clone without file contents, which
    usually takes seconds, and deletes it after each project. (We tried
    GitHub's API first, but without a token it allows only 60 requests an hour.)
 4. It asks the AI about all of a project's remaining links at once (at most 15

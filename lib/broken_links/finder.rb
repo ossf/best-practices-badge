@@ -107,10 +107,28 @@ module BrokenLinks
       return project_repo_replacement(url, match) unless name
 
       kind, old_path = Github.file(match[:rest])
-      return unless kind
+      return incomplete_replacement(name, url, match[:rest]) unless kind
 
       path, reason = @moved_path.find(name, kind, old_path)
-      replacement(@github.file_url(name, kind, path), url, reason) if path
+      return replacement(@github.file_url(name, kind, path), url, reason) if path
+
+      owner_replacement(name, url, old_path) if kind == 'blob'
+    end
+
+    # Someone wrote OWNER/REPO/FILE, without the "/blob/BRANCH" that GitHub needs
+    def incomplete_replacement(name, url, rest)
+      path = @moved_path.same_path(name, 'blob', Github.unescape(rest.to_s.delete_prefix('/')))
+      replacement(@github.file_url(name, 'blob', path), url, 'that file, with its full URL') if path
+    end
+
+    # GitHub shows some files from the owner's repository named ".github" for
+    # every repository that doesn't have its own.
+    def owner_replacement(name, url, old_path)
+      return unless @moved_path.owner_wide?(name, old_path)
+
+      shared = current_name("#{name.split('/').first}/.github")
+      path = @moved_path.owner_file(shared, old_path) if shared && shared != name
+      replacement(@github.file_url(shared, 'blob', path), url, "the owner's file for all its repositories") if path
     end
 
     # The repository moved to another owner without a redirect
@@ -129,12 +147,7 @@ module BrokenLinks
 
     # The same page, after a common kind of change to a site
     def site_replacement(url)
-      variants = [
-        url.sub(/\.html?\z/, '/'), url.sub(/\.html?\z/, ''), url.sub(%r{/index\.html?\z}, '/'),
-        url.sub(%r{/\z}, '.html'), url.sub(/\Ahttp:/, 'https:'),
-        url.sub(%r{/(main|master|stable)/}, '/latest/'), url.sub(%r{/(main|master|latest)/}, '/stable/')
-      ]
-      variants.uniq.each do |new_url|
+      SitePages.variants(url).each do |new_url|
         found = replacement(new_url, url, 'the same page, after a common kind of URL change')
         return found if found && @scope.include?(@checker[new_url].final_url, url)
       end

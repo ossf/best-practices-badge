@@ -31,7 +31,12 @@ module BrokenLinks
     #   path, nil if it isn't a file or directory in a branch
     def self.file(rest)
       match = FILE.match(rest.to_s)
-      [match[:kind], CGI.unescape(match[:path].gsub('+', '%2B'))] if match
+      [match[:kind], unescape(match[:path])] if match
+    end
+
+    # @return [String] a URL's path as a file's path, where "+" is just "+"
+    def self.unescape(path)
+      CGI.unescape(path.gsub('+', '%2B'))
     end
 
     # @param directory [String] where to put clones; we delete it

@@ -73,6 +73,65 @@ class BrokenLinksFinderTest < ActiveSupport::TestCase
     assert_equal "#{REPO}/blob/main/docs/a.md", found.url
   end
 
+  def blob(path, repo = REPO)
+    "#{repo}/blob/main/#{path}"
+  end
+
+  test 'documents with another extension' do
+    { 'README' => 'README.md', 'docs/Install.rst' => 'docs/install.md', 'LICENSE' => 'LICENSE.txt' }.each do |old, new|
+      assert_equal blob(new), finder(same(blob(new)), github: { paths: [new] }).find(blob(old))&.url, old
+    end
+    [
+      ['README', %w[README.md README.rst]], ['README', ['docs/README.md']], ['README.md', ['README.zh.md']],
+      ['bin/run', ['bin/run.md']], ['setup.py', ['setup.md']], ['setup.md', ['setup.py']]
+    ].each do |old, paths|
+      assert_nil finder(same(*paths.map { |path| blob(path) }), github: { paths: paths }).find(blob(old)), old
+    end
+  end
+
+  test 'links to files that omit /blob/BRANCH' do
+    works = same(blob('README.md'), blob('docs/a+b.md'), "#{REPO}/tree/main/security")
+    finder = finder(works, github: { paths: %w[README.md docs/a+b.md security] })
+    assert_equal blob('README.md'), finder.find("#{REPO}/README.md").url
+    assert_equal blob('docs/a%2Bb.md'), finder(same(blob('docs/a%2Bb.md')), github: { paths: ['docs/a+b.md'] })
+      .find("#{REPO}/docs/a+b.md").url
+    # The last is a directory here, but on GitHub it's a page about the project
+    ['/b.md', '/blob/v1.0/README.md', '/contribute', '/security'].each { |rest| assert_nil finder.find("#{REPO}#{rest}"), rest }
+  end
+
+  SHARED = 'https://github.com/our/.github'
+
+  # @param ours [Array<String>] the project's files
+  # @param shared [Array<String>] the files in its owner's .github repository
+  def shared_finder(ours, shared, exists: true)
+    works = same(*shared.map { |path| blob(path, SHARED) }, *(exists ? [SHARED] : []))
+    finder(works, github: { paths: ours }).tap do |finder|
+      github = finder.instance_variable_get(:@github)
+      ours_only = github.method(:paths).unbind.bind(github)
+      github.define_singleton_method(:paths) do |name|
+        name == 'our/.github' ? shared.index_with('blob') : ours_only.call(name)
+      end
+    end
+  end
+
+  test "files in the owner's .github repository" do
+    { 'CODE_OF_CONDUCT.md' => 'CODE_OF_CONDUCT.md', '.github/SECURITY.md' => 'docs/security.rst' }.each do |old, new|
+      assert_equal blob(new, SHARED), shared_finder(['a.c'], [new]).find(blob(old))&.url, old
+    end
+    old = 'SECURITY.md'
+    {
+      'the project has its own' => shared_finder(%w[.github/SECURITY.rst docs/SECURITY.txt], [old]),
+      'we have no list of its files' => shared_finder([], [old]),
+      'no such repository' => shared_finder(['a.c'], [old], exists: false),
+      'not in it' => shared_finder(['a.c'], ['SUPPORT.md']),
+      'more than one' => shared_finder(['a.c'], %w[SECURITY.md docs/SECURITY.md])
+    }.each { |why, finder| assert_nil finder.find(blob(old)), why }
+    # Projects cite this for their own rules, and other files aren't shared
+    %w[CONTRIBUTING.md README.md src/SECURITY.md].each do |path|
+      assert_nil shared_finder(['a.c'], [path]).find(blob(path)), path
+    end
+  end
+
   test 'files we must not guess about' do
     [
       ['README.rst', ['sub/README.rst']], # A generic name
@@ -143,6 +202,15 @@ class BrokenLinksFinderTest < ActiveSupport::TestCase
       "#{site}/en/main/x" => "#{site}/en/latest/x", "#{site}/en/latest/x" => "#{site}/en/stable/x",
       'http://docs.example.net/x' => "#{site}/x"
     }.each { |old, new| assert_equal new, finder(same(new)).find(old)&.url, old }
+
+    # Documentation that now has a version in its path
+    assert_equal "#{site}/latest/a/x.html", finder(same("#{site}/latest/a/x.html")).find('http://docs.example.net/a/x.html')&.url
+    rtd = 'https://tool.readthedocs.io'
+    assert_equal "#{rtd}/en/latest/x", finder(same("#{rtd}/en/latest/x")).find("#{rtd}/x")&.url
+    ["#{site}/1.8.0/x", "#{site}/en/v2/x", 'https://www.example.net/x'].each do |url|
+      new = url.sub('.net/', '.net/latest/')
+      assert_nil finder(same(new)).find(url), url
+    end
 
     old = "#{site}/a/x.html"
     new = "#{site}/a/x/"
