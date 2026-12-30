@@ -114,15 +114,17 @@ module BrokenLinks
     end
 
     def finder(project, data, locations)
-      ask_ai = ->(url, more) { ai_suggestion(data, url, locations.keys.first, more) } if @ai
-      Finder.new(project, checker: @checker, github: @github, ask_ai: ask_ai)
-    end
-
-    def ai_suggestion(data, url, field, more)
-      @state.suggestion("#{data['id']} #{url}") do
-        say "  Asking the AI about #{url}"
-        @ai.suggest(facts(data, url, field).merge(more))
+      if @ai
+        ask_ai =
+          lambda do |url, &help|
+            @state.suggestion("#{data['id']} #{url}") do
+              say "  Asking the AI about #{url}"
+              more, clone = help.call
+              @ai.suggest(facts(data, url, locations.keys.first).merge(more), clone: clone)
+            end
+          end
       end
+      Finder.new(project, checker: @checker, github: @github, ask_ai: ask_ai)
     end
 
     def facts(data, url, field)

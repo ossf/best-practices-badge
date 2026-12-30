@@ -124,7 +124,7 @@ class BrokenLinksRunTest < ActiveSupport::TestCase
     site = FakeSite.new([project(5, contribution_justification: broken, crypto_published_justification: '')])
     questions = []
     ai = Object.new
-    ai.define_singleton_method(:suggest) do |facts|
+    ai.define_singleton_method(:suggest) do |facts, **|
       questions << facts
       NEW
     end
@@ -145,7 +145,7 @@ class BrokenLinksRunTest < ActiveSupport::TestCase
   test 'the AI runs in its own directory, and we distrust its answer' do
     ask =
       lambda do |script, **options|
-        BrokenLinks::Ai.new(file('ai'), command: ['sh', '-c', script], **options).suggest('Broken URL' => "https://x.org\n")
+        BrokenLinks::Ai.new(file('ai'), command: ['sh', '-c', script], **options).suggest({ 'Broken URL' => "https://x.org\n" })
       end
     assert_equal NEW, ask.call("echo '#{NEW}' > answer.txt")
     assert_nil ask.call('echo NONE > answer.txt')
@@ -161,6 +161,25 @@ class BrokenLinksRunTest < ActiveSupport::TestCase
     assert_raises(BrokenLinks::Ai::Error) { ask.call('exit 3') }
     missing = BrokenLinks::Ai.new(file('ai'), command: ['no-such-command-fd3b1c'])
     assert_raises(BrokenLinks::Ai::Error) { missing.suggest({}) }
+  end
+
+  test 'the AI shares a clone, without writing its objects twice or changing our configuration' do
+    clone = file('clone')
+    FileUtils.mkdir_p("#{clone}/objects/pack")
+    File.write("#{clone}/config", 'ours')
+    File.write("#{clone}/objects/pack/p", 'big')
+    script = 'cp repo.git/config seen.txt; echo theirs > repo.git/config; test repo.git/objects/pack/p -ef ../clone/objects/pack/p'
+    ai = BrokenLinks::Ai.new(file('ai'), command: ['sh', '-c', script])
+    ai.suggest({}, clone: clone) # It raises an error if the last command fails
+    assert_equal(%w[ours ours], [file('ai/seen.txt'), "#{clone}/config"].map { |name| File.read(name) })
+
+    # Removing the AI's version leaves ours alone
+    assert_not File.exist?(file('ai/repo.git'))
+    assert_path_exists "#{clone}/objects/pack/p"
+
+    FileUtils.stub(:cp_lr, ->(*) { raise Errno::EXDEV }) do
+      assert_raises(BrokenLinks::Ai::Error) { ai.suggest({}, clone: clone) }
+    end
   end
 
   test 'checker remembers how links failed' do

@@ -26,8 +26,9 @@ module BrokenLinks
     # @param project [ProjectData]
     # @param checker [Checker]
     # @param github [Github]
-    # @param ask_ai [#call, nil] given a URL and facts about it (a
-    #   Hash), returns an AI's suggestion
+    # @param ask_ai [#call, nil] given a URL, returns an AI's suggestion. Its
+    #   block returns facts about the URL (a Hash) and the directory of a Git
+    #   clone (or nil); that can be slow, so call it only if you need it.
     def initialize(project, checker:, github:, ask_ai: nil)
       @project = project
       @checker = checker
@@ -84,6 +85,14 @@ module BrokenLinks
       replacement(@github.file_url(name, kind, path), url, reason) if path
     end
 
+    # The repository moved to another owner without a redirect
+    def project_repo_replacement(url, match)
+      ours = GITHUB_URL.match(@project[:repo_url].to_s)
+      return unless ours && ours[:name].split('/').last.casecmp?(match[:name].split('/').last)
+
+      replacement("https://github.com/#{ours[:name]}#{match[:rest]}", url, "the project's current repository")
+    end
+
     # @return [String, nil] a repository's OWNER/REPO now, nil if it's gone
     def current_name(name)
       answer = @checker["https://github.com/#{name}"]
@@ -96,22 +105,24 @@ module BrokenLinks
       [file[:kind], CGI.unescape(file[:path].gsub('+', '%2B'))] if file
     end
 
-    # What Git's history says about a missing file, to help an AI
-    # @return [Hash{String=>String}]
-    def history(url)
+    # Help an AI with what Git says. We give it a clone of the broken
+    # link's repository or, if that isn't one, of the project's, since that
+    # may have the source of the project's website.
+    # @return [Array(Hash{String=>String}, String)] facts, and the clone's directory
+    def ai_help(url)
       match = GITHUB_URL.match(url)
       name = current_name(match[:name]) if match
       _kind, path = github_file(match) if name
+      name ||= project_repo_name
+      clone = @github.clone(name) if name
+      facts = clone ? { 'Cloned repository' => "https://github.com/#{name}" } : {}
       commit = @github.removed_by(name, path) if path
-      commit ? commit.facts : {}
+      [facts.merge(commit ? commit.facts : {}), clone]
     end
 
-    # The repository moved to another owner without a redirect
-    def project_repo_replacement(url, match)
-      ours = GITHUB_URL.match(@project[:repo_url].to_s)
-      return unless ours && ours[:name].split('/').last.casecmp?(match[:name].split('/').last)
-
-      replacement("https://github.com/#{ours[:name]}#{match[:rest]}", url, "the project's current repository")
+    def project_repo_name
+      match = GITHUB_URL.match(@project[:repo_url].to_s)
+      current_name(match[:name]) if match
     end
 
     # The same page, after a common kind of change to a site
@@ -129,7 +140,7 @@ module BrokenLinks
     end
 
     def ai_replacement(url)
-      new_url = @ask_ai&.call(url, history(url))
+      new_url = @ask_ai&.call(url) { ai_help(url) }
       return unless new_url && @scope.include?(new_url, url) && specific?(new_url) && works?(new_url, url)
       return if @scope.exclude?(@checker[new_url].final_url, url)
 

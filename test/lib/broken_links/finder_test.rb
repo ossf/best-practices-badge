@@ -24,6 +24,7 @@ class BrokenLinksFinderTest < ActiveSupport::TestCase
       github.define_singleton_method(:paths) { |_name| paths.index_with { |path| path.include?('.') ? 'blob' : 'tree' } }
       github.define_singleton_method(:renamed_path) { |_name, path| renamed[path] }
       github.define_singleton_method(:removed_by) { |_name, path| removed[path] }
+      github.define_singleton_method(:clone) { |name| "clone of #{name}" }
       github.define_singleton_method(:git) { |*| "main\n" }
     end
   end
@@ -88,14 +89,21 @@ class BrokenLinksFinderTest < ActiveSupport::TestCase
   test 'we tell the AI about the commit that removed a file' do
     files = [['D', 'a.md'], ['M', 'b.toml'], ['R100', 'c', 'd']]
     commit = BrokenLinks::Commit.new(id: 'abc', date: '2026-01-02', message: 'Move a to b', files: files)
-    facts = []
-    ask = ->(url, more) { (facts << [url, more]) && nil }
-    urls = ["#{REPO}/blob/main/a.md", "#{REPO}/blob/main/never.md", "#{REPO}/isues", 'https://docs.example.net/x']
+    asked = []
+    ask = ->(url, &help) { (asked << [url, *help.call]) && nil }
+    urls = ["#{REPO}/blob/main/a.md", "#{REPO}/blob/main/never.md", "#{REPO}/isues", 'https://docs.example.net/x', 'https://github.com/gone/x']
     urls.each { |url| finder({}, github: { removed: { 'a.md' => commit } }, ask_ai: ask).find(url) }
-    expected = {
+    cloned = { 'Cloned repository' => REPO }
+    removed = {
       'Commit that removed it' => 'abc (2026-01-02): Move a to b', 'Other files that commit changed' => 'M b.toml; R c to d'
     }
-    assert_equal urls.zip([expected, {}, {}, {}]), facts
+    expected = [cloned.merge(removed), cloned, cloned, cloned, cloned]
+    assert_equal urls.zip(expected, ['clone of our/tool'] * 5), asked
+
+    # The project has no repository we can clone
+    asked.clear
+    finder({ REPO => nil }, ask_ai: ask).find(urls.last)
+    assert_equal [[urls.last, {}, nil]], asked
   end
 
   test 'common changes to a site' do
@@ -129,13 +137,13 @@ class BrokenLinksFinderTest < ActiveSupport::TestCase
     ]
     works = same(*ok, *refused)
     (ok.product([true]) + refused.product([false])).each do |new, accepted|
-      found = finder(works, ask_ai: ->(_url, _facts) { new }).find(old)
+      found = finder(works, ask_ai: ->(*) { new }).find(old)
       accepted ? assert_equal([new, 'found by AI', false], found&.deconstruct_keys(nil)&.values) : assert_nil(found, new)
     end
-    assert_nil finder({}, ask_ai: ->(_url, _facts) { ok.first }).find(old)
-    assert_nil finder(works, ask_ai: ->(_url, _facts) {}).find(old)
+    assert_nil finder({}, ask_ai: ->(*) { ok.first }).find(old)
+    assert_nil finder(works, ask_ai: ->(*) {}).find(old)
     redirected = { ok.first => 'https://evil.example.com/y' }
-    assert_nil finder(redirected, ask_ai: ->(_url, _facts) { ok.first }).find(old)
+    assert_nil finder(redirected, ask_ai: ->(*) { ok.first }).find(old)
   end
 
   test 'an unusable project URL allows nothing extra' do

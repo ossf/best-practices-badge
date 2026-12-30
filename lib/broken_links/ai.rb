@@ -15,6 +15,7 @@ module BrokenLinks
 
     ANSWER_FILE = 'answer.txt'
     LOG_FILE = 'log.txt'
+    CLONE = 'repo.git'
     MAX_ANSWER_BYTES = 2000
 
     # @param directory [String] its workspace
@@ -30,18 +31,43 @@ module BrokenLinks
     end
 
     # @param facts [Hash{String=>String}] what it should know
+    # @param clone [String, nil] the directory of a Git clone it can use
     # @return [String, nil] the URL it suggests, nil if it has none
     # @raise [Error] if we couldn't run it
-    def suggest(facts)
+    def suggest(facts, clone: nil)
       answer = File.join(@directory, ANSWER_FILE)
       FileUtils.rm_f(answer)
+      share_clone(clone)
       return unless run(prompt(facts))
       return unless File.file?(answer) && !File.symlink?(answer)
 
       File.read(answer, MAX_ANSWER_BYTES).to_s.scrub.strip[%r{\Ahttps?://\S+\z}]
+    ensure
+      remove_shared_clone # Its links would keep the space in use
     end
 
     private
+
+    # The AI can see only its workspace, so the clone must be there. Use hard
+    # links for its objects (nearly all of it), so we don't write them twice.
+    # Copy the rest: a misled AI could change its configuration, which can
+    # make Git run any command, so it mustn't share ours. For the same
+    # reason, never run Git on the AI's version ourselves.
+    def share_clone(clone)
+      shared = remove_shared_clone
+      return unless clone
+
+      FileUtils.mkdir_p(shared)
+      FileUtils.cp_r(Dir.glob("#{clone}/{HEAD,config,packed-refs,refs}"), shared)
+      FileUtils.cp_lr("#{clone}/objects", shared)
+    rescue Errno::EXDEV
+      raise Error, "#{@directory} must be on the same filesystem as #{clone}, so we can use hard links"
+    end
+
+    # @return [String] where it was
+    def remove_shared_clone
+      File.join(@directory, CLONE).tap { |shared| FileUtils.rm_rf(shared) }
+    end
 
     # @return [Boolean] true if it finished, false if it took too long
     def run(prompt)
@@ -79,7 +105,14 @@ module BrokenLinks
         How to look:
         * Use "curl -sL" to read web pages. Only read; don't change anything,
           anywhere.
-        * To look in a GitHub repository (e.g., its files, history, and releases),
+        * If "Cloned repository" is listed above, #{CLONE} in the current directory
+          is a bare clone of it. Start there, e.g., "git -C #{CLONE} log --stat",
+          "git -C #{CLONE} ls-tree -r --name-only HEAD", and
+          "git -C #{CLONE} show HEAD:PATH". It has all the history, but Git
+          downloads a file's contents when you first use them, so avoid commands
+          that need many files' contents (e.g., "git grep" or "git log -p").
+          Don't clone that repository again.
+        * To look in another GitHub repository (e.g., its files, history, and releases),
           use "gh" if the environment variable GH_TOKEN is set. If it isn't, don't
           use "gh"; read https://github.com pages, or use "git clone" with the
           repository's https URL. Delete any clone when you're done.

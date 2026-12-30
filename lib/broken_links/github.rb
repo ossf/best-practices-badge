@@ -36,6 +36,18 @@ module BrokenLinks
       @traces = {}
     end
 
+    # Clone a repository, if we haven't yet.
+    # @param name [String] OWNER/REPO
+    # @return [String, nil] the clone's directory, nil if we couldn't
+    def clone(name)
+      @clones.fetch(name) do
+        directory = File.join(@directory, name.tr('/', '_'))
+        FileUtils.mkdir_p(@directory)
+        done = run('clone', '--quiet', '--bare', '--filter=blob:none', "#{@base}#{name}", directory)
+        @clones[name] = (directory if done)
+      end
+    end
+
     # @param name [String] OWNER/REPO
     # @return [Hash{String=>String}] path => "blob" or "tree", for the
     #   default branch. It's empty if we couldn't clone the repository.
@@ -110,16 +122,6 @@ module BrokenLinks
     def git(name, *)
       directory = clone(name)
       run("--git-dir=#{directory}", '--literal-pathspecs', *) if directory
-    end
-
-    # @return [String, nil] the clone's directory
-    def clone(name)
-      @clones.fetch(name) do
-        directory = File.join(@directory, name.tr('/', '_'))
-        FileUtils.mkdir_p(@directory)
-        done = run('clone', '--quiet', '--bare', '--filter=blob:none', "#{@base}#{name}", directory)
-        @clones[name] = (directory if done)
-      end
     end
 
     # We don't trust these repositories, so we never check out their files,

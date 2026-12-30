@@ -72,6 +72,12 @@ one that can only read public data.
 4. If no rule works, it asks the AI, and waits up to 10 minutes for an answer.
    It remembers answers for 30 days. If a commit removed the file, we tell the
    AI about that commit, since its message often says where things went.
+   We also give it the clone (`repo.git` in its workspace), or a clone of the
+   project's repository if the link wasn't to a GitHub repository. To avoid
+   writing it twice, we use hard links for its objects. We copy only its small
+   files (e.g., `config`), so the AI can't make our Git commands do something
+   else. So the AI's workspace must be on the same filesystem as
+   `,broken-links/`.
 5. It checks every new URL. It must work now, and not merely redirect to a
    front page. If the site claims that every page exists, we don't believe it.
    We accept the AI's answer only if it's a specific page on the old link's
