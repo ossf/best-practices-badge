@@ -69,7 +69,7 @@
             <%= f.button "#{t('projects.edit.save_and_continue')} #{ApplicationHelper::ROBOT_EMOJI_SAFE}".html_safe, type: 'submit', name: 'continue',
                 value: 'controls', class:"btn btn-success btn-submit",
                 title: t('projects.edit.save_and_continue_tooltip') %>
-            <%= f.submit t('projects.edit.submit_and_exit'), class:"btn btn-success btn-submit" %>
+            <%= submit_and_exit_button(f) %>
           </div>
         <% end %>
       </div>
@@ -94,7 +94,7 @@
         <% unless view_only %>
           <div class="panel-footer text-center">
             <%= render 'form_submit_notice', project: project %>
-            <%= f.submit t('projects.edit.submit_and_exit'), class:"btn btn-success btn-submit" %>
+            <%= submit_and_exit_button(f) %>
           </div>
         <% end %>
       </div>
@@ -121,7 +121,7 @@
         <%= f.button "#{t('projects.edit.save_and_continue')} #{ApplicationHelper::ROBOT_EMOJI_SAFE}".html_safe, type: 'submit', name: 'continue',
           value: 'Save', class:"btn btn-success btn-submit",
           title: t('projects.edit.save_and_continue_tooltip') %>
-        <%= f.submit t('projects.edit.submit_and_exit'), class:"btn btn-success btn-submit" %>
+        <%= submit_and_exit_button(f) %>
       <% end %>
       </div>
     <% end %>

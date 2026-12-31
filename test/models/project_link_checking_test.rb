@@ -27,7 +27,10 @@ class ProjectLinkCheckingTest < ActiveSupport::TestCase
   setup do
     stub_link_check_dns(*EXTRA_HOSTS)
     # Other tests' saves may have cached results for these same URLs.
-    [DOC, HOME, REPO].each { |url| Rails.cache.delete(LinkChecker.status_cache_key(url)) }
+    [DOC, HOME, REPO].each do |url|
+      Rails.cache.delete(LinkChecker.status_cache_key(url))
+      Rails.cache.delete(LinkChecker.dead_site_cache_key(URI(url)))
+    end
     @project = projects(:perfect_passing)
     # Met, and N/A, cite DOC (written with a fragment); Unmet cites it too.
     @project.update_columns(
@@ -293,7 +296,7 @@ class ProjectLinkCheckingTest < ActiveSupport::TestCase
     assert_raises(ActiveRecord::RecordNotFound) { Project.replace_links(0, edits) }
   end
 
-  test 'the check after a save starts with changed fields and only clears entries' do
+  test 'the check after a save checks only the given fields and only clears entries' do
     apply({ REPO => :fail }, 0)
     calls = []
     checker = Object.new
@@ -303,19 +306,48 @@ class ProjectLinkCheckingTest < ActiveSupport::TestCase
     end
     broken = { fail: [[:contribution_justification, "#{DOC}#how"]] }
     assert_equal broken, @project.check_links_after_save!([:contribution_justification], checker: checker)
-    assert_equal [DOC, HOME, REPO], calls
+    assert_equal [DOC], calls
+    fields = %i[contribution_justification homepage_url repo_url]
+    assert_equal broken, @project.check_links_after_save!(fields, checker: checker)
+    assert_equal [DOC, DOC, HOME, REPO], calls
     assert_empty entries
 
     stub_request(:get, DOC).to_return(status: 404)
     stub_request(:get, HOME).to_return(status: 200)
     stub_request(:get, REPO).to_return(status: 200)
-    assert_equal broken, @project.check_links_after_save!([])
+    assert_equal broken, @project.check_links_after_save!(fields)
     # A site too slow for this quick check isn't called broken.
     stub_request(:get, HOME).to_timeout
     Rails.cache.delete(LinkChecker.status_cache_key(HOME))
     assert_equal broken.merge(timeout: [[:homepage_url, @project.homepage_url]]),
-                 @project.check_links_after_save!([])
+                 @project.check_links_after_save!(fields)
     assert_nil @project.reload.pending_findings
+  end
+
+  test 'which fields to check after a save' do
+    all = ProjectLinkChecking::LINK_FIELDS
+    # Browsers send '' for blank fields, so that isn't a change.
+    @project.reload.update!(general_comments: nil)
+    @project.update!(general_comments: '')
+    assert @project.saved_change_to_general_comments?
+    assert_equal all, @project.link_fields_to_check('0', continue: false)
+    assert_empty @project.link_fields_to_check('0', continue: true)
+    assert_empty @project.link_fields_to_check('permissions', continue: false)
+
+    # A change to only an answer counts, even one that's on another form.
+    @project.update!(
+      name: 'New name', crypto_published_justification: 'New text',
+      contribution_status: CriterionStatus::UNMET, bus_factor_status: CriterionStatus::UNMET
+    )
+    changed = %i[contribution_justification crypto_published_justification bus_factor_justification]
+    assert_equal changed.sort, @project.link_fields_to_check('0', continue: true).sort
+    form = @project.link_fields_to_check('0', continue: false)
+    assert_equal changed.sort, form.first(3).sort
+    assert_equal form.uniq, form
+    assert_empty form - all
+    assert_includes form, :homepage_url
+    assert_includes form, :test_justification
+    assert_not_includes form, :code_of_conduct_justification # Only silver
   end
 
   test 'the batch: canary, due re-checks, rotation, summary' do

@@ -1441,6 +1441,37 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert_nil @project.pending_findings
   end
 
+  test 'which links a save checks depends on the button and the form' do
+    log_in_as(@project.user)
+    get "/en/projects/#{@project.id}/passing/edit"
+    assert_select 'input[type=submit][value$="🔗"][title*="ALL of the project\'s links"]'
+    @project.update!(
+      contribution_justification: 'https://example.org/passing',
+      code_of_conduct_justification: 'https://example.org/silver'
+    )
+    asked = []
+    checker = Object.new
+    checker.define_singleton_method(:url_status) do |url|
+      asked << url[%r{\Ahttps://example\.org/(.*)}, 1]
+      :ok
+    end
+    save =
+      lambda do |section, params|
+        asked.clear
+        patch "/en/projects/#{@project.id}/#{section}/edit", params: params
+        asked.compact.sort
+      end
+    LinkChecker.stub(:new, ->(*) { checker }) do
+      edit = { project: { test_justification: 'See https://example.org/new' } }
+      assert_equal %w[new], save.call('passing', edit.merge(continue: 'Save'))
+      edit = { project: { test_justification: 'See https://example.org/newer' } }
+      assert_equal %w[newer passing], save.call('passing', edit)
+      assert_equal %w[newer passing silver], save.call('passing', edit)
+      assert_empty save.call('passing', edit.merge(continue: 'Save'))
+      assert_empty save.call('permissions', project: { name: @project.reload.name })
+    end
+  end
+
   test 'a failing post-save link check does not fail the save' do
     log_in_as(@project.user)
     new_name = @project.name + '_linkcheck-failed'

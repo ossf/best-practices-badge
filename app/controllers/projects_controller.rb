@@ -842,9 +842,8 @@ class ProjectsController < ApplicationController
         # percentage values (via a `before_save`), so we can depend on them
         # after saving.
         if @project.save
-          # Check links after the edits are safely persisted, those in
-          # changed fields first. See check_saved_links.
-          check_saved_links(@project.saved_changes.keys.map(&:to_sym))
+          # Check links after the edits are safely persisted.
+          check_saved_links
           successful_update(format, old_badge_level, @criteria_level)
           # Final immediate purge after the commit, so the freshest data
           # evicts any stale copy as soon as possible. The delayed re-purge
@@ -2279,14 +2278,17 @@ class ProjectsController < ApplicationController
                              track_automated: track_automated)
   end
 
-  # After the save persisted the user's edits, check the project's links
-  # and tell the owner which failed. Running after the save (not during
-  # Chief) keeps a slow or failed check from ever losing the user's edits.
+  # After the save persisted the user's edits, check some links (see
+  # Project#link_fields_to_check) and tell the owner which failed. Running
+  # after the save (not during Chief) keeps a slow or failed check from ever
+  # losing the user's edits.
   # See Project#check_links_after_save!.
-  # @param changed_fields [Array<Symbol>] Fields whose values the save changed
   # @return [void]
-  def check_saved_links(changed_fields)
-    problems = @project.check_links_after_save!(changed_fields)
+  def check_saved_links
+    fields = @project.link_fields_to_check(
+      criteria_level_to_internal(@criteria_level), continue: params[:continue].present?
+    )
+    problems = @project.check_links_after_save!(fields)
     return if problems.empty?
 
     update_flash[:warning] =
