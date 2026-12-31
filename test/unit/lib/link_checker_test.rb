@@ -158,6 +158,59 @@ class LinkCheckerTest < ActiveSupport::TestCase
     assert_equal({ 'www.example.org' => 1 }, stopped)
   end
 
+  test 'skip_dead_sites skips the other links of a site we cannot connect to' do
+    { Net::OpenTimeout => :timeout, Errno::ECONNREFUSED => :fail, OpenSSL::SSL::SSLError => :fail }
+      .each do |error, result|
+      WebMock.reset!
+      Rails.cache.delete(LinkChecker.dead_site_cache_key(URI('https://dead.example.org/')))
+      dead = stub_request(:get, %r{\Ahttps://dead\.example\.org/}).to_raise(error)
+      stub_request(:get, 'https://www.example.org/moved')
+        .to_return(status: 302, headers: { 'Location' => 'https://dead.example.org/c' })
+      stub_request(:get, 'http://dead.example.org/a').to_return(status: 200)
+      options = { retries: 0, timeout_result: :timeout, resolver: ->(_host) { [IPAddr.new('93.184.216.34')] } }
+      checker = LinkChecker.new(skip_dead_sites: true, **options)
+      urls = %w[https://dead.example.org/a https://dead.example.org/b https://www.example.org/moved]
+      assert_equal([result] * 3, urls.map { |url| checker.url_status(url) })
+      assert_requested dead, times: 1
+      assert_equal :ok, checker.url_status('http://dead.example.org/a')
+
+      # Other checkers skip it too, until we're due to try again.
+      checker = LinkChecker.new(skip_dead_sites: true, **options)
+      assert_equal result, checker.url_status(urls.first)
+      assert_requested dead, times: 1
+      travel(LinkChecker::DEAD_SITE_CACHE_TTL + 1) { checker.url_status(urls.second) }
+      assert_requested dead, times: 2
+
+      # Without it (e.g., in the batch), we try them all.
+      checker = LinkChecker.new(**options)
+      assert_equal([result] * 3, urls.map { |url| checker.url_status(url) })
+      assert_requested dead, times: 5
+    end
+  end
+
+  test 'a slow or missing page does not make its site dead' do
+    Rails.cache.delete(LinkChecker.dead_site_cache_key(URI('https://www.example.org/')))
+    checker = LinkChecker.new(retries: 0, timeout_result: :timeout, skip_dead_sites: true)
+    slow = 'https://www.example.org/slow'
+    stub_request(:get, slow).to_raise(Net::ReadTimeout)
+    assert_equal :timeout, checker.url_status(slow)
+    [404, 500].each do |code|
+      url = "https://www.example.org/#{code}"
+      stub_request(:get, url).to_return(status: code)
+      checker.url_status(url)
+    end
+    assert_nil Rails.cache.read(LinkChecker.dead_site_cache_key(URI(slow)))
+  end
+
+  test 'with skip_dead_sites, addresses share the time to connect' do
+    uri = URI('https://www.example.org/')
+    addresses = %w[93.184.216.34 93.184.216.35].map { |ip| IPAddr.new(ip) }
+    { false => 3, true => 1.0 }.each do |skip, seconds|
+      checker = LinkChecker.new(skip_dead_sites: skip, resolver: ->(_host) { addresses })
+      assert_equal seconds, checker.send(:connect_timeout, uri, 3)
+    end
+  end
+
   test 'loading a cached status does not make it last longer' do
     url = 'https://example.org/expires'
     LinkChecker.shared_status_cache([])[url] = :ok

@@ -205,7 +205,7 @@ module ProjectLinkChecking
     checker ||= LinkChecker.new(
       retries: 0, timeout: LINK_CHECK_SAVE_TIMEOUT,
       max_total_duration: LINK_CHECK_SAVE_MAX_DURATION, timeout_result: :timeout,
-      cache: LinkChecker.shared_status_cache(locations.keys)
+      skip_dead_sites: true, cache: LinkChecker.shared_status_cache(locations.keys)
     )
     results = locations.keys.group_by { |url| checker.url_status(url) }
     apply_link_results(results.fetch(:ok, []).index_with(:ok)) if pending_findings.present?

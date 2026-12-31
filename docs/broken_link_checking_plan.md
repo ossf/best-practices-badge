@@ -598,6 +598,12 @@ It works this way:
   with no retries. A shared cache remembers working URLs for 2 hours, which
   makes repeated saves cheap. It doesn't remember failures, so if an owner
   fixes a page and saves again, we notice.
+* If we can't connect to a site, we give its other links the same result
+  without trying them, for 5 minutes. Projects often have many links
+  to one dead site (e.g., an old website), which could use up the budget. We
+  spend at most 2 seconds connecting. A page that's missing, slow, or gives a
+  server error doesn't mean that its site is dead. The batch doesn't do this,
+  because it needs evidence about each link.
 * OK deletes the URL's entry, including a Final base-URL entry, so the
   indicator disappears as soon as the owner fixes the site or the field.
 * A timeout is shown separately, as "took too long to answer", because one

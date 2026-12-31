@@ -61,6 +61,22 @@ class LinkChecker
 
   TIMEOUT_ERRORS = [Timeout::Error, Errno::ETIMEDOUT].freeze # Includes Net::*Timeout
 
+  # Errors that show we couldn't connect to a site at all, unlike, e.g., a
+  # page that's slow to answer.
+  CONNECT_ERRORS = [
+    Net::OpenTimeout, OpenSSL::SSL::SSLError,
+    Errno::ECONNREFUSED, Errno::EHOSTUNREACH, Errno::ENETUNREACH
+  ].freeze
+
+  # How long to skip a site that we couldn't connect to. It's short because
+  # the site may come back.
+  DEAD_SITE_CACHE_TTL = 5.minutes
+
+  # Seconds to try to connect, if we're skipping dead sites. It must be less
+  # than the time limit for the whole request, or we couldn't tell a site
+  # that we can't connect to from a slow page.
+  CONNECT_TIMEOUT = 2.0
+
   DEFAULT_REDIRECT_LIMIT = 10
   DEFAULT_RETRIES = 2
   DEFAULT_TIMEOUT = 10
@@ -161,6 +177,14 @@ class LinkChecker
       "link-checker/status/#{Digest::SHA256.hexdigest(url)}"
     end
 
+    # Cache key for a site we couldn't connect to. It includes the scheme and
+    # port because, e.g., a site with a broken certificate may still work
+    # with "http".
+    # @param uri [URI::HTTP] any URL on that site
+    def dead_site_cache_key(uri)
+      "link-checker/dead-site/#{uri.scheme}://#{uri.host}:#{uri.port}"
+    end
+
     # Build a status cache pre-seeded from Rails.cache for the given URLs.
     # @param urls [Array<String>] URLs whose cached statuses to load
     # @return [SharedStatusCache] cache of url => :ok/:fail statuses
@@ -259,6 +283,7 @@ class LinkChecker
     cache: {},
     resolver: CachedDnsResolver,
     stopped_hosts: {},
+    skip_dead_sites: false,
     timeout_result: RETRYABLE[:timeout]
   )
     @retries = retries
@@ -271,6 +296,10 @@ class LinkChecker
     # Host => URLs skipped. Once a host answers 429 ("too many requests"),
     # we send it nothing more this run. Share it across one run's checkers.
     @stopped_hosts = stopped_hosts
+    # If true, once we can't connect to a site, give its other links the same
+    # result without trying. Rails.cache has an entry for each such site.
+    # The batch must not use this, because it needs evidence about each link.
+    @skip_dead_sites = skip_dead_sites
     # What url_status returns if the site never answers in time. A caller
     # making only one quick try can ask for :timeout to tell them apart.
     @conclusions = RETRYABLE.merge(timeout: timeout_result)
@@ -365,6 +394,9 @@ class LinkChecker
     return :fail unless valid_http_url?(url)
     return :inconclusive if KNOWN_INCONCLUSIVE_URLS.match?(url)
 
+    dead_site_status = Rails.cache.read(self.class.dead_site_cache_key(uri)) if @skip_dead_sites
+    return dead_site_status if dead_site_status
+
     response = http_link_check(uri, headers)
     classify_response(uri, response, limit, headers)
   rescue SsrfFilter::Error
@@ -372,9 +404,23 @@ class LinkChecker
   rescue *webmock_blocked_request_errors
     :inconclusive
   rescue StandardError => e
-    return :inconclusive if test_harness_blocked?(e) || deadline_exceeded? || maybe_our_network?(uri.hostname)
+    return :inconclusive if test_harness_blocked?(e) || deadline_exceeded?
 
-    TIMEOUT_ERRORS.any? { |error| e.is_a?(error) } ? :timeout : :no_answer
+    status = no_response_status(uri, e)
+    note_dead_site(uri, status) if @skip_dead_sites && CONNECT_ERRORS.any? { |error| e.is_a?(error) }
+    status
+  end
+
+  # @return [Symbol] what it means that a request raised this error
+  def no_response_status(uri, error)
+    return :inconclusive if maybe_our_network?(uri.hostname)
+
+    TIMEOUT_ERRORS.any? { |type| error.is_a?(type) } ? :timeout : :no_answer
+  end
+
+  # @param status [Symbol] the result for every link to this site
+  def note_dead_site(uri, status)
+    Rails.cache.write(self.class.dead_site_cache_key(uri), status, expires_in: DEAD_SITE_CACHE_TTL)
   end
 
   # Could a failure to connect be our network's fault instead of the site's?
@@ -410,7 +456,7 @@ class LinkChecker
           **REQUEST_OPTIONS,
           headers: headers,
           resolver: @resolver,
-          http_options: { open_timeout: req_timeout, read_timeout: req_timeout }
+          http_options: { open_timeout: connect_timeout(uri, req_timeout), read_timeout: req_timeout }
         ) { |response| throw :headers_received, response }
       end
     end
@@ -430,6 +476,15 @@ class LinkChecker
     now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     @deadline ||= now + @max_total_duration
     [@timeout.to_f, @deadline - now].min.clamp(0.001, @timeout.to_f)
+  end
+
+  # SsrfFilter tries each of a site's addresses in turn, so when we're skipping
+  # dead sites, those tries share CONNECT_TIMEOUT.
+  # @return [Float] seconds to try to connect to one address
+  def connect_timeout(uri, req_timeout)
+    return req_timeout unless @skip_dead_sites
+
+    [CONNECT_TIMEOUT / @resolver.call(uri.hostname).size, req_timeout].min
   end
 
   def classify_response(uri, response, limit, headers)
