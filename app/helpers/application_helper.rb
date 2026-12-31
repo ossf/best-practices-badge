@@ -18,6 +18,9 @@ module ApplicationHelper
   # rubocop:disable-next Rails/OutputSafety
   ROBOT_EMOJI_SAFE = ROBOT_EMOJI.html_safe.freeze
 
+  # Link emoji for the button that checks links
+  LINK_EMOJI = '🔗'
+
   # Frozen string constants for highlight CSS classes (memory optimization)
   HIGHLIGHT_AUTOMATED_CLASS  = 'highlight-automated'
   HIGHLIGHT_OVERRIDDEN_CLASS = 'highlight-overridden'

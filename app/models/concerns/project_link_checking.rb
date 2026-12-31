@@ -20,6 +20,17 @@ module ProjectLinkChecking
   PREREQUISITE_CRITERIA = %i[achieve_passing achieve_silver].freeze
   LINK_CRITERIA = (Criteria.all - PREREQUISITE_CRITERIA).freeze
   LINK_FIELDS = (BASE_URL_FIELDS + LINK_CRITERIA.map(&:justification)).freeze
+  # Level's internal name (e.g., "0") => the LINK_FIELDS on its form
+  FORM_LINK_FIELDS =
+    Criteria.keys.index_with do |level|
+      (BASE_URL_FIELDS + (Criteria[level].keys.map(&:justification) & LINK_FIELDS)).freeze
+    end.freeze
+  # Field => the member of LINK_FIELDS to check if that field changes. A
+  # criterion's status and justification both lead to its justification.
+  AFFECTED_LINK_FIELD =
+    BASE_URL_FIELDS.index_with(&:itself).merge(
+      *LINK_CRITERIA.map { |name| { name.status => name.justification, name.justification => name.justification } }
+    ).freeze
   IN_USE_STATUSES = [CriterionStatus::MET, CriterionStatus::NA].freeze
 
   # PaperTrail's whodunnit for our automated edits. No user has this ID
@@ -95,11 +106,10 @@ module ProjectLinkChecking
     end
   end
 
-  # Every URL in the project and all the fields it's in.
-  # @param first_fields [Array<Symbol>] fields to list before the others
+  # Every URL in these fields and all of those fields it's in.
+  # @param fields [Array<Symbol>] members of LINK_FIELDS
   # @return [Hash{String=>Hash}] normalized URL => {field => URL as written}
-  def link_locations(first_fields = [])
-    fields = (first_fields & LINK_FIELDS) | LINK_FIELDS
+  def link_locations(fields = LINK_FIELDS)
     fields.each_with_object({}) do |field, locations|
       urls_in_field(field).each { |url, written| (locations[url] ||= {})[field] = written }
     end
@@ -166,16 +176,32 @@ module ProjectLinkChecking
     events
   end
 
+  # The fields whose links to check after a save, those it affected first.
+  # Checking takes time while the user waits, so see the plan's "The check
+  # after a save" for why these.
+  # @param level [String] internal name of the form's level, e.g., "0"
+  # @param continue [Boolean] is the user going to keep editing?
+  # @return [Array<Symbol>] members of LINK_FIELDS
+  def link_fields_to_check(level, continue:)
+    changed = edited_fields
+    affected = changed.filter_map { |field| AFFECTED_LINK_FIELD[field] }.uniq
+    form = FORM_LINK_FIELDS[level]
+    return affected if continue || form.nil? # E.g., the permissions form
+    return LINK_FIELDS if changed.empty?
+
+    affected | form
+  end
+
   # The check after a save; see the plan's "The check after a save".
   # Only a success changes anything (it clears the URL's entry): one quick
   # try is too weak to count as a failure.
-  # @param changed_fields [Array<Symbol>] fields the save changed; their
-  #   URLs are checked first
+  # @param fields [Array<Symbol>] check these fields' URLs, in this order;
+  #   see link_fields_to_check
   # @param checker [LinkChecker, nil] injectable for testing
   # @return [Hash{Symbol=>Array<Array>}] :fail and :timeout (if any), each
   #   listing the first field each such URL is in and the URL as written there
-  def check_links_after_save!(changed_fields, checker: nil)
-    locations = link_locations(changed_fields)
+  def check_links_after_save!(fields, checker: nil)
+    locations = link_locations(fields)
     checker ||= LinkChecker.new(
       retries: 0, timeout: LINK_CHECK_SAVE_TIMEOUT,
       max_total_duration: LINK_CHECK_SAVE_MAX_DURATION, timeout_result: :timeout,
@@ -255,6 +281,15 @@ module ProjectLinkChecking
   end
 
   private
+
+  # The fields that the last save really edited. We omit fields that people
+  # can't edit (e.g., updated_at), and nil that became '', because browsers
+  # send '' for every blank field.
+  # @return [Array<Symbol>]
+  def edited_fields
+    names = saved_changes.reject { |_name, (old, new)| old.presence == new.presence }.keys
+    names.map(&:to_sym) & Project::PROJECT_EDITABLE_FIELDS
+  end
 
   # Make one edit, if it changes only the links that readers see as expected.
   # @return [String, nil] why we rejected it, or nil if we made it

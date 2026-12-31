@@ -21,6 +21,16 @@ module ProjectsHelper
   # Only allow lowercase letters, digits, underscore, and hyphen
   SECTION_ID_INVALID_CHARS = /[^a-z0-9_-]/
 
+  # The "Submit (and exit)" button for a project's edit form. Its tooltip
+  # says which links we'll check; see Project#link_fields_to_check.
+  # @param form [ActionView::Helpers::FormBuilder]
+  # @return [ActiveSupport::SafeBuffer]
+  def submit_and_exit_button(form)
+    form.submit "#{t('projects.edit.submit_and_exit')} #{ApplicationHelper::LINK_EMOJI}",
+                class: 'btn btn-success btn-submit',
+                title: t('projects.edit.submit_and_exit_tooltip')
+  end
+
   # A note next to a broken homepage_url or repo_url; see
   # docs/broken_link_checking_plan.md, "Showing broken base URLs".
   # @param project [Project] the project

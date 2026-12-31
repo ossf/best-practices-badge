@@ -186,7 +186,7 @@ comparisons, and deciding whether a broken-link marker covers a URL.
 The marker itself records the URL as the owner wrote it.
 
 **Caches:** the batch keeps its own per-run cache (`link_cache` in
-`check_projects_links`) and must never read the 15-minute shared cache
+`check_projects_links`) and must never read the 2-hour shared cache
 that the check after a save uses. Save-time results come from a single
 3-second attempt, which is too weak to count as batch evidence.
 
@@ -578,15 +578,26 @@ checks to the API, which has a much higher allowance.
 ## The check after a save
 
 When the owner saves, they're right there, which is the best time to
-tell them about a problem. So this check covers every URL in the
-project, including base URLs and URLs in criteria of any status, not
-just the URLs in use:
+tell them about a problem. But they're also waiting, and checking every
+URL in the project made every save slow. So what we check depends on what
+they did (`link_fields_to_check`), whatever the criteria's status:
 
-* Check the URLs in the fields the save changed first, then the rest,
-  until the existing 10-second budget (`LINK_CHECK_SAVE_MAX_DURATION`)
-  runs out. URLs not reached are simply not reported. It keeps the
-  3-second per-request timeout with no retries, and the shared 15-minute
-  status cache makes repeated saves cheap.
+* "Save (and continue)" checks only the base URLs and justifications that
+  the save changed, and justifications whose status it changed.
+* "Submit (and exit)" checks those first, then the base URLs and the rest of
+  that form.
+* "Submit (and exit)" when nothing changed checks the whole project, so
+  owners have a way to check everything. The button's tooltip says so.
+* The permissions form has no links, so saving it doesn't check any.
+
+It works this way:
+
+* Check the URLs in that order until the existing 10-second budget
+  (`LINK_CHECK_SAVE_MAX_DURATION`) runs out. URLs not
+  reached are simply not reported. It keeps the 3-second per-request timeout
+  with no retries. A shared cache remembers working URLs for 2 hours, which
+  makes repeated saves cheap. It doesn't remember failures, so if an owner
+  fixes a page and saves again, we notice.
 * OK deletes the URL's entry, including a Final base-URL entry, so the
   indicator disappears as soon as the owner fixes the site or the field.
 * A timeout is shown separately, as "took too long to answer", because one
@@ -600,9 +611,9 @@ just the URLs in use:
   moved page. It's limited because the flash is stored in the session
   cookie, which can't exceed 4 KB.
 
-The cost is up to 10 seconds added to a save on a project with many
-URLs. If that's too slow in practice, an alternative is an asynchronous
-"check my links" request from the edit page after it loads, which keeps
+The cost is up to 10 seconds added to a "Submit (and exit)" on a
+form with many URLs. If that's too slow in practice, an alternative is an
+asynchronous "check my links" request from the edit page after it loads, which keeps
 saves fast.
 
 ## Phase 2: GitHub links through the API

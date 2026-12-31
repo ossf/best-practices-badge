@@ -115,21 +115,25 @@ class LinkChecker
     allow_unfollowed_redirects: true
   }.freeze
 
-  # Seconds a verified URL status stays in the shared cross-request cache.
-  # Kept short on purpose: the cached status is a latency optimization, and
-  # the background batch still does the thorough periodic pass.
-  URL_STATUS_CACHE_TTL = (ENV['BADGEAPP_LINK_STATUS_CACHE_TTL'] || (15 * 60)).to_i
+  # Seconds a working URL stays in the shared cross-request cache.
+  # It's long enough that someone editing for a while rarely waits for the same
+  # link twice. The cached status only saves time; the background batch
+  # still does the thorough periodic pass.
+  URL_STATUS_CACHE_TTL = (ENV['BADGEAPP_LINK_STATUS_CACHE_TTL'] || (2 * 60 * 60)).to_i
 
-  # Results we cache; we never cache a "couldn't tell" result.
+  # Results we cache during a run; we never cache a "couldn't tell" result.
   CACHEABLE_STATUSES = %i[ok fail].freeze
 
-  # Hash of url => :ok/:fail that mirrors writes into Rails.cache, so a
-  # user saving repeatedly does not re-verify the same URLs each time.
+  # Hash of url => :ok/:fail that also records each :ok in Rails.cache, so a
+  # user saving repeatedly doesn't wait for the same working URLs each time.
+  # We don't record failures there: the user may fix the page and save again.
   # Only the check after a save uses this; the batch must not (its
   # evidence must come from its own, more thorough checks).
   class SharedStatusCache < Hash
     def []=(url, status)
       super
+      return unless status == :ok
+
       Rails.cache.write(
         LinkChecker.status_cache_key(url), status,
         expires_in: LinkChecker::URL_STATUS_CACHE_TTL
@@ -158,14 +162,15 @@ class LinkChecker
     end
 
     # Build a status cache pre-seeded from Rails.cache for the given URLs.
-    # Writes to the returned cache are mirrored into Rails.cache.
     # @param urls [Array<String>] URLs whose cached statuses to load
     # @return [SharedStatusCache] cache of url => :ok/:fail statuses
     def shared_status_cache(urls)
       cache = SharedStatusCache.new
       urls.each do |url|
         status = Rails.cache.read(status_cache_key(url))
-        cache[url] = status if LinkChecker::CACHEABLE_STATUSES.include?(status)
+        # Use "store", not "[]=", because "[]=" would write it to Rails.cache
+        # again, so it wouldn't expire while someone keeps saving.
+        cache.store(url, status) if status
       end
       cache
     end

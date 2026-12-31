@@ -631,6 +631,8 @@ en:
       save_and_continue: Save (and continue)
       save_and_continue_tooltip: Runs automation to fill unknown values
       submit_and_exit: Submit (and exit)
+      submit_and_exit_tooltip: Saves, then checks the links on this form
+        (or ALL of the project's links if you haven't changed anything)
       submit_cc_by_3plus_html: >-
         By submitting this data about the project you agree to
         release it under at least the <a href="https://creativecommons.org/licenses/by/3.0/us"

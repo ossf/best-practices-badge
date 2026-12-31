@@ -211,6 +211,8 @@ class Project < ApplicationRecord
   PROJECT_PERMITTED_FIELDS = (PROJECT_OTHER_FIELDS + ALL_CRITERIA_STATUS +
                               ALL_CRITERIA_JUSTIFICATION +
                               PROJECT_USER_ID_REPEAT).freeze
+  # The fields people edit; lock_version is only bookkeeping.
+  PROJECT_EDITABLE_FIELDS = (PROJECT_PERMITTED_FIELDS - %i[lock_version]).freeze
 
   # Pre-computed hash for badge percentage field name lookups (memory optimization)
   # Maps level names/numbers to their corresponding database field symbols

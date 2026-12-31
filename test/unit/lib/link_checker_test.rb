@@ -158,7 +158,18 @@ class LinkCheckerTest < ActiveSupport::TestCase
     assert_equal({ 'www.example.org' => 1 }, stopped)
   end
 
-  test 'shared_status_cache seeds from Rails.cache and mirrors new statuses' do
+  test 'loading a cached status does not make it last longer' do
+    url = 'https://example.org/expires'
+    LinkChecker.shared_status_cache([])[url] = :ok
+    travel(LinkChecker::URL_STATUS_CACHE_TTL - 60) do
+      assert_equal :ok, LinkChecker.shared_status_cache([url])[url]
+    end
+    travel(LinkChecker::URL_STATUS_CACHE_TTL + 60) do
+      assert_empty LinkChecker.shared_status_cache([url])
+    end
+  end
+
+  test 'shared_status_cache seeds from Rails.cache and shares only successes' do
     cached_url = 'https://www.example.org/cached-status'
     uncached_url = 'https://www.example.org/uncached-status'
     Rails.cache.write(LinkChecker.status_cache_key(cached_url), :ok)
@@ -172,9 +183,12 @@ class LinkCheckerTest < ActiveSupport::TestCase
     assert_equal :ok, checker.url_status(cached_url)
     assert_not_requested :get, cached_url
 
-    # New statuses are mirrored into Rails.cache for later requests.
+    # Later requests see a success, but not a failure (it may get fixed).
     cache[uncached_url] = :fail
-    assert_equal :fail, Rails.cache.read(LinkChecker.status_cache_key(uncached_url))
+    assert_equal :fail, cache[uncached_url]
+    assert_empty LinkChecker.shared_status_cache([uncached_url])
+    cache[uncached_url] = :ok
+    assert_equal :ok, LinkChecker.shared_status_cache([uncached_url])[uncached_url]
 
     # An inconclusive result isn't cached at all.
     blocked_url = 'https://www.example.org/inconclusive'
