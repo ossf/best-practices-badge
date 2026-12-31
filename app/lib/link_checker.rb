@@ -433,9 +433,10 @@ class LinkChecker
 
   # Could a failure to connect be our network's fault instead of the site's?
   # It could if the site has only IPv6 addresses, since our network may not
-  # support IPv6 (Heroku's Cedar generation doesn't), or if DNS itself broke.
+  # support IPv6 (Heroku's Cedar generation doesn't), or if DNS itself broke
+  # or is too slow.
   def maybe_our_network?(hostname)
-    @resolver.call(hostname).none?(&:ipv4?)
+    Timeout.timeout(request_timeout_budget) { @resolver.call(hostname) }.none?(&:ipv4?)
   rescue StandardError
     true
   end

@@ -203,6 +203,16 @@ class LinkCheckerTest < ActiveSupport::TestCase
     Rails.cache.delete(key)
   end
 
+  test 'slow DNS cannot exceed the time limits' do
+    slow_dns = ->(_host) { sleep(5) }
+    [{ timeout: 0.1 }, { timeout: 3, max_total_duration: 0.1 }].each do |limits|
+      checker = LinkChecker.new(retries: 0, resolver: slow_dns, **limits)
+      start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      assert_equal :inconclusive, checker.url_status('https://www.example.org/slow-dns')
+      assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - start, :<, 2
+    end
+  end
+
   test 'a slow or missing page does not make its site dead' do
     Rails.cache.delete(LinkChecker.dead_site_cache_key(URI('https://www.example.org/')))
     checker = LinkChecker.new(retries: 0, timeout_result: :timeout, skip_dead_sites: true)
