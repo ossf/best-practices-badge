@@ -912,6 +912,16 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert_includes @response.body, 'We validate branch names in CI'
   end
 
+  # We have no future or obsolete metal criteria now. If we add one, this makes
+  # sure that we load it, because otherwise its forms would fail.
+  test 'each metal form loads all of its criteria' do
+    Project::LEVEL_IDS.each do |level|
+      fields = ProjectsController::PROJECT_FIELDS_FOR_SECTION[Project::LEVEL_NUMBER_TO_NAME[level]]
+      needed = Criteria[level].values.flat_map { |c| [c.status_symbol.to_s, c.justification_symbol.to_s] }
+      assert_empty needed - fields.delete('"').split(',')
+    end
+  end
+
   test 'should update entry_locale' do
     log_in_as(@project.user)
     patch "/en/projects/#{@project.id}",

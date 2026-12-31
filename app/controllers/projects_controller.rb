@@ -269,8 +269,9 @@ class ProjectsController < ApplicationController
         # Add badge percentage field for this criteria level
         fields << :"badge_percentage_#{level_number}"
 
-        # Add all criteria status and justification fields for this criteria level
-        Criteria.active(level_number).each do |criterion|
+        # Add all criteria status and justification fields for this criteria
+        # level, including future and obsolete ones, since its forms show them
+        Criteria[level_number].each_value do |criterion|
           fields << :"#{criterion.name}_status"
           fields << :"#{criterion.name}_justification"
         end
