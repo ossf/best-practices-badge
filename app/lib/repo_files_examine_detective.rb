@@ -154,7 +154,7 @@ class RepoFilesExamineDetective < Detective
     unmet_confidence = @top_level.nil? ? 1 : 5
     determine_results(
       :license_location_status,
-      /\A([A-Za-z0-9]+-)?(license|copying)(\.md|\.txt)?\Z/i,
+      /\A([A-Za-z0-9]+-)?(license|copying|copyright)(\.md|\.txt)?\Z/i,
       NONTRIVIAL_MIN_SIZE, 'license location', confidence: { unmet: unmet_confidence }
     )
 

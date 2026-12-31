@@ -44,6 +44,17 @@ class RepoFilesExamineDetectiveTest < ActiveSupport::TestCase
     end
   end
 
+  # Mock repo with a COPYRIGHT file at root.
+  class MockRepoFilesCopyrightFile
+    def get_info(_pattern, **)
+      [
+        {
+          name: 'COPYRIGHT', type: 'file', size: 11_340, html_url: './COPYRIGHT'
+        }.with_indifferent_access
+      ]
+    end
+  end
+
   # Mock repo with BOTH a LICENSE file AND a LICENSES/ directory (REUSE-style),
   # matching the layout that triggered issue #2818 (e.g. camelot-os/sentry-kernel).
   class MockRepoFilesLicenseBoth
@@ -110,6 +121,14 @@ class RepoFilesExamineDetectiveTest < ActiveSupport::TestCase
 
   test 'LICENSE file at repo root is detected as met' do
     file_mock = MockRepoFilesLicenseFile.new
+    results = RepoFilesExamineDetective.new.analyze(nil, repo_files: file_mock)
+
+    assert results.key?(:license_location_status)
+    assert_equal CriterionStatus::MET, results[:license_location_status][:value]
+  end
+
+  test 'COPYRIGHT file at repo root is detected as met' do
+    file_mock = MockRepoFilesCopyrightFile.new
     results = RepoFilesExamineDetective.new.analyze(nil, repo_files: file_mock)
 
     assert results.key?(:license_location_status)
