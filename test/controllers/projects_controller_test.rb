@@ -1472,6 +1472,31 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test 'editing a form pre-checks its saved links, but not proposed ones' do
+    saved = 'https://example.org/saved'
+    @project.update!(contribution_justification: saved)
+    forms = {}
+    get_edit =
+      lambda do |section, query = ''|
+        LinkPrechecker.stub(:enqueue, ->(form, texts) { forms[form] = texts.compact }) do
+          get "/en/projects/#{@project.id}/#{section}/edit#{query}"
+        end
+      end
+    get_edit.call('passing')
+    assert_empty forms # Not logged in
+
+    log_in_as(@project.user)
+    get_edit.call('permissions')
+    assert_empty forms
+    get_edit.call('passing', '?test_status=Met&test_justification=https://example.org/proposed')
+    assert_includes response.body, 'https://example.org/proposed'
+    assert_equal ["#{@project.id}/0"], forms.keys
+    assert_includes forms.values.first, saved
+    assert_not_includes forms.values.first.join, 'proposed'
+    get_edit.call('baseline-1')
+    assert_equal ["#{@project.id}/0", "#{@project.id}/baseline-1"], forms.keys
+  end
+
   test 'a failing post-save link check does not fail the save' do
     log_in_as(@project.user)
     new_name = @project.name + '_linkcheck-failed'

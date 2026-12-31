@@ -598,12 +598,13 @@ It works this way:
   with no retries. A shared cache remembers working URLs for 2 hours, which
   makes repeated saves cheap. It doesn't remember failures, so if an owner
   fixes a page and saves again, we notice.
-* If we can't connect to a site, we give its other links the same result
-  without trying them, for 5 minutes. Projects often have many links
-  to one dead site (e.g., an old website), which could use up the budget. We
-  spend at most 2 seconds connecting. A page that's missing, slow, or gives a
-  server error doesn't mean that its site is dead. The batch doesn't do this,
-  because it needs evidence about each link.
+* If we can't connect to a site (or it answers 429, "too many requests"), we
+  give its other links the same result without trying them, for 5 minutes.
+  Projects often have many links to one dead site (e.g., an old website),
+  which could use up the budget. We spend at most 2 seconds connecting. A
+  page that's missing, slow, or gives a server error doesn't mean that its
+  site is dead. The batch doesn't do this, because it needs evidence about
+  each link.
 * OK deletes the URL's entry, including a Final base-URL entry, so the
   indicator disappears as soon as the owner fixes the site or the field.
 * A timeout is shown separately, as "took too long to answer", because one
@@ -618,9 +619,35 @@ It works this way:
   cookie, which can't exceed 4 KB.
 
 The cost is up to 10 seconds added to a "Submit (and exit)" on a
-form with many URLs. If that's too slow in practice, an alternative is an
-asynchronous "check my links" request from the edit page after it loads, which keeps
-saves fast.
+form with many URLs. The pre-check makes that less likely.
+
+### The pre-check
+
+When we show an edit form, a background thread (`LinkPrechecker`) checks
+the links already saved in it. The check after a save then finds the working
+ones in the shared cache. That mainly helps "Submit (and exit)". It can't help
+with links typed since then, and it helps little with broken ones, because
+we don't remember failures. It allows a slow site 10 seconds, not 3, so it
+also prevents some "took too long to answer" warnings.
+
+Its purpose is to save time, so it must not slow down the site:
+
+* There's one thread per web process. It does one thing at a time, and pauses
+  between them. If 10 forms are waiting, we skip new ones.
+* The request only hands over text that it already loaded. The thread renders
+  the text to find its links, since rendering is most of the CPU time.
+* It doesn't use the database.
+* It checks a form at most once every 2 hours, for at most 60 seconds.
+* It never changes a project or tells anyone anything. It only fills the
+  cache, which only the check after a save uses.
+
+It uses only saved values, never those proposed in the edit form's
+query string. Otherwise, an attacker could get someone to follow a link that
+makes us fetch the attacker's URLs.
+
+The cache is in the web process's memory. With several web processes, a
+save may go to one that didn't do the pre-check, and then it's just slower.
+Each process also has its own limits, so the total work could be larger.
 
 ## Phase 2: GitHub links through the API
 
@@ -697,6 +724,7 @@ and documented in `docs/implementation.md`:
 | `BADGEAPP_LINK_CONFIRM_DAYS` | 6 | D: minimum days from first failure to confirmation |
 | `BADGEAPP_BROKEN_LINK_GRACE_DAYS` | 14 | existing: G, days from confirmation to Final |
 | `BADGEAPP_BROKEN_LINK_ONLY_IF_URL_REQUIRED` | false | if `true`, broken links change an answer only if its criterion requires a URL |
+| `BADGEAPP_LINK_PRECHECK` | true | if `false`, turn off the pre-check |
 | `BADGEAPP_LINK_STALE_DAYS` | 30 | S: drop a Suspect or Confirmed entry with no counted failure for this many days; also the re-check interval for Final base URLs |
 | `BADGEAPP_LINK_ABORT_MIN_URLS` | 20 | M: safeguard applies only with at least this many URLs |
 | `BADGEAPP_LINK_ABORT_PERCENT` | 50 | X: abort if more than this percent FAIL |

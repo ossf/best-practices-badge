@@ -669,6 +669,9 @@ class ProjectsController < ApplicationController
     # Only check static analysis notification for criteria sections (not permissions)
     # Permissions section doesn't load criteria fields
     unless @criteria_level == 'permissions'
+      # Do this first, while @project has only saved values: an attacker can
+      # propose values in a query string, and we mustn't fetch their URLs.
+      @project.precheck_links(criteria_level_to_internal(@criteria_level))
       init_automation_fields
 
       # Run first-edit automation if this level hasn't been edited yet
