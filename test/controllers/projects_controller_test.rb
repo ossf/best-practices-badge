@@ -912,13 +912,48 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert_includes @response.body, 'We validate branch names in CI'
   end
 
-  # We have no future or obsolete metal criteria now. If we add one, this makes
-  # sure that we load it, because otherwise its forms would fail.
-  test 'each metal form loads all of its criteria' do
-    Project::LEVEL_IDS.each do |level|
-      fields = ProjectsController::PROJECT_FIELDS_FOR_SECTION[Project::LEVEL_NUMBER_TO_NAME[level]]
-      needed = Criteria[level].values.flat_map { |c| [c.status_symbol.to_s, c.justification_symbol.to_s] }
-      assert_empty needed - fields.delete('"').split(',')
+  # We have so many columns that loading unneeded ones wastes time and memory.
+  # But reading one that we didn't load raises an exception. So try every kind
+  # of page, on an owner's second visit (the first edit loads everything).
+  test 'show and edit load only the criteria that the form shows' do
+    @project.update_columns(Sections::LEVEL_SAVED_FLAGS.values.index_with(true))
+    log_in_as(@project.user)
+    every_name = Criteria.all
+    Sections::ALL_CRITERIA_LEVEL_NAMES.each do |section|
+      shown = Criteria[Sections::INPUT_TO_INTERNAL[section]].keys
+      path = "/en/projects/#{@project.id}/#{section}"
+      proposal = "#{shown.last}_status=Met&#{shown.last}_justification=Proposed"
+      [path, "#{path}.md", "#{path}/edit", "#{path}/edit?#{proposal}"].each do |url|
+        get url
+        assert_response :success, url
+        loaded = every_name.select { |name| assigns(:project).has_attribute?("#{name}_justification") }
+        assert_equal (shown | [:static_analysis]).sort, loaded.sort, url
+      end
+    end
+  end
+
+  # Some criteria are in several levels (e.g., warnings_strict is in passing
+  # and silver). Their forms share one answer, so each must load and save it.
+  test 'an answer saved on one form appears on every form with that criterion' do
+    @project.update_columns(Sections::LEVEL_SAVED_FLAGS.values.index_with(true))
+    log_in_as(@project.user)
+    shared = Criteria.all.select { |name| Criteria.get_levels(name).size > 1 }
+    assert_includes shared, :warnings_strict
+    forms = shared.index_with { |name| Criteria.get_levels(name).map { |level| Sections::INPUT_TO_CANONICAL[level] } }
+    forms.values.flatten.uniq.each do |saved_on|
+      names = shared.select { |name| forms[name].include?(saved_on) }
+      answer = "Saved on #{saved_on}"
+      patch "/en/projects/#{@project.id}/#{saved_on}/edit", params: {
+        project: names.to_h { |name| ["#{name}_justification", answer] }
+                      .merge(names.to_h { |name| ["#{name}_status", 'Unmet'] })
+      }
+      assert_response :redirect
+      forms.values.flatten.uniq.product(['', '/edit']).each do |section, page|
+        get "/en/projects/#{@project.id}/#{section}#{page}"
+        names.select { |name| forms[name].include?(section) }.each do |name|
+          assert_select "##{name}[data-status=Unmet][data-justification=?]", answer
+        end
+      end
     end
   end
 
@@ -1477,6 +1512,9 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
       edit = { project: { test_justification: 'See https://example.org/newer' } }
       assert_equal %w[newer passing], save.call('passing', edit)
       assert_equal %w[newer passing silver], save.call('passing', edit)
+      # Automation changes an answer in the first save of this form
+      assert_empty save.call('baseline-1', edit)
+      assert_equal %w[newer passing silver], save.call('baseline-1', edit)
       assert_empty save.call('passing', edit.merge(continue: 'Save'))
       assert_empty save.call('permissions', project: { name: @project.reload.name })
     end

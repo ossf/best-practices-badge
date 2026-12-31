@@ -348,6 +348,10 @@ class ProjectLinkCheckingTest < ActiveSupport::TestCase
     assert_includes form, :homepage_url
     assert_includes form, :test_justification
     assert_not_includes form, :code_of_conduct_justification # Only silver
+    # A criterion in two levels is on both forms
+    %w[0 1].each do |level|
+      assert_includes ProjectLinkChecking::FORM_LINK_FIELDS[level], :warnings_strict_justification
+    end
   end
 
   test 'the batch: canary, due re-checks, rotation, summary' do
