@@ -121,6 +121,32 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
     assert_includes @response.body, 'Mark Watney'
   end
 
+  # Otherwise we'd publish the MD5 of an address that has no Gravatar.
+  test 'changing to an email address without a Gravatar stops using Gravatar' do
+    user = users(:test_user)
+    [404, 500].each do |code|
+      user.update_columns(use_gravatar: true)
+      email = "no-gravatar-#{code}@example.com"
+      stub_request(:head, /#{Digest::MD5.hexdigest(email)}/).to_return(status: code)
+      log_in_as(user)
+      patch "/en/users/#{user.id}", params: { user: { email: email } }
+      assert_response :redirect
+      user.reload
+      assert_equal email, user.email
+      assert_not user.use_gravatar
+    end
+  end
+
+  test 'changing only a name does not ask Gravatar' do
+    user = users(:test_user)
+    user.update_columns(use_gravatar: true)
+    log_in_as(user)
+    patch "/en/users/#{user.id}", params: { user: { name: 'New Name' } }
+    assert_equal 'New Name', user.reload.name
+    assert user.use_gravatar
+    assert_not_requested :head, /gravatar/
+  end
+
   test 'indicate admin is admin to admin' do
     log_in_as(@admin)
     get "/en/users/#{@admin.id}"

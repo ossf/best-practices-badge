@@ -70,7 +70,7 @@ class User < ApplicationRecord
 
   scope :updated_since, (
     lambda do |time|
-      where(User.arel_table[:created_at].gteq(time))
+      where(User.arel_table[:updated_at].gteq(time))
     end
   )
 
@@ -517,16 +517,41 @@ class User < ApplicationRecord
     end
   end
 
+  # Seconds to wait for Gravatar. Users may be waiting too, so keep it short.
+  GRAVATAR_TIMEOUT = 3
+
+  GRAVATAR_EXISTS_BY_CODE = { 200 => true, 404 => false }.freeze
+
   # Checks if a Gravatar exists for this user's email address.
   # Uses HTTP HEAD request with ?d=404 to force 404 if no Gravatar exists.
-  # @return [Boolean] true if Gravatar exists
+  # @return [Boolean, nil] true if Gravatar exists, or nil if we can't tell
+  #   (e.g., Gravatar is down or is limiting our requests)
   def gravatar_exists?
     # The ?d=404 forces "not found" error code if none is found.
     # We use "head" because we don't need the full data at this point.
-    response = HTTParty.head(lookup_gravatar_url + '?d=404')
-    # Assume we won't be redirected if something is found, so the
-    # only thing we care about is if we get 200 (success) or not.
-    response.code == 200
+    code = HTTParty.head(lookup_gravatar_url + '?d=404', timeout: GRAVATAR_TIMEOUT).code
+    Rails.logger.info { "Gravatar check got code #{code}" } unless GRAVATAR_EXISTS_BY_CODE.key?(code)
+    GRAVATAR_EXISTS_BY_CODE[code] # nil for any other code
+  rescue StandardError => e
+    # An external service can fail in many ways (e.g., a malformed reply), and
+    # none of them should stop users from saving. We expect some failures, so
+    # this is only "info".
+    Rails.logger.info { "Gravatar check failed: #{e.class}" }
+    nil
+  end
+
+  # Correct use_gravatar for local users, since they can add or remove a
+  # Gravatar without telling us. If we can't tell, we change nothing.
+  # @return [void]
+  def self.fix_use_gravatar
+    where(provider: 'local').find_each do |user|
+      exists = user.gravatar_exists?
+      next if exists.nil? || exists == user.use_gravatar
+
+      # This isn't a change by the user, so don't change updated_at.
+      # rubocop:disable-next Rails/SkipsModelValidations
+      user.update_column(:use_gravatar, exists)
+    end
   end
 
   # Creates and assigns the activation token and digest for email verification.

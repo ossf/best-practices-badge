@@ -16,8 +16,9 @@ class BuildDetective < Detective
   INPUTS = %i[repo_url repo_files].freeze # repo_url for future use
   OUTPUTS = %i[build_status build_common_tools_status].freeze
 
-  # This detective can override build tool detection with moderate confidence
-  OVERRIDABLE_OUTPUTS = %i[build_status build_common_tools_status].freeze
+  # We still propose OUTPUTS, but our confidence is always below
+  # Chief::CONFIDENCE_OVERRIDE, so we never override an existing answer.
+  OVERRIDABLE_OUTPUTS = [].freeze
 
   def files_named(name_pattern)
     @top_level.select do |fso|

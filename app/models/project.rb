@@ -45,6 +45,13 @@ class Project < ApplicationRecord
   # When did we switch to CDLA-Permissive-2.0?
   ENTRY_LICENSE_CDLA_PERMISSIVE_20_DATE = Time.iso8601('2024-08-23T12:00:00Z')
 
+  # Map each possible entry_license to its i18n field in "projects.show"
+  ENTRY_LICENSE_FIELDS = {
+    'CDLA-Permissive-2.0' => 'cdla_permissive_20_html',
+    'CC-BY-3.0+' => 'cc_by_3plus_html',
+    'CC-BY-3.0' => 'cc_by_3only_html'
+  }.freeze
+
   # Validation accepts ONLY integers - status values are stored as smallint (0-3).
   # Conversion between integers and strings happens at system boundaries:
   #
@@ -171,8 +178,8 @@ class Project < ApplicationRecord
     ALL_CRITERIA_JUSTIFICATION.map(&:to_s).freeze
 
   # Columns that record how *we* run the badging process, as opposed to
-  # anything about the project or its owner.  The published JSON is meant
-  # to describe the project; when we last emailed someone about it, how
+  # anything about the project or its owner.  The published JSON and CSV are
+  # meant to describe the project; when we last emailed someone about it, how
   # many delivery attempts we have made, and which edit form they have
   # opened are our business, not the reader's.
   #
@@ -647,35 +654,45 @@ class Project < ApplicationRecord
     ReportMailer.email_new_project_owner(self).deliver_now
   end
 
-  # Checks if we should show an explicit license for the data.
-  # Old entries did not set a license; we only show entry licenses
-  # if the updated_at field indicates there was agreement to it.
-  # @return [Boolean] true if entry license should be displayed
-  def show_entry_license?
-    updated_at >= ENTRY_LICENSE_EXPLICIT_DATE
-  end
-
-  # Checks if we should show CDLA-Permissive-2.0 license.
-  # @return [Boolean] true if CDLA-Permissive-2.0 license should be displayed
-  def show_cdla_permissive_20_license?
-    updated_at >= ENTRY_LICENSE_CDLA_PERMISSIVE_20_DATE
-  end
-
-  # Determines which field to display for the data license.
-  # Uses the project's last updated_at value to return the name of the
-  # field in i18n "projects.show" to display as the license.
-  # @return [String] i18n field name for the appropriate license
-  def data_license_field
-    if show_cdla_permissive_20_license?
-      'cdla_permissive_20_html'
-    elsif show_entry_license?
-      'cc_by_3plus_html'
+  # Determines the license of this entry's data. Submitters agree to the
+  # license in effect when they save, so it depends on updated_at.
+  # @param agreed_at [Time] when the submitter agreed to the license
+  # @return [String] SPDX license expression (a key of ENTRY_LICENSE_FIELDS)
+  def entry_license(agreed_at = updated_at)
+    if agreed_at >= ENTRY_LICENSE_CDLA_PERMISSIVE_20_DATE
+      'CDLA-Permissive-2.0'
+    elsif agreed_at >= ENTRY_LICENSE_EXPLICIT_DATE
+      'CC-BY-3.0+'
     else
       # This is older data and the user didn't indicate anything,
       # so the "terms of use" of CII apply, which said that unless
       # otherwise noted it's released under CC-BY-3.0 only.
-      'cc_by_3only_html'
+      'CC-BY-3.0'
     end
+  end
+
+  # Should saving the current changes also change updated_at? Almost always.
+  # Use this (as save's "touch") wherever someone can change the owner.
+  #
+  # The exception is when only the owner changed, and the entry was last
+  # updated under an older license. We use updated_at to determine the
+  # license that the submitter agreed to (see entry_license), and we don't
+  # ask anyone to agree to a license when changing the owner. So if we
+  # changed updated_at, we'd claim a newer license that nobody agreed to.
+  #
+  # Otherwise we do change updated_at when the owner changes, because that's
+  # a big change, and updated_at also affects reminders, the feed, and
+  # statistics. We never prevent an ownership change, and PaperTrail always
+  # records it.
+  # @return [Boolean] true if we should change updated_at
+  def update_time_should_change?
+    changed != ['user_id'] || entry_license == entry_license(Time.now.utc)
+  end
+
+  # Determines which field to display for the data license.
+  # @return [String] field name in i18n "projects.show"
+  def data_license_field
+    ENTRY_LICENSE_FIELDS[entry_license]
   end
 
   # Updates the badge percentage for a given level and relevant event datetime.
@@ -1659,13 +1676,14 @@ class Project < ApplicationRecord
   # without sending do not.  Stops as soon as the cap is hit.  What each
   # outcome does to the pending flag is in record_outcome.
   #
-  # Mail is delivered synchronously (deliver_now), as
+  # Mail is delivered synchronously (deliver_now!), as
   # ProjectsController.send_reminders already does at a larger volume, so
   # that the outcome of delivery is known here.  With deliver_later the
   # loop learned only that a job had been enqueued, which is why
   # last_loss_sent_at and last_warning_sent_at could not honestly claim to
   # record deliveries.  The cost is that SMTP latency now sits in the
-  # nightly task, bounded by +cap+.
+  # nightly task, bounded by +cap+.  Blocks must use "deliver_now!", with
+  # the "!": in production, "deliver_now" hides delivery failures.
   #
   # @param pending [ActiveRecord::Relation] projects with a pending flag
   # @param cap [Integer] most emails to send in this run
@@ -1827,7 +1845,7 @@ class Project < ApplicationRecord
     return :not_relevant if deadline && deadline < Time.zone.today
 
     ReportMailer.warn_owner_with_user(project, user, old_level,
-                                      badge_suffix).deliver_now
+                                      badge_suffix).deliver_now!
     :sent
   end
   private_class_method :send_warning_email

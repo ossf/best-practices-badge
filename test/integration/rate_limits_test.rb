@@ -27,13 +27,6 @@ class RateLimitsTest < ActionDispatch::IntegrationTest
     'session[]=x', 'session=x', 'session[email][]=x'
   ].freeze
 
-  # Counts live in Rails.cache, which outlives a single test. Clear them
-  # afterward too, else a later test in this process that turns the limits
-  # on (e.g., by setting Rails.env to production) may be refused.
-  def clear_rate_limit_counts = Rails.cache.delete_matched(/\Arate-limit:/)
-  setup { clear_rate_limit_counts }
-  teardown { clear_rate_limit_counts }
-
   # With the limits on (as in production), checks that requests 0 through
   # limit - 1 made by the block are allowed and request number limit is
   # refused with a 429.

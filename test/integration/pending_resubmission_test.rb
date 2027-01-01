@@ -335,11 +335,10 @@ class PendingResubmissionTest < ActionDispatch::IntegrationTest
     # this exercises that call site specifically; the tests above only
     # cover the ProjectsController one. Reuses the 'foo@bar.com' email
     # change and its matching VCR cassette from
-    # test/integration/users_edit_test.rb's "successful edit" test: any
-    # successful save by a local-provider user calls User#gravatar_exists?
-    # (an HTTP HEAD to Gravatar), whether or not this particular update
-    # actually changes the email, so the resubmit step needs a cassette
-    # recorded for whatever email ends up saved.
+    # test/integration/users_edit_test.rb's "successful edit" test:
+    # changing a local user's email calls User#gravatar_exists? (an HTTP
+    # HEAD to Gravatar), so the resubmit step needs a cassette recorded for
+    # that email.
     new_name = "#{@user.name}_resubmitted"
     # return_to: matches the hidden field users/edit.html.erb now carries
     # (this PATCHes directly rather than actually rendering and submitting

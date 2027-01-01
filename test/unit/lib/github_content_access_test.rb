@@ -49,6 +49,22 @@ class GithubContentAccessTest < ActiveSupport::TestCase
     assert_equal MockOctokitNormal::CONTENTS, result
   end
 
+  test 'get_info asks GitHub only once per filename' do
+    requested = []
+    client = Object.new
+    client.define_singleton_method(:contents) do |_fullname, path:|
+      requested << path
+      path == '/' ? MockOctokitNormal::CONTENTS : raise(Octokit::NotFound)
+    end
+    access = GithubContentAccess.new('owner/repo', proc { client })
+
+    2.times { assert_equal MockOctokitNormal::CONTENTS, access.get_info('/') }
+    # Each caller gets its own not_found_result, even if we remembered the 404
+    assert_equal [], access.get_info('missing')
+    assert_nil access.get_info('missing', not_found_result: nil)
+    assert_equal %w[/ missing], requested
+  end
+
   # Tests for get_content method
 
   test 'get_content returns nil when file not found' do

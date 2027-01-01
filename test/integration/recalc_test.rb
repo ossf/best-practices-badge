@@ -755,6 +755,29 @@ class RecalcTest < ActionDispatch::IntegrationTest
     assert_nil Project.find(project.id).last_warning_sent_at
   end
 
+  # Production hides delivery errors unless we use deliver_now!, and then
+  # we'd record a failed email as sent.
+  test 'failed notification emails stay pending in production' do
+    project = projects(:one)
+    project.update_columns(unreported_badge_warning: 1, unreported_badge_loss: 1)
+    failing = Object.new
+    failing.define_singleton_method(:settings) { {} }
+    failing.define_singleton_method(:deliver!) { |_mail| raise Net::ReadTimeout }
+    old_setting = ActionMailer::Base.raise_delivery_errors
+    ActionMailer::Base.raise_delivery_errors = false
+    Mail::TestMailer.stub(:new, failing) do
+      assert_equal 0, Project.send_warning_notifications
+      assert_equal 0, Project.send_loss_notifications
+    end
+    project.reload
+    assert_equal [1, 1], [project.unreported_badge_warning, project.warning_send_attempts]
+    assert_equal [1, 1], [project.unreported_badge_loss, project.loss_send_attempts]
+    assert_nil project.last_warning_sent_at
+    assert_nil project.last_loss_sent_at
+  ensure
+    ActionMailer::Base.raise_delivery_errors = old_setting
+  end
+
   test 'send_warning_notifications sets last_warning_sent_at' do
     project = projects(:one)
     project.update_column(:unreported_badge_warning, 1)

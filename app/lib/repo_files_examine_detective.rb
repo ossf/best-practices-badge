@@ -17,11 +17,8 @@ class RepoFilesExamineDetective < Detective
     osps_le_03_01_status osps_le_03_02_status
   ].freeze
 
-  # This detective can override file-presence criteria with high confidence
-  OVERRIDABLE_OUTPUTS = %i[
-    contribution_status license_location_status release_notes_status
-    osps_le_03_01_status
-  ].freeze
+  # We're only confident enough to override an answer when there's no license
+  OVERRIDABLE_OUTPUTS = %i[license_location_status osps_le_03_01_status].freeze
 
   # Minimum file sizes (in bytes) before they are considered useful.
   # Empty files, in particular, clearly do NOT have enough content.

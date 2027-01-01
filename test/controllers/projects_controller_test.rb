@@ -527,6 +527,50 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert body.key?('user_id')
   end
 
+  # The license depends on when the entry was last updated, and the HTML
+  # (which uses data_license_field) must agree with the JSON.
+  test 'project JSON reports the license in effect at the last update' do
+    {
+      '2017-02-20T11:59:59Z' => %w[CC-BY-3.0 cc_by_3only_html],
+      '2017-02-20T12:00:00Z' => %w[CC-BY-3.0+ cc_by_3plus_html],
+      '2024-08-23T11:59:59Z' => %w[CC-BY-3.0+ cc_by_3plus_html],
+      '2024-08-23T12:00:00Z' => %w[CDLA-Permissive-2.0 cdla_permissive_20_html]
+    }.each do |updated_at, (license, html_field)|
+      @project.update_columns(updated_at: updated_at)
+      get "/projects/#{@project.id}.json"
+      assert_equal license, response.parsed_body['project_entry_license'], updated_at
+      assert_equal html_field, @project.data_license_field, updated_at
+    end
+  end
+
+  test 'projects CSV withholds badging-process bookkeeping' do
+    get '/projects.csv'
+    assert_response :success
+    rows = CSV.parse(response.body, headers: true)
+    assert_equal Project.column_names - Project::BOOKKEEPING_FIELDS.to_a, rows.headers
+    row = rows.find { |r| r['id'] == @project.id.to_s }
+    assert_equal @project.name, row['name']
+    assert_equal @project.repo_url, row['repo_url']
+  end
+
+  test 'projects CSV shows statuses as words, matching the JSON' do
+    statuses = %w[
+      description_good_status interact_status contribution_status
+      osps_ac_01_01_status
+    ]
+    @project.update_columns(statuses.zip(0..3).to_h)
+    get '/projects.csv'
+    row = CSV.parse(response.body, headers: true).find { |r| r['id'] == @project.id.to_s }
+    assert_equal %w[? Unmet N/A Met], row.values_at(*statuses)
+
+    get "/projects/#{@project.id}.json"
+    json = response.parsed_body
+    Project::ALL_CRITERIA_STATUS_STRINGS.each do |field|
+      json_name = ProjectsHelper::BASELINE_FIELD_DISPLAY_NAME_MAP.fetch(field, field)
+      assert_equal json[json_name], row[field], field
+    end
+  end
+
   test 'should show project JSON data without locale' do
     get "/projects/#{@project.id}.json"
     assert_response :success
@@ -1275,6 +1319,41 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert_equal @project.user_id, @admin.id
   end
 
+  # The permissions form doesn't ask anyone to agree to a newer license.
+  test 'changing only the owner never changes the license' do
+    log_in_as(@user)
+    {
+      '2016-01-01T00:00:00Z' => ['CC-BY-3.0', false],
+      '2024-08-23T11:59:59Z' => ['CC-BY-3.0+', false],
+      '2024-08-23T12:00:00Z' => ['CDLA-Permissive-2.0', true]
+    }.each do |updated_at, (license, touched)|
+      # We tidy this homepage_url when saving; that isn't a change by the user.
+      @project.update_columns(
+        user_id: @user.id, updated_at: updated_at, homepage_url: 'https://www.example.com/'
+      )
+      assert_difference('@project.versions.count', 1) do
+        patch "/en/projects/#{@project.id}/permissions", params: {
+          project: { user_id: @admin.id, user_id_repeat: @admin.id }
+        }
+      end
+      @project.reload
+      assert_equal @admin.id, @project.user_id
+      assert_equal license, @project.entry_license
+      assert_equal touched, @project.updated_at != Time.iso8601(updated_at), updated_at
+    end
+  end
+
+  test 'changing the owner and an answer uses the current license' do
+    log_in_as(@user)
+    @project.update_columns(updated_at: '2016-01-01T00:00:00Z')
+    patch "/en/projects/#{@project.id}/passing", params: {
+      project: { user_id: @admin.id, user_id_repeat: @admin.id, name: 'New name' }
+    }
+    @project.reload
+    assert_equal [@admin.id, 'New name'], [@project.user_id, @project.name]
+    assert_equal 'CDLA-Permissive-2.0', @project.entry_license
+  end
+
   # Don't allow users other than admin or owner to change the owner.
   test 'Normal user cannot change ownership of a project they do not own' do
     test_user = users(:test_user_mark)
@@ -1466,6 +1545,18 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert_equal 'Project was successfully deleted.', flash['success']
     assert_redirected_to projects_path
     assert_equal num + 1, ActionMailer::Base.deliveries.size
+    follow_redirect!
+    assert_response :success
+    assert_select '.alert-success', text: /Project was successfully deleted\./
+  end
+
+  test 'the history of a destroyed project has all its values' do
+    @project.update_columns(contribution_justification: 'Keep this')
+    log_in_as(@project.user)
+    delete "/en/projects/#{@project.id}", params: { deletion_rationale: 'The front page is not purple enough.' }
+    version = PaperTrail::Version.where(item_type: 'Project', item_id: @project.id, event: 'destroy').sole
+    assert_equal 'Keep this', version.object['contribution_justification']
+    assert_empty Project.column_names - version.object.keys
   end
 
   test 'a failing link after a save shows a warning, and nothing else' do
@@ -3122,6 +3213,56 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert_equal CriterionStatus::UNKNOWN, @project.floss_license_osi_status
     assert_predicate @project.floss_license_justification, :blank?
     assert_predicate @project.license, :blank?
+  end
+
+  # These answers are right, but automation would force them to Unmet,
+  # because the (stubbed) repository has no license file.
+  FORCEABLE_ANSWERS = {
+    license_location_status: CriterionStatus::MET,
+    license_location_justification: 'See https://example.com/license',
+    osps_le_03_01_status: CriterionStatus::MET,
+    osps_le_03_01_justification: 'See https://example.com/license'
+  }.freeze
+
+  # Give @project FORCEABLE_ANSWERS and a GitHub repo with no files.
+  def use_repo_without_license_file
+    path = 'bestpracticestest/no-license-file'
+    json = { 'Content-Type' => 'application/json' }
+    stub_request(:get, /#{path}/).to_return(headers: json, body: '{}')
+    stub_request(:get, %r{\Ahttps://api\.github\.com/repos/#{path}/contents})
+      .to_return(headers: json, body: '[]')
+    url = "https://github.com/#{path}"
+    @project.update_columns(repo_url: url, homepage_url: url, **FORCEABLE_ANSWERS)
+  end
+
+  test 'saving the permissions form changes no answers' do
+    use_repo_without_license_file
+    log_in_as(@project.user)
+    answers = (Project::ALL_CRITERIA_STATUS - %i[achieve_passing_status achieve_silver_status]) +
+              Project::ALL_CRITERIA_JUSTIFICATION
+    before = @project.reload.slice(*answers)
+    assert_difference('AdditionalRight.count', 1) do
+      patch "/en/projects/#{@project.id}/permissions", params: {
+        project: { user_id_repeat: '' },
+        additional_rights_changes: "+#{users(:test_user_mark).id}"
+      }
+    end
+    assert_response :redirect
+    assert_equal before, @project.reload.slice(*answers)
+    assert_not_requested :get, %r{api\.github\.com/repos/bestpracticestest/no-license-file/contents}
+  end
+
+  test 'saving reports forced changes to answers that were not submitted' do
+    use_repo_without_license_file
+    log_in_as(@project.user)
+    patch "/en/projects/#{@project.id}/passing.json", params: { project: { name: 'New name' } }
+    assert_response :success
+    assert_equal CriterionStatus::UNMET, @project.reload.license_location_status
+    overridden = response.parsed_body.dig('automation', 'overridden') || []
+    change = overridden.find { |item| item['field'] == 'license_location_status' }
+    assert_not_nil change, 'we changed an answer without reporting it'
+    assert_equal CriterionStatus::MET, change['old_value']
+    assert_equal CriterionStatus::UNMET, change['new_value']
   end
 
   test 'run_save_automation: forced proposal IS applied on save-and-exit' do

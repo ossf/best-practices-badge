@@ -7,10 +7,6 @@ require 'test_helper'
 require 'minitest/mock'
 
 class CachedDnsResolverTest < ActiveSupport::TestCase
-  setup do
-    Rails.cache.clear
-  end
-
   test 'call returns IPAddr objects, using IPv6 only if there is no IPv4' do
     {
       %w[2001:db8::1 1.2.3.4 5.6.7.8] => %w[1.2.3.4 5.6.7.8],

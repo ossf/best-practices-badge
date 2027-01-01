@@ -1432,16 +1432,7 @@ end
 
 desc 'Fix Gravatar use_gravatar fields for local users'
 task fix_use_gravatar: :environment do
-  User.where(provider: 'local').find_each do |u|
-    actually_exists = u.gravatar_exists
-    if u.use_gravatar != actually_exists # Changed result - set and store
-      # Use "update_column" so that updated_at isn't changed, and also
-      # to do things more quickly.  There are no model validations that
-      # can be affected setting this boolean value, so let's skip them.
-      # rubocop: disable-next Rails/SkipsModelValidations
-      u.update_column(:use_gravatar, actually_exists)
-    end
-  end
+  User.fix_use_gravatar
 end
 
 require 'net/http'
@@ -1569,7 +1560,7 @@ task change_owner: :environment do
     puts('No change, nothing done')
   else
     project.user_id = new_owner_id
-    project.save!
+    project.save!(touch: project.update_time_should_change?)
     puts("Revert with: rake change_owner -- #{project.id} #{old_owner_id}")
   end
   # Rake tries to run the arguments which is annoying.

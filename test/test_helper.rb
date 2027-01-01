@@ -51,6 +51,8 @@ require File.expand_path('../config/environment', __dir__)
 require_relative 'test_postgres'
 TestPostgres.ensure_available
 require 'rails/test_help'
+# Many tests use "stub". Load it here so every test file also works by itself.
+require 'minitest/mock'
 
 # NOTE: Rails 8+ automatically raises ActiveModel::MissingAttributeError when
 # code tries to access attributes that weren't included in SELECT queries.
@@ -146,6 +148,26 @@ require 'uri'
 # PaperTrail doesn't cause a crash in the various tests, and that's worth
 # checking.
 
+# Fail any test where a detective could override an answer without listing that
+# field in OVERRIDABLE_OUTPUTS, since "Save and exit" could then skip it.
+# We ignore values that aren't answers (e.g., repo_files).
+module CheckOverridableOutputs
+  def analyze(*)
+    results = super
+    undeclared =
+      (results || {}).select do |field, data|
+        data[:confidence].to_f >= Chief::CONFIDENCE_OVERRIDE &&
+          Chief::ALLOWED_FIELDS.include?(field)
+      end.keys - self.class::OVERRIDABLE_OUTPUTS
+    return results if undeclared.empty?
+
+    # This isn't a StandardError, so the code we're testing won't rescue it.
+    raise Minitest::Assertion,
+          "#{self.class} must list #{undeclared.join(', ')} in OVERRIDABLE_OUTPUTS"
+  end
+end
+Chief::ALL_DETECTIVES.each { |detective| detective.prepend(CheckOverridableOutputs) }
+
 module ActiveSupport
   # rubocop: disable-next Metrics/ClassLength
   class TestCase
@@ -183,17 +205,19 @@ module ActiveSupport
 
     # Add more helper methods to be used by all tests here...
 
+    # Tests must work in any order, but what we cache outlives a test, and we
+    # don't roll it back with the test's transaction. So start each test with
+    # an empty cache. This must be a setup block, not in the setup method
+    # below: blocks run before that method, and base class blocks run first,
+    # so a test's own setup blocks can still cache things (e.g., fake DNS).
+    setup { Rails.cache.clear }
+
     # Reset locale to English before each test to prevent locale state leakage
     # between tests (e.g., when a test logs in as a user with French preference)
     def setup
       @original_locale = I18n.locale
       # rubocop:disable-next Rails/I18nLocaleAssignment
       I18n.locale = :en
-      # The projects-index count cache key is process-global and is NOT rolled
-      # back with the test transaction, so clear it before each test to keep a
-      # stale count from leaking between tests. (after_commit invalidation does
-      # not fire under transactional tests, so we cannot rely on it here.)
-      Rails.cache.delete(Project::INDEX_COUNT_CACHE_KEY)
     end
 
     def teardown

@@ -80,11 +80,13 @@ class ProjectsController < ApplicationController
   # NOTE: Rails 8+ automatically raises ActiveModel::MissingAttributeError when
   # code tries to access attributes that weren't included in SELECT queries.
   # Update needs all values: saving recalculates every level's percentage.
-  before_action :set_project_all_values, only: %i[update show_json]
+  # Destroy does too: PaperTrail saves only loaded values in the history, and
+  # that history is how we'd restore a project deleted by mistake.
+  before_action :set_project_all_values, only: %i[update show_json destroy]
   before_action :set_criteria_level, only: %i[show edit update]
   before_action :set_project_for_section, only: %i[show edit]
   before_action :set_project_for_limited_fields,
-                only: %i[delete_form destroy choose_edit choose_show]
+                only: %i[delete_form choose_edit choose_show]
   before_action :require_logged_in, only: :create
   # Runs BEFORE can_edit_else_redirect: that before_action's logged-out
   # PATCH branch reads project_params to diff against the current record
@@ -772,6 +774,7 @@ class ProjectsController < ApplicationController
       final_project_params.each do |key, user_value| # mass assign
         @project[key] = user_value
       end
+      touch = @project.update_time_should_change? # Ask before we change other fields
 
       # Capture what the user just set (BEFORE Chief runs)
       user_set_values = {}
@@ -786,7 +789,10 @@ class ProjectsController < ApplicationController
       #   - user changed the repo URL (full re-analysis of the new repo is needed;
       #     redirect to edit so they can review all new proposals)
       track_automated = params[:continue].present? || @project.repo_url_changed?
-      run_save_automation(changed_fields, user_set_values, track_automated: track_automated)
+      # A section with no criteria (permissions) has nothing to automate.
+      if fields_for_current_section
+        run_save_automation(changed_fields, user_set_values, track_automated: track_automated)
+      end
 
       @project.repo_url_updated_at = Time.now.utc if @project.repo_url_changed?
       update_repo_github_account_id
@@ -802,7 +808,7 @@ class ProjectsController < ApplicationController
         # The project model's "save" method updates the various
         # percentage values (via a `before_save`), so we can depend on them
         # after saving.
-        if @project.save
+        if @project.save(touch: touch)
           # Check links after the edits are safely persisted.
           check_saved_links
           successful_update(format, old_badge_level, @criteria_level)
@@ -848,8 +854,8 @@ class ProjectsController < ApplicationController
     respond_to do |format|
       @project.homepage_url ||= project_find_default_url
       format.html do
+        flash[:success] = t('projects.delete.done')
         redirect_to projects_path
-        flash.now[:success] = t('projects.delete.done')
       end
       format.json { head :no_content }
     end
@@ -1463,7 +1469,9 @@ class ProjectsController < ApplicationController
       else
         Project.cached_index_count(PROJECTS_COUNT_TTL)
       end
-    @pagy, @projects = pagy(:offset, @projects.includes(:user), count: count)
+    # Only the CSV shows nothing about the project's user
+    @projects = @projects.includes(:user) unless format == :csv
+    @pagy, @projects = pagy(:offset, @projects, count: count)
     # We want the *total* count, even when paging; pagy exposes it (reusing
     # the value we seeded above on the unfiltered path).
     @count = @pagy.count
@@ -2165,26 +2173,10 @@ class ProjectsController < ApplicationController
     @divergent_fields  = {}
   end
 
-  # Capture original field values for this level before automation
-  # @return [Hash] Field name => current value
+  # Capture this section's values before automation changes them
+  # @return [Hash{Symbol => Object}] Field name => current value
   def capture_original_values
-    original = {}
-    # Convert level to internal format for Criteria.active
-    internal_level = criteria_level_to_internal(@criteria_level)
-    Criteria.active(internal_level).each do |criterion|
-      # Capture both status and justification for criteria
-      status_field = :"#{criterion.name}_status"
-      justification_field = :"#{criterion.name}_justification"
-      original[status_field] = @project.public_send(status_field)
-      original[justification_field] = @project.public_send(justification_field) if @project.respond_to?(justification_field)
-    end
-
-    # Also capture non-criteria fields that can be automated
-    ALWAYS_AUTOMATABLE.each do |field_name|
-      original[field_name] = @project.public_send(field_name) if @project.respond_to?(field_name)
-    end
-
-    original
+    fields_for_current_section.index_with { |field| @project[field] }
   end
 
   # Parse a proposed status value from a URL parameter, returning nil for
@@ -2285,7 +2277,10 @@ class ProjectsController < ApplicationController
     # track_automated controls whether yellow and ≠ are recorded (suppressed on
     # save-and-exit since non-forced results haven't been reviewed by the user).
     init_automation_fields
-    classify_chief_proposals(current_section_changes, user_set_values,
+    # Compare with the whole section, not just user_set_values: automation can
+    # also change fields that weren't submitted (e.g., using our API), and we
+    # must report that.
+    classify_chief_proposals(current_section_changes, capture_original_values,
                              track_automated: track_automated)
 
     # On save-and-exit (track_automated: false), only apply FORCED proposals.
@@ -2312,16 +2307,13 @@ class ProjectsController < ApplicationController
     handle_chief_save_failure(e, changed_fields, user_set_values)
   end
 
-  # Filter a Hash to only include fields in the current section.
+  # Filter a Hash to only include fields in the current section. If the
+  # section has no list of fields, the result is empty: automation must never
+  # change fields that the user can't see.
   # @param collection [Hash] Items keyed by field symbol
   # @return [Hash] Filtered to fields valid for the current section
   def filter_to_current_section(collection)
-    valid_fields = fields_for_current_section
-
-    # If we don't have a valid field set, don't filter (safety fallback)
-    return collection if valid_fields.nil?
-
-    collection.slice(*valid_fields)
+    collection.slice(*fields_for_current_section)
   end
 
   # Handle Chief failures during save

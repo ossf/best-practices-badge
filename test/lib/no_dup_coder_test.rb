@@ -122,7 +122,5 @@ class NoDupCoderTest < ActiveSupport::TestCase
     result = Rails.cache.read('nodup_test_key')
     assert_equal 'test_value', result
     assert result.frozen?, 'cached string should be frozen'
-  ensure
-    Rails.cache.delete('nodup_test_key')
   end
 end

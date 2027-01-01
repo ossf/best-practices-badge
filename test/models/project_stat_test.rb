@@ -6,6 +6,7 @@
 
 require 'test_helper'
 
+# rubocop:disable-next Metrics/ClassLength
 class ProjectStatTest < ActiveSupport::TestCase
   setup do
     # Normalize time in order to test timestamps
@@ -28,6 +29,18 @@ class ProjectStatTest < ActiveSupport::TestCase
     assert_equal '2015-03-01 12:00:00 UTC', @project_stat.created_at.to_s
     assert_equal '2015-03-01 12:00:00 UTC', @project_stat.updated_at.to_s
     assert_equal 9, @project_stat.users
+  end
+
+  test 'users_updated_since_yesterday counts only existing users who changed' do
+    User.update_all(created_at: 10.days.ago, updated_at: 10.days.ago)
+    now = Time.zone.now
+    users(:test_user).update_columns(created_at: now, updated_at: now)
+    users(:test_user_melissa).update_columns(updated_at: now)
+    users(:test_user_mark).update_columns(updated_at: now)
+
+    stat = ProjectStat.create!
+    assert_equal 1, stat.users_created_since_yesterday
+    assert_equal 2, stat.users_updated_since_yesterday
   end
 
   test 'BADGE_LEVELS has expected minimum size and starting value' do

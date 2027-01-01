@@ -85,14 +85,20 @@ GET /projects/:id(.:format)
 ## Legal information
 
 We *want* people to use the data we supply, so please do so!
-The main requirement is that you provide attribution.
 
-More specifically: As noted on the website front page,
-all publicly-available non-code content managed by the badging application
-is released under at least the
-[Creative Commons Attribution License version 3.0 (CC-BY-3.0)](https://creativecommons.org/licenses/by/3.0/);
-newer non-code content is released under
-CC-BY version 3.0 or later (CC-BY-3.0+).
+The license of the publicly-available non-code content managed by the
+badging application depends on when it was last updated:
+
+* On or after 2024-08-23T12:00:00Z:
+  [Community Data License Agreement – Permissive, Version 2.0 (CDLA-Permissive-2.0)](https://cdla.dev/permissive-2-0/)
+* Otherwise, on or after 2017-02-20T12:00:00Z:
+  [Creative Commons Attribution License version 3.0](https://creativecommons.org/licenses/by/3.0/)
+  or later (CC-BY-3.0+)
+* Otherwise: CC-BY version 3.0 only (CC-BY-3.0)
+
+In a project's JSON data, `project_entry_license` is the SPDX license expression
+for that project's entry.
+
 If referencing collectively or not
 otherwise noted, please credit the OpenSSF Best Practices badge contributors.
 
@@ -425,11 +431,7 @@ As we note about privacy and legal issues,
 please see our <a href="https://www.linuxfoundation.org/privacy">privacy
 policy</a> and <a href="https://www.linuxfoundation.org/terms">terms of
 use</a>.
-All publicly-available non-code content is released under at least the
-<a href="https://creativecommons.org/licenses/by/3.0/">Creative Commons
-Attribution License version 3.0 (CC-BY-3.0)</a>;
-newer non-code content is released under
-CC-BY version 3.0 or later (CC-BY-3.0+).
+See [legal information](#legal-information) for the data's licenses.
 If referencing collectively or
 not otherwise noted, please credit the
 "OpenSSF Best Practices badge contributors" and note the license.
