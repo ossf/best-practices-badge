@@ -6,6 +6,7 @@
 
 require 'application_system_test_case'
 
+# rubocop:disable-next Metrics/ClassLength
 class JavascriptTest < ApplicationSystemTestCase
   CHECK = /result_symbol_check/
   QUESTION = /result_symbol_question/
@@ -48,6 +49,23 @@ class JavascriptTest < ApplicationSystemTestCase
     refute_selector(:css, '#contribution_requirements')
     refute_selector(:css, '#report_tracker')
     refute_selector(:css, '#warnings_strict')
+  end
+
+  test 'An anchor opens its panel, but returning to the window does not scroll' do
+    visit project_section_path(@project, 'passing', locale: :en, anchor: 'build')
+    wait_for_page_load
+    header_height = evaluate_script("$('.navbar-fixed-top').outerHeight()")
+    # Capybara retries this until the page has scrolled there.
+    assert_selector(:css, '#build') do |target|
+      target.evaluate_script('this.getBoundingClientRect().top').between?(header_height - 2, header_height + 20)
+    end
+
+    execute_script('window.scrollTo(0, 0)')
+    execute_script("window.dispatchEvent(new Event('focus'))")
+    # A scroll would come after a 10 ms timer and an animation frame.
+    scrolled_to =
+      evaluate_async_script('var done = arguments[0]; setTimeout(function() { done(window.scrollY); }, 300);')
+    assert_equal 0, scrolled_to
   end
 
   test 'Warnings update live while editing' do

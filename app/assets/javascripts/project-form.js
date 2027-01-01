@@ -802,18 +802,6 @@ function setupProjectForm() {
       showHash();
     }
   });
-
-  // Handle when user presses enter in URL bar with existing hash
-  $(window).on('focus', function(e) {
-    if (window.location.hash) {
-      // Small delay to let browser's default anchor behavior complete
-      setTimeout(function() {
-        if (!globalIgnoreHashChange) {
-          showHash();
-        }
-      }, 10);
-    }
-  });
 }
 
 // Setup display as soon as page is ready
