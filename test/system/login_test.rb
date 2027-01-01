@@ -122,7 +122,7 @@ class LoginTest < ApplicationSystemTestCase
     end
     assert_selector '.can-collapse.collapsed' # Startup closed the other panels
     assert_no_selector '.panel:has(.link-problem) .can-collapse.collapsed'
-    assert_selector '#repo_public .link-problem', text: 'https://example.org/broken'
+    assert_selector '#repo_public .link-problem', text: 'just now: #1.'
     border = find_by_id(field).style('border-top-width', 'border-top-color')
     assert_equal({ 'border-top-width' => '2px', 'border-top-color' => 'rgb(169, 68, 66)' },
                  border.transform_values { |v| v.sub(/\Argba\((.*), 1\)\z/, 'rgb(\\1)') })

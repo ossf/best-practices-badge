@@ -617,10 +617,8 @@ en:
         below if you don't know how to do that).
       lost_badge: Project has lost a badge.
       link_problems:
-        fail: "We couldn't reach %{total} of your links just now;
-          please check them: %{urls}"
-        timeout: "%{total} of your links took too long to answer just now,
-          so we couldn't tell if they work; please check them: %{urls}"
+        fail: "Links we couldn't reach just now: %{links}."
+        timeout: "Links that took too long to answer just now: %{links}."
       new_owner: Owner id (a positive integer), change to change ownership
       new_owner_repeat: Repeated new owner id (to confirm an ownership change)
       current_owner: "Current owner ID:"

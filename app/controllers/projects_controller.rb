@@ -919,18 +919,17 @@ class ProjectsController < ApplicationController
   # set this to a lower number.
   MAX_GITHUB_REPOS_FROM_USER = 50
 
-  # Limits on the broken links named in a warning; see broken_links_warning.
-  BROKEN_LINKS_SHOWN = 3
-  BROKEN_LINK_MAX_BYTES = 400
-  BROKEN_LINKS_MAX_JSON_BYTES = 1350
-
   # Query parameters that tell the page we redirect to after a save which
-  # links had each kind of problem; see link_problem_params.
+  # links had each kind of problem. The format is easy to parse: "~" separates
+  # fields, ":" ends a field's name, and "," separates its links' numbers,
+  # e.g., links_failed=contribution_justification:1,4~homepage_url:1
   LINK_PROBLEM_PARAMS = { fail: :links_failed, timeout: :links_slow }.freeze
-  # Most links to list in each, so that the URL can't get too long
-  LINK_PROBLEMS_IN_URL = 50
-  # Where a link is: a field and the link's number in it, starting at 1
-  LINK_PLACE = /([a-z\d_]+)\.([1-9]\d{0,3})/
+  # Most characters in each, because servers limit a URL's length. If there
+  # are more problems, it ends with "~more".
+  LINK_PROBLEMS_MAX_LENGTH = 3000
+  MORE_LINK_PROBLEMS = '~more'
+  LINK_NUMBER = /\A[1-9]\d{0,3}\z/
+  LINK_PROBLEM_FIELDS = Project::LINK_FIELDS.index_by(&:name).freeze
 
   # Database fields for HTML index display (performance optimization)
   HTML_INDEX_FIELDS = 'projects.id, projects.name, description, entry_locale, ' \
@@ -1718,7 +1717,17 @@ class ProjectsController < ApplicationController
   # redirect (clean save-and-exit). This mirrors the branch logic in
   # perform_html_redirect_after_save.
   def update_flash
-    @chief_failed || @overridden_fields&.any? || params[:continue] ? flash.now : flash
+    showing_form? ? flash.now : flash
+  end
+
+  # @return [Boolean] true if we'll show the form again after this save
+  def showing_form?
+    @chief_failed || @overridden_fields&.any? || params[:continue].present?
+  end
+
+  # Add this to any warning that the same response already shows.
+  def add_warning_now(text)
+    flash.now[:warning] = [text, flash[:warning]].compact.join("\n")
   end
 
   # Determines the current working level based on criteria level or badge level.
@@ -2226,12 +2235,12 @@ class ProjectsController < ApplicationController
     fields = @project.link_fields_to_check(
       criteria_level_to_internal(@criteria_level), continue: params[:continue].present?
     )
-    problems = @project.check_links_after_save!(fields)
-    return if problems.empty?
+    @link_problems = @project.check_links_after_save!(fields)
+    return if @link_problems.empty?
 
-    @link_problems = problems # If we show the form again, mark these fields
-    update_flash[:warning] =
-      problems.map { |kind, links| broken_links_warning(kind, links, problems.size) }.join(' ')
+    # If we redirect, this is stored in the session cookie, which can't exceed
+    # 4 KB. So store no list; load_link_problems adds it.
+    update_flash[:warning] = link_problems_warning(list: showing_form?)
   rescue StandardError => e
     Rails.logger.error("Post-save link check failed: #{e.class} #{e.message}")
     # The check mutates in-memory attributes; drop anything it did not
@@ -2239,67 +2248,64 @@ class ProjectsController < ApplicationController
     @project.reload
   end
 
-  # Query parameters so that the page we redirect to can highlight the
-  # fields whose links had problems. They say where each link is, as a field
-  # and the link's number in it (e.g., "contribution_justification.1").
-  # They omit the link itself, so that a malicious URL can't use them to add
-  # text to our page.
-  # @return [Hash{Symbol=>String}] empty if this form's links had no problems
-  def link_problem_params
-    return {} if @link_problems.blank?
-
-    fields = Project::FORM_LINK_FIELDS[criteria_level_to_internal(@criteria_level)]
-    places =
-      @link_problems.transform_values do |links|
-        links.flat_map { |link| link.slice(*fields).map { |field, url| link_place(field, url) } }
-             .first(LINK_PROBLEMS_IN_URL).join('~').presence
+  # The warning to show at the top of the page after a save.
+  # @param list [Boolean] name every link that had a problem?
+  # @return [String]
+  def link_problems_warning(list: true)
+    warnings =
+      @link_problems.map do |kind, fields|
+        links = fields.map { |field, numbers| "#{field_ids([field])} #{link_numbers(numbers)}".strip } if list
+        link_problem_text(kind, links&.join('; ') || '…')
       end
-    places.compact.transform_keys(LINK_PROBLEM_PARAMS)
+    warnings.join(' ')
   end
 
-  # @return [String] e.g., "contribution_justification.1"
-  def link_place(field, url)
-    "#{field}.#{@project.urls_in_field(field).values.index(url) + 1}"
+  # The path to redirect to after a save, including LINK_PROBLEM_PARAMS. We
+  # write the query ourselves because Rails would encode ":" and ",", which is
+  # unnecessary and hard to read. Nothing in it needs encoding.
+  # @param path [String] a path without a query
+  # @return [String]
+  def add_link_problems(path)
+    return path if @link_problems.blank?
+
+    query = @link_problems.map { |kind, fields| "#{LINK_PROBLEM_PARAMS[kind]}=#{format_link_problems(fields)}" }
+    "#{path}?#{query.join('&')}"
   end
 
-  # Undo link_problem_params. We ignore the parameters unless there's a
-  # warning to go with them, so reloading or sharing the URL doesn't show old
+  # @param fields [Hash{Symbol=>Array<Integer>}]
+  # @return [String] e.g., "contribution_justification:1,4~homepage_url:1"
+  def format_link_problems(fields)
+    text = fields.map { |field, numbers| "#{field}:#{numbers.join(',')}" }.join('~')
+    return text if text.size <= LINK_PROBLEMS_MAX_LENGTH
+
+    "#{text[0...text.rindex(/[~,]/, LINK_PROBLEMS_MAX_LENGTH)]}#{MORE_LINK_PROBLEMS}"
+  end
+
+  # Undo format_link_problems. This may be malicious, so omit anything we
+  # don't recognize.
+  # @param text [String]
+  # @return [Hash{Symbol=>Array<String>}]
+  def parse_link_problems(text)
+    fields =
+      text.split('~').to_h do |place|
+        name, numbers = place.split(':', 2)
+        [LINK_PROBLEM_FIELDS[name], numbers.to_s.split(',').grep(LINK_NUMBER)]
+      end
+    fields = fields.except(nil).compact_blank
+    fields[:…] = [] if fields.any? && text.end_with?(MORE_LINK_PROBLEMS) # Shown as is
+    fields
+  end
+
+  # Show the problems in LINK_PROBLEM_PARAMS. We ignore them unless there's
+  # a warning from the save, so reloading or sharing the URL doesn't show old
   # results, and nothing here ends up in the CDN.
   # @return [void]
   def load_link_problems
-    given = LINK_PROBLEM_PARAMS.transform_values { |name| params[name] }.compact
-    return if given.empty? || flash[:warning].blank?
+    return if flash[:warning].blank?
 
-    @link_problems = given.transform_values { |places| links_at(places.to_s) }
-  end
-
-  # @param places [String] from link_problem_params, but may be malicious
-  # @return [Array<Hash>] {field => URL} for each place that's on this form
-  def links_at(places)
-    fields = Project::FORM_LINK_FIELDS.fetch(criteria_level_to_internal(@criteria_level), []).index_by(&:name)
-    places.scan(LINK_PLACE).first(LINK_PROBLEMS_IN_URL).uniq.filter_map do |name, number|
-      field = fields[name]
-      url = @project.urls_in_field(field).values[number.to_i - 1] if field
-      { field => url } if url
-    end
-  end
-
-  # Name only the first few links, shortened, and where each is. The flash
-  # is stored in the session cookie, and a cookie over 4 KB makes the request
-  # fail. Each byte of JSON takes about 1.9 bytes of cookie, and JSON escapes
-  # some characters (e.g., "&" takes 6 bytes), so limit the total size as
-  # JSON too. That leaves about 900 bytes of the cookie for everything else.
-  # @param kind [Symbol] :fail or :timeout
-  # @param links [Array<Hash>] from Project#check_links_after_save!
-  # @param warnings [Integer] how many of these warnings share the space
-  # @return [String] the warning to show
-  def broken_links_warning(kind, links, warnings)
-    urls =
-      links.first(BROKEN_LINKS_SHOWN).map(&:first)
-           .map { |field, url| "#{url.truncate_bytes(BROKEN_LINK_MAX_BYTES)} (#{field_ids([field])})" }
-    urls.pop while urls.to_json.bytesize > BROKEN_LINKS_MAX_JSON_BYTES / warnings
-    urls << '…' if links.size > urls.size
-    t(kind, scope: 'projects.edit.link_problems', total: links.size, urls: urls.join(', '))
+    @link_problems =
+      LINK_PROBLEM_PARAMS.transform_values { |name| parse_link_problems(params[name].to_s) }.compact_blank
+    flash.now[:warning] = link_problems_warning if @link_problems.any?
   end
 
   # Run Chief automation during save with override detection
@@ -2445,16 +2451,19 @@ class ProjectsController < ApplicationController
   # rubocop:disable-next Metrics/PerceivedComplexity, Metrics/CyclomaticComplexity
   def perform_html_redirect_after_save(section)
     if @chief_failed
-      flash.now[:warning] = t(
-        'projects.edit.automation.analysis_failed',
-        count: @chief_failed_fields&.size || 0,
-        fields: @chief_failed_fields&.join(', ') || ''
+      add_warning_now(
+        t(
+          'projects.edit.automation.analysis_failed',
+          count: @chief_failed_fields&.size || 0,
+          fields: @chief_failed_fields&.join(', ') || ''
+        )
       )
       render :edit
     elsif @overridden_fields&.any?
-      flash.now[:warning] =
+      add_warning_now(
         t('projects.edit.automation.chief_overrode', count: @overridden_fields.size) +
         "\n" + format_override_details
+      )
       Rails.logger.info( # integer IDs and field names only — no PII
         "Chief override: project=#{@project.id} user=#{current_user&.id} " \
         "fields=#{@overridden_fields.keys.join(',')}"
@@ -2465,7 +2474,7 @@ class ProjectsController < ApplicationController
       render :edit
     else
       # Clean save-and-exit: the only remaining redirect.
-      redirect_to project_section_path(@project, section, locale: params[:locale], **link_problem_params),
+      redirect_to add_link_problems(project_section_path(@project, section, locale: params[:locale])),
                   success: t('projects.edit.successfully_updated')
     end
   end

@@ -49,16 +49,28 @@ module ProjectsHelper
 
   # A note to put just before a field's input or text, if the check after a
   # save found problems with its links. CSS also highlights what follows it.
-  # Unlike the flash, this isn't stored in a cookie, so it lists every URL.
   # @param field [Symbol] member of ProjectLinkChecking::LINK_FIELDS
   # @return [ActiveSupport::SafeBuffer, nil] the note's HTML, nil if none
   def link_problem_note(field)
     notes =
-      (@link_problems || {}).filter_map do |kind, links|
-        urls = links.filter_map { |locations| locations[field] }
-        t(kind, scope: 'projects.edit.link_problems', total: urls.size, urls: urls.join(', ')) if urls.any?
+      (@link_problems || {}).filter_map do |kind, fields|
+        link_problem_text(kind, link_numbers(fields[field])) if fields.key?(field)
       end
     tag.p("#{LinkChecker::BROKEN_LINK_EMOJI} #{notes.join(' ')}", class: 'link-problem') if notes.any?
+  end
+
+  # @param kind [Symbol] :fail or :timeout
+  # @param links [String] which links. This text works for any number of them,
+  #   because languages' rules for plurals and ordinals differ.
+  # @return [String]
+  def link_problem_text(kind, links)
+    t(kind, scope: 'projects.edit.link_problems', links: links)
+  end
+
+  # @param numbers [Array<Integer, String>] of links in a field
+  # @return [String] e.g., "#1, #4"
+  def link_numbers(numbers)
+    numbers.map { |number| "##{number}" }.join(', ')
   end
 
   # Invoke markdown processor, which is in its own module.

@@ -109,11 +109,10 @@ module ProjectLinkChecking
     end
   end
 
-  # Every URL in these fields and all of those fields it's in.
-  # @param fields [Array<Symbol>] members of LINK_FIELDS
+  # Every URL in LINK_FIELDS and all of those fields it's in.
   # @return [Hash{String=>Hash}] normalized URL => {field => URL as written}
-  def link_locations(fields = LINK_FIELDS)
-    fields.each_with_object({}) do |field, locations|
+  def link_locations
+    LINK_FIELDS.each_with_object({}) do |field, locations|
       urls_in_field(field).each { |url, written| (locations[url] ||= {})[field] = written }
     end
   end
@@ -208,18 +207,27 @@ module ProjectLinkChecking
   # @param fields [Array<Symbol>] check these fields' URLs, in this order;
   #   see link_fields_to_check
   # @param checker [LinkChecker, nil] injectable for testing
-  # @return [Hash{Symbol=>Array<Hash>}] :fail and :timeout (if any), each
-  #   listing, for each such URL, {field => URL as written there}
+  # @return [Hash{Symbol=>Hash}] :fail and :timeout (if any), each with
+  #   {field => numbers of its links with that problem}. A field's first link
+  #   is 1, and we number a repeated link only once.
   def check_links_after_save!(fields, checker: nil)
-    locations = link_locations(fields)
+    urls_in = fields.index_with { |field| urls_in_field(field).keys }
+    urls = [].union(*urls_in.values)
     checker ||= LinkChecker.new(
       retries: 0, timeout: LINK_CHECK_SAVE_TIMEOUT,
       max_total_duration: LINK_CHECK_SAVE_MAX_DURATION, timeout_result: :timeout,
-      skip_dead_sites: true, cache: LinkChecker.shared_status_cache(locations.keys)
+      skip_dead_sites: true, cache: LinkChecker.shared_status_cache(urls)
     )
-    results = locations.keys.group_by { |url| checker.url_status(url) }
+    results = urls.group_by { |url| checker.url_status(url) }
     apply_link_results(results.fetch(:ok, []).index_with(:ok)) if pending_findings.present?
-    results.slice(:fail, :timeout).transform_values { |urls| locations.values_at(*urls) }
+    results.slice(:fail, :timeout).transform_values { |bad| link_numbers_by_field(urls_in, bad) }
+  end
+
+  # @param urls_in [Hash{Symbol=>Array<String>}] field => its URLs, in order
+  # @param bad [Array<String>] the URLs to find
+  # @return [Hash{Symbol=>Array<Integer>}] field => those URLs' numbers in it
+  def link_numbers_by_field(urls_in, bad)
+    urls_in.transform_values { |urls| (urls & bad).map { |url| urls.index(url) + 1 } }.compact_blank
   end
 
   # Edit justifications, usually to replace broken links, or homepage_url (if

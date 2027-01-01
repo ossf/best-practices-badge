@@ -614,20 +614,24 @@ It works this way:
 * FAIL is shown to the owner but never creates, advances, confirms, or
   finalizes an entry, because one 3-second attempt is weak evidence.
 * It never writes markers or queues email.
-* The controller shows a flash message (new locale key) saying how many
-  URLs failed and listing the first few, each with the first criterion or
-  field it's in (changed fields first), so the owner can fix a typo or a
-  moved page. It's limited because the flash is stored in the session
-  cookie, which can't exceed 4 KB.
-* If we show the form again (e.g., after "Save (and continue)"), we also
-  highlight each field with such a URL, name all of its failed URLs there,
-  and open its panel. That's in the same response, so it needs no cookie.
-* "Submit (and exit)" redirects to the page that shows the form's answers.
-  We highlight the fields there too, by putting in the URL each failed
-  link's field and its number in that field (e.g.,
-  `?links_failed=contribution_justification.1`). We don't use the in-memory
-  cache for this, because another dyno might answer the next request. We
-  ignore those parameters if there's no flash message.
+* The page after the save lists every link that failed at the top, as a field
+  and the link's number in it (e.g., "contribution #1, #4"), changed fields
+  first. We number a field's links from 1, and a repeated link only once.
+  The text has no counts or ordinals, so that it's easy to translate.
+* That page also highlights each such field, lists its links' numbers there,
+  and opens its panel.
+* "Save (and continue)" shows the form again in the same response, so it
+  already knows the problems. "Submit (and exit)" redirects, so we put them
+  in the URL, e.g.,
+  `?links_failed=contribution_justification:1,4~homepage_url:1&links_slow=test_justification:2`.
+  In each, `~` separates fields, `:` ends a field's name, and `,` separates
+  numbers. A list that's too long ends with `~more`.
+* We don't use the in-memory cache for this, because another dyno might
+  answer the next request, nor the flash, because it's stored in the session
+  cookie, which can't exceed 4 KB. We ignore the URL's list unless there's
+  a flash message from the save, so reloading or sharing it doesn't show old
+  results. It contains no links, so nobody can use it to add a link or text
+  to our page.
 
 The cost is up to 10 seconds added to a "Submit (and exit)" on a
 form with many URLs. The pre-check makes that less likely.

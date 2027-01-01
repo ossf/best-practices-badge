@@ -1570,8 +1570,8 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
         project: { contribution_justification: "See #{broken_url}" }
       }
     end
-    assert_redirected_to project_section_path(@project, 'passing', links_failed: 'contribution_justification.1')
-    assert_includes flash[:warning], broken_url
+    assert_redirected_to "/en/projects/#{@project.id}/passing?links_failed=contribution_justification:1"
+    assert_equal "Links we couldn't reach just now: ….", flash[:warning]
     @project.reload
     assert_equal "See #{broken_url}", @project.contribution_justification
     assert_nil @project.pending_findings
@@ -1598,7 +1598,9 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert_select '.link-problem + .form-group #project_homepage_url.form-control'
     assert_select '#contribution .link-problem + .form-group textarea.form-control'
     assert_select '#contribution .link-problem',
-                  /couldn't reach 1 of your links.*broken 1 of your links took too long.*slow/
+                  /couldn't reach just now: #1\. Links that took too long to answer just now: #2\./
+    assert_select '.alert-warning', "Links we couldn't reach just now: homepage_url #1; contribution #1. " \
+                                    'Links that took too long to answer just now: contribution #2.'
     # Later views have nothing to mark
     get "/en/projects/#{@project.id}/passing/edit"
     assert_select '.link-problem', 0
@@ -1607,7 +1609,7 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
   test 'Submit (and exit) marks every field with a link that failed, once' do
     broken = 'https://example.org/broken'
     slow = 'https://example.org/slow'
-    # This one is on another form, so this page can't mark it
+    # This one is on another form, so this page can only list it
     @project.update!(code_of_conduct_justification: 'https://example.org/silver')
     results = Hash.new(:ok).merge(broken => :fail, slow => :timeout, 'https://example.org/silver' => :fail)
     checker = Object.new
@@ -1621,16 +1623,18 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
       end
     save.call
     shown = save.call # Nothing changed, so this checks the whole project
-    assert shown.end_with?('?links_failed=contribution_justification.1~repo_public_justification.2' \
-                           '&links_slow=repo_public_justification.1'), shown
+    assert shown.end_with?('?links_failed=contribution_justification:1~repo_public_justification:2' \
+                           '~code_of_conduct_justification:1&links_slow=repo_public_justification:1'), shown
     # Don't use the cache to pass this on: another dyno might answer
     Rails.cache.clear
     get shown
     assert_response :success
     assert_select '.link-problem', 2
     assert_select '#contribution .link-problem + .justification-markdown'
-    assert_select '#contribution .link-problem', /reach 1 of your links.*broken/
-    assert_select '#repo_public .link-problem', /reach 1 .*broken 1 of your links took too long.*slow/
+    assert_select '#contribution .link-problem', /reach just now: #1\.\z/
+    assert_select '#repo_public .link-problem', /reach just now: #2\. .*too long to answer just now: #1\.\z/
+    assert_select '.alert-warning', "Links we couldn't reach just now: contribution #1; repo_public #2; code_of_conduct #1. " \
+                                    'Links that took too long to answer just now: repo_public #1.'
 
     # Reloading or sharing the URL doesn't repeat old results
     get shown
@@ -1638,9 +1642,10 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
 
     # Ignore nonsense
     save.call
-    get shown.sub(/\?.*/, '?links_failed=contribution_justification.9~x.1~user_id.1~repo_public_justification.0&links_slow[a]=b')
+    get shown.sub(/\?.*/, '?links_failed=test_justification:0,x,99999~user_id:1~x:1~~:~homepage_url~more&links_slow[a]=b')
     assert_response :success
     assert_select '.link-problem', 0
+    assert_select '.alert-warning', "Links we couldn't reach just now: …. Links that took too long to answer just now: …."
   end
 
   test 'which links a save checks depends on the button and the form' do
@@ -1717,42 +1722,29 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert_equal new_name, @project.name
   end
 
-  # Save with 20 links that don't work, and return the warning shown.
-  # @param query [String] the end of every link
-  # @param results [Array<Symbol>] the links' results, repeated as needed
-  def broken_links_warning_for(query, results = [:fail])
+  test 'many broken links do not overflow the session cookie or the URL' do
     log_in_as(@project.user)
-    links = Array.new(20) { |i| "https://www.example.org/#{i}?#{query}" }
-    remaining = results.cycle
+    links = Array.new(480) { |i| "https://a.b/#{i}" }
     checker = Object.new
-    checker.define_singleton_method(:url_status) { |_url| remaining.next }
-    LinkChecker.stub(:new, ->(*) { checker }) do
-      patch "/en/projects/#{@project.id}",
-            params: { project: { contribution_justification: links.join(' ') } }
-    end
+    checker.define_singleton_method(:url_status) { |_url| :fail }
+    save =
+      lambda do |params|
+        LinkChecker.stub(:new, ->(*) { checker }) do
+          patch "/en/projects/#{@project.id}/passing/edit",
+                params: params.merge(project: { contribution_justification: links.join(' '), test_justification: links.join(' ') })
+        end
+      end
+    save.call({})
     assert_response :redirect
-    flash[:warning]
-  end
+    assert_operator response.location.size, :<, 3200
+    assert response.location.end_with?('~more')
+    follow_redirect!
+    assert_select '.alert-warning', /: contribution #1, #2, .*, #480; test #1, .*, #\d+; …\.\z/
 
-  # The flash is in the session cookie, so an unlimited list of links
-  # overflows it and the user gets an error page.
-  test 'many long broken links do not overflow the session cookie' do
-    warning = broken_links_warning_for('a' * 370)
-    assert_match(/\AWe couldn't reach \d{2} of your links/, warning)
-    assert_equal ProjectsController::BROKEN_LINKS_SHOWN, warning.scan(' (contribution)').size
-    assert warning.end_with?(', …')
-  end
-
-  test 'links that time out get their own warning, sharing the cookie space' do
-    warning = broken_links_warning_for('a' * 370, %i[fail timeout])
-    assert_match(/\AWe couldn't reach \d+ of your links/, warning)
-    assert_match(/ \d+ of your links took too long to answer/, warning)
-    assert_equal 2, warning.scan(' (contribution)').size
-  end
-
-  # JSON escapes "&" as 6 bytes, so these need more room; show fewer.
-  test 'broken links that expand in the session cookie are limited' do
-    assert_equal 1, broken_links_warning_for('&' * 150).scan('https://').size
+    links.pop
+    save.call(continue: 'Save')
+    assert_response :success # This doesn't need the URL, so it lists them all
+    assert_select '.alert-warning', /: contribution #1, #2, .*, #479; test #1, .*, #479\.\z/
   end
 
   test 'should NOT destroy own project if rationale too short' do
