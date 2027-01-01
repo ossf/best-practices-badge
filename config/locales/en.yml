@@ -81,7 +81,8 @@ en:
       Activation failed. If your account is already activated, please log in.
     confirm_heading: Activate Your Account
     confirm_prompt: >
-      Click the button below to confirm and activate your account.
+      Choose a password, then click the button below to confirm and activate
+      your account.
     confirm_button: Activate my account
   password_resets:
     forgot_password: Forgot password

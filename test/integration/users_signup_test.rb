@@ -143,7 +143,7 @@ class UsersSignupTest < ActionDispatch::IntegrationTest
       assert_not user.reload.activated?
       # PATCH actually activates
       patch "/en/account_activations/#{user.activation_token}",
-            params: { email: user.email }
+            params: { email: user.email, user: { password: 'a-g00d!Xpassword', password_confirmation: 'a-g00d!Xpassword' } }
       follow_redirect!
       assert user.reload.activated?
       assert_template 'sessions/new'
@@ -201,13 +201,39 @@ class UsersSignupTest < ActionDispatch::IntegrationTest
       assert_not user.reload.activated?
       # PATCH actually activates
       patch "/en/account_activations/#{user.activation_token}",
-            params: { email: user.email }
+            params: { email: user.email, user: { password: 'a-g00d!Xpassword', password_confirmation: 'a-g00d!Xpassword' } }
       # Now it's activated. We must reload to see the new user value.
       assert user.reload.activated?
       follow_redirect!
       assert_template 'sessions/new'
       assert_not user_logged_in?
     end
+  end
+
+  # Otherwise someone could sign up with your email address and a password
+  # they know, and then use your account once you activated it.
+  test 'activation replaces the password given at signup' do
+    user = User.create!(
+      provider: 'local', name: 'Example User', email: 'victim@example.com',
+      password: 'chosen-by-4ttacker', password_confirmation: 'chosen-by-4ttacker'
+    )
+    path = "/en/account_activations/#{user.activation_token}"
+    good = 'chosen-by-0wner'
+    [
+      nil, 'not a hash', { password: '', password_confirmation: '' },
+      { password: good }, { password: good, password_confirmation: 'different' }
+    ].each do |rejected|
+      patch path, params: { email: user.email, user: rejected }.compact
+      assert_template 'account_activations/edit'
+      assert_select '#error_explanation'
+      assert_not user.reload.activated?
+    end
+
+    patch path, params: { email: user.email, user: { password: good, password_confirmation: good } }
+    assert_redirected_to login_path(locale: :en)
+    assert_predicate user.reload, :activated?
+    assert user.authenticate(good)
+    assert_not user.authenticate('chosen-by-4ttacker')
   end
 
   test 'activated user still shows root page' do

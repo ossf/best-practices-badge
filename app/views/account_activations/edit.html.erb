@@ -3,8 +3,19 @@
 <div class="row">
   <div class="col-md-6 col-md-offset-3">
     <p><%= t('account_activations.confirm_prompt') %></p>
-    <%= form_with url: account_activation_path(token: @token), method: :patch do |f| %>
+    <%= form_with url: account_activation_path(token: @token), method: :patch, scope: :user do |f| %>
+      <%= render 'shared/error_messages', object: @user if @user %>
+
       <%= hidden_field_tag :email, @email %>
+
+      <%= f.label :password, t('users.new.password') %>
+      <%= f.password_field :password, autocomplete: 'new-password', class: 'form-control',
+                           required: true, minlength: User::MIN_PASSWORD_LENGTH %>
+
+      <%= f.label :password_confirmation, t('users.new.password_confirmation') %>
+      <%= f.password_field :password_confirmation, autocomplete: 'new-password', class: 'form-control',
+                           required: true, minlength: User::MIN_PASSWORD_LENGTH %>
+
       <%= f.submit t('account_activations.confirm_button'),
                    class: 'btn btn-primary' %>
     <% end %>

@@ -70,7 +70,7 @@ class SharedEmailTest < ActionDispatch::IntegrationTest
     user = create_local_user(activated: false)
     when_unscoped_email_lookups_find_github do
       patch "/en/account_activations/#{user.activation_token}",
-            params: { email: EMAIL }
+            params: { email: EMAIL, user: { password: PASSWORD, password_confirmation: PASSWORD } }
     end
     assert user.reload.activated?
   end
