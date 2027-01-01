@@ -292,6 +292,8 @@ class LinkChecker
     @max_total_duration = max_total_duration
     @deadline = nil
     @cache = cache
+    # Hosts that didn't answer in time, even after retrying
+    @timed_out_hosts = Set.new
     @resolver = resolver
     # Host => URLs skipped. Once a host answers 429 ("too many requests"),
     # we send it nothing more this run. Share it across one run's checkers.
@@ -336,14 +338,22 @@ class LinkChecker
       return :inconclusive
     end
     statuses = []
-    @retries.succ.times do
+    tries_for(host).times do
       statuses << (status = perform_request(url, @redirect_limit, HEADERS))
       return confirm_not_there(url) if status == :not_there
       return status unless @conclusions.key?(status)
     end
+    @timed_out_hosts.add(host) if statuses.all?(:timeout)
     # A server error shows that the site exists, even if it didn't answer
     # another try (e.g., because it's overloaded).
     @conclusions[statuses.include?(:server_error) ? :server_error : statuses.last]
+  end
+
+  # Try only once if this host has already timed out. One dead site mustn't
+  # use up the time that we need to check the other links.
+  # @return [Integer]
+  def tries_for(host)
+    @timed_out_hosts.include?(host) ? 1 : @retries.succ
   end
 
   # Ask again as BROWSER_LIKE_HEADERS explains. Only getting the page

@@ -76,7 +76,9 @@ temporary problems is distracting.
 ## Classifying a single check
 
 `LinkChecker` keeps its internal retries within one check (default 2
-retries). The final result of a check is:
+retries). After a host times out on every try, its other links in the same
+project get only one try each, so one dead site doesn't use up the
+project's time (`LINK_CHECK_MAX_DURATION`). The final result of a check is:
 
 | Result | Responses |
 | ------ | --------- |

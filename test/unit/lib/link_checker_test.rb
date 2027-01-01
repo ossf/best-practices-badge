@@ -127,6 +127,25 @@ class LinkCheckerTest < ActiveSupport::TestCase
     assert_equal :fail, LinkChecker.new(retries: 0, timeout_result: :timeout).url_status(url)
   end
 
+  test 'after a host times out, its other links get only one try' do
+    dead = %w[a b].map { |page| "https://dead.example.org/#{page}" }
+    stubs = dead.map { |url| stub_request(:get, url).to_timeout }
+    error_url = 'https://busy.example.org/'
+    error_stub = stub_request(:get, error_url).to_return(status: 500)
+
+    checker = LinkChecker.new(resolver: ->(_host) { [IPAddr.new('1.1.1.1')] })
+    dead.each { |url| assert_equal :fail, checker.url_status(url) }
+    assert_requested stubs.first, times: LinkChecker::DEFAULT_RETRIES + 1
+    assert_requested stubs.last, times: 1
+    checker.url_status(error_url)
+    assert_requested error_stub, times: LinkChecker::DEFAULT_RETRIES + 1
+  end
+
+  test 'a dead site leaves time to check a project\'s other links' do
+    one_dead_site = (LinkChecker::DEFAULT_RETRIES + 1) * LinkChecker::DEFAULT_TIMEOUT
+    assert_operator Project::LINK_CHECK_MAX_DURATION, :>=, 2 * one_dead_site
+  end
+
   test 'failing to connect is inconclusive if it may be our network' do
     url = 'https://public.example.org/ipv6'
     ipv6_only = ->(_host) { [IPAddr.new('2606:4700::6812:19ef')] }
