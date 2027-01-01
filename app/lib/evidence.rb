@@ -350,6 +350,10 @@ class Evidence
   # Perform a secure GET request using ssrf_filter, to prevent
   # reserved (private) IP address use.
   #
+  # Use GET, even when we only want the headers. HEAD is intended for that,
+  # but some sites reject or mishandle HEAD for pages that work with GET, and
+  # we want the headers that people's browsers get.
+  #
   # Once we have what we need we must "throw" out of the block. If the block
   # returns normally, Net::HTTP reads the rest of the body into memory, and
   # whoever controls the site chooses how big that is.
