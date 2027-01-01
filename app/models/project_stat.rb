@@ -112,7 +112,11 @@ class ProjectStat < ApplicationRecord
         self.github_users = User.where(provider: 'github').count
         self.local_users = User.where(provider: 'local').count
         self.users_created_since_yesterday = User.created_since(1.day.ago).count
-        self.users_updated_since_yesterday = User.updated_since(1.day.ago).count
+        # Exclude newly-created users, as we do for projects.
+        # Beware: in records made before we fixed this (about January 2027)
+        # it's wrong; it's just a copy of users_created_since_yesterday.
+        self.users_updated_since_yesterday = User.updated_since(1.day.ago).count -
+                                             users_created_since_yesterday
         self.users_with_projects = Project.select(:user_id).distinct.count
         self.users_without_projects = users - users_with_projects
         self.users_with_multiple_projects =

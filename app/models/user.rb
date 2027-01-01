@@ -70,7 +70,7 @@ class User < ApplicationRecord
 
   scope :updated_since, (
     lambda do |time|
-      where(User.arel_table[:created_at].gteq(time))
+      where(User.arel_table[:updated_at].gteq(time))
     end
   )
 
