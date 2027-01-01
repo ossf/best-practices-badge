@@ -204,6 +204,7 @@ class UsersSignupTest < ActionDispatch::IntegrationTest
       nil, 'not a hash', { password: '', password_confirmation: '' },
       { password: '1234567', password_confirmation: '1234567' }, # Too short
       { password: 'password', password_confirmation: 'password' }, # Known bad
+      { password: "#{good}\0", password_confirmation: "#{good}\0" }, # Null byte
       { password: good }, { password: good, password_confirmation: 'different' }
     ].each do |rejected|
       patch path, params: { email: user.email, user: rejected }.compact

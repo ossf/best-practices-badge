@@ -109,8 +109,21 @@ class User < ApplicationRecord
               maximum: MAX_PASSWORD_LENGTH
             },
             password: true, # Apply special bad-password check
+            text: true, # No control characters; see password= about null bytes
             confirmation: true,
             allow_nil: true
+
+  # bcrypt raises an exception if it's given a null byte, and Rails calls it
+  # as soon as we set a password. So don't hash such a password; instead, let
+  # the validation above reject it.
+  # @param new_password [String, nil] the new password
+  def password=(new_password)
+    if new_password.to_s.include?("\0")
+      @password = new_password
+    else
+      super
+    end
+  end
 
   # We don't allow locale nil. There's no need to, because the record has a
   # default value (and the default is used if we don't supply a value).
@@ -143,6 +156,10 @@ class User < ApplicationRecord
   # @param password [String] The password to verify
   # @return [Boolean] True if password matches the hash, false otherwise
   def self.verify_password_against_hash?(hash_digest, password)
+    # bcrypt raises an exception if given a null byte, so nothing with one
+    # can match. Answering quickly is fine; it doesn't depend on the hash.
+    return false if password.to_s.include?("\0")
+
     BCrypt::Password.new(hash_digest).is_password?(password)
   end
 
@@ -182,23 +199,14 @@ class User < ApplicationRecord
     # number of records (it's at most one).
     user = find_local_by_email(email)
 
-    # This sequence ensures we always do *one* crypto comparison algorithm,
-    # whether or not the user exists, eliminating timing attacks since
-    # both branches perform the same calculation.
-    if user&.password_digest.present?
-      # User exists and has a password, verify against their actual hash.
-      # (Users have no password until they activate their account.)
-      authenticated = user.authenticate(password)
-    else
-      # User doesn't exist in our database, or has no password yet. Perform
-      # a dummy verification (whose result we will ignore) to prevent
-      # timing attacks from revealing that.
-      verify_password_against_hash?(DUMMY_HASH, password)
-      authenticated = false
-    end
+    # Users have no password until they activate their account.
+    password_digest = user&.password_digest.presence
 
-    # Only return the user if both user exists AND authentication succeeded
-    user if user && authenticated
+    # Always do *one* crypto comparison, eliminating timing attacks. If the
+    # user doesn't exist, or has no password yet, compare to a dummy hash
+    # and ignore the result; otherwise timing could reveal that.
+    authenticated = verify_password_against_hash?(password_digest || DUMMY_HASH, password)
+    user if password_digest && authenticated
   end
 
   # Finds an unactivated user by email and validates their activation token in constant time.
