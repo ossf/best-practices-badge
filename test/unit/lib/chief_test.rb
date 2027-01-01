@@ -191,11 +191,10 @@ class ChiefTest < ActiveSupport::TestCase
   def project_with_forceable_answers
     path = 'bestpracticestest/chief-overrides'
     json = { 'Content-Type' => 'application/json' }
-    api = "https://api.github.com/repos/#{path}"
     docs = [{ name: 'docs', path: 'docs', type: 'dir', size: 0 }].to_json
     stub_request(:get, /#{path}/).to_return(headers: json, body: '{}')
-    stub_request(:get, %r{\A#{api}/contents}).to_return(headers: json, body: '[]')
-    stub_request(:get, %r{\A#{api}/contents/*(\?.*)?\z}).to_return(headers: json, body: docs)
+    stub_request(:get, %r{\Ahttps://api\.github\.com/repos/#{path}/contents}).to_return(headers: json, body: '[]')
+    stub_request(:get, %r{\Ahttps://api\.github\.com/repos/#{path}/contents/*(\?.*)?\z}).to_return(headers: json, body: docs)
     url = "https://github.com/#{path}"
     Project.new(repo_url: url, homepage_url: url, license: 'MIT')
   end
