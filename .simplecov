@@ -47,8 +47,12 @@ SimpleCov.configure do
   merge_timeout 3600
 
   # Give each process a unique name so they don't overwrite each other
-  # if running in parallel.
-  command_name "job-#{ENV['TEST_ENV_NUMBER'] || 'manual'}"
+  # if running in parallel. 'test:optimized' sets COVERAGE_JOB for the system
+  # tests. Otherwise their result would replace the one from the regular
+  # tests' parent process, and only that one has the load-time lines (e.g.,
+  # "def") of any file loaded before Rails forks the test workers.
+  job = ENV['COVERAGE_JOB'] || ENV['TEST_ENV_NUMBER'] || 'manual'
+  command_name "job-#{job}"
 
   # The HTML report is for humans; the machine-readable JSON report uploaded
   # to Codecov is written separately by the test:coverage_gaps rake task.

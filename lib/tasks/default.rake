@@ -1755,7 +1755,8 @@ task 'test:optimized' => ['test:ensure_assets', :no_rails] do
   intermediate_total = SimpleCov.result.covered_percent.round(2)
   puts "\nIntermediate Coverage (Regular Tests): #{intermediate_total}%\n"
 
-  sh 'rails test:system'
+  # Keep its coverage separate from the regular tests'; see .simplecov
+  sh({ 'COVERAGE_JOB' => 'system' }, 'rails test:system')
   # Report any coverage gaps
   Rake::Task['test:coverage_gaps'].invoke
 end
