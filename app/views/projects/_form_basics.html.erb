@@ -70,6 +70,7 @@
                  <%= link_to_if project.contains_url?(project.homepage_url), project.homepage_url, project.homepage_url, rel: 'nofollow ugc' %>
               </div>
             <% else %>
+              <%= link_problem_note(:homepage_url) %>
               <%= f.text_field :homepage_url, skip_label: true, class: "form-control",
                                placeholder: t('projects.form_basics.homepage_url.placeholder'),
                                disabled: view_only %>
@@ -84,6 +85,7 @@
                  <%= link_to_if project.contains_url?(project.repo_url), project.repo_url, project.repo_url, rel: 'nofollow ugc' %>
               </div>
             <% else %>
+              <%= link_problem_note(:repo_url) %>
               <%= f.text_field :repo_url, class:"form-control",
                                skip_label: true,
                                placeholder:t('projects.form_basics.repo_url.placeholder'),

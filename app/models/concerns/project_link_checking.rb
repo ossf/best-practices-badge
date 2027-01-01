@@ -208,8 +208,8 @@ module ProjectLinkChecking
   # @param fields [Array<Symbol>] check these fields' URLs, in this order;
   #   see link_fields_to_check
   # @param checker [LinkChecker, nil] injectable for testing
-  # @return [Hash{Symbol=>Array<Array>}] :fail and :timeout (if any), each
-  #   listing the first field each such URL is in and the URL as written there
+  # @return [Hash{Symbol=>Array<Hash>}] :fail and :timeout (if any), each
+  #   listing, for each such URL, {field => URL as written there}
   def check_links_after_save!(fields, checker: nil)
     locations = link_locations(fields)
     checker ||= LinkChecker.new(
@@ -219,7 +219,7 @@ module ProjectLinkChecking
     )
     results = locations.keys.group_by { |url| checker.url_status(url) }
     apply_link_results(results.fetch(:ok, []).index_with(:ok)) if pending_findings.present?
-    results.slice(:fail, :timeout).transform_values { |urls| urls.map { |url| locations[url].first } }
+    results.slice(:fail, :timeout).transform_values { |urls| locations.values_at(*urls) }
   end
 
   # Edit justifications, usually to replace broken links, or homepage_url (if

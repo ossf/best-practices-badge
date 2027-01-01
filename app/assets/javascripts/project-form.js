@@ -559,9 +559,9 @@ function showHash() {
 }
 
 // Open the panels with fields that the user should look at: those that
-// automation changed.
+// automation changed, and those with links we couldn't reach after a save.
 function openHighlightedPanels() {
-  var $panels = $('.highlight-automated, .highlight-overridden')
+  var $panels = $('.highlight-automated, .highlight-overridden, .link-problem')
     .parents('.panel');
   $panels.find('.panel-collapse').addClass('in');
   $panels.find('.can-collapse').removeClass('collapsed')

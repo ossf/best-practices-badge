@@ -192,6 +192,19 @@ tt {
   }
 }
 
+// Red: after a save, we couldn't reach a link in the field that follows
+.link-problem {
+  color: #a94442; // Bootstrap's "danger" text
+  font-weight: bold;
+  margin-bottom: 4px;
+  overflow-wrap: anywhere; // URLs can be long
+
+  + .form-group .form-control {
+    border: 2px solid #a94442;
+    background-color: #fdf3f3;
+  }
+}
+
 // Icons for automation indicators
 .automation-icon, .override-icon {
   display: inline-block;

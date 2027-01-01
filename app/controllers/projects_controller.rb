@@ -2221,6 +2221,7 @@ class ProjectsController < ApplicationController
     problems = @project.check_links_after_save!(fields)
     return if problems.empty?
 
+    @link_problems = problems # If we show the form again, mark these fields
     update_flash[:warning] =
       problems.map { |kind, links| broken_links_warning(kind, links, problems.size) }.join(' ')
   rescue StandardError => e
@@ -2236,12 +2237,12 @@ class ProjectsController < ApplicationController
   # some characters (e.g., "&" takes 6 bytes), so limit the total size as
   # JSON too. That leaves about 900 bytes of the cookie for everything else.
   # @param kind [Symbol] :fail or :timeout
-  # @param links [Array<Array>] from Project#check_links_after_save!
+  # @param links [Array<Hash>] from Project#check_links_after_save!
   # @param warnings [Integer] how many of these warnings share the space
   # @return [String] the warning to show
   def broken_links_warning(kind, links, warnings)
     urls =
-      links.first(BROKEN_LINKS_SHOWN)
+      links.first(BROKEN_LINKS_SHOWN).map(&:first)
            .map { |field, url| "#{url.truncate_bytes(BROKEN_LINK_MAX_BYTES)} (#{field_ids([field])})" }
     urls.pop while urls.to_json.bytesize > BROKEN_LINKS_MAX_JSON_BYTES / warnings
     urls << '…' if links.size > urls.size

@@ -170,6 +170,7 @@
         <% end # cache 'markdown'
          end # if..presence
        else %>
+      <%= link_problem_note(justification_symbol) %>
       <%= f.text_area justification_symbol,
                       class: 'justification-text', hide_label: true,
                       lang: project.entry_locale, spellcheck: true,

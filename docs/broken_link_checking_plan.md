@@ -619,6 +619,9 @@ It works this way:
   field it's in (changed fields first), so the owner can fix a typo or a
   moved page. It's limited because the flash is stored in the session
   cookie, which can't exceed 4 KB.
+* If we show the form again (e.g., after "Save (and continue)"), we also
+  highlight each field with such a URL, name all of its failed URLs there,
+  and open its panel. That's in the same response, so it needs no cookie.
 
 The cost is up to 10 seconds added to a "Submit (and exit)" on a
 form with many URLs. The pre-check makes that less likely.

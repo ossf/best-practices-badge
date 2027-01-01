@@ -1577,6 +1577,33 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert_nil @project.pending_findings
   end
 
+  test 'Save (and continue) marks every field with a link that failed' do
+    broken = 'https://example.org/broken'
+    slow = 'https://example.org/slow'
+    results = Hash.new(:ok).merge(broken => :fail, slow => :timeout)
+    checker = Object.new
+    checker.define_singleton_method(:url_status) { |url| results[url] }
+    log_in_as(@project.user)
+    LinkChecker.stub(:new, ->(*) { checker }) do
+      patch "/en/projects/#{@project.id}/passing/edit", params: {
+        continue: 'Save', project: {
+          homepage_url: broken, contribution_justification: "See #{broken} and #{slow}",
+          test_justification: 'See https://example.org/works'
+        }
+      }
+    end
+    assert_response :success
+    assert_select '.link-problem', 2
+    # The CSS that highlights the input depends on this structure
+    assert_select '.link-problem + .form-group #project_homepage_url.form-control'
+    assert_select '#contribution .link-problem + .form-group textarea.form-control'
+    assert_select '#contribution .link-problem',
+                  /couldn't reach 1 of your links.*broken 1 of your links took too long.*slow/
+    # Later views have nothing to mark
+    get "/en/projects/#{@project.id}/passing/edit"
+    assert_select '.link-problem', 0
+  end
+
   test 'which links a save checks depends on the button and the form' do
     log_in_as(@project.user)
     get "/en/projects/#{@project.id}/passing/edit"

@@ -103,6 +103,31 @@ class LoginTest < ApplicationSystemTestCase
     assert_no_selector '.panel:has(#repo_public) .can-collapse.collapsed'
   end
 
+  test 'Save (and continue) shows and highlights a field whose link failed' do
+    field = 'project_repo_public_justification'
+    checker = Object.new
+    checker.define_singleton_method(:url_status) { |_url| :fail }
+    log_in_with_password
+    visit "/en/projects/#{@project.id}/passing/edit"
+    assert_selector 'input#project_name'
+    # This panel starts closed
+    assert_no_selector "##{field}"
+    find_by_id('toggle-expand-all-panels').click
+    kill_sticky_headers
+    ensure_choice 'project_repo_public_status_met' # Shows the justification
+    fill_in field, with: 'See https://example.org/broken'
+    LinkChecker.stub(:new, ->(*) { checker }) do
+      click_button('Save (and continue)', match: :first)
+      assert_text 'Project was successfully updated.'
+    end
+    assert_selector '.can-collapse.collapsed' # Startup closed the other panels
+    assert_no_selector '.panel:has(.link-problem) .can-collapse.collapsed'
+    assert_selector '#repo_public .link-problem', text: 'https://example.org/broken'
+    border = find_by_id(field).style('border-top-width', 'border-top-color')
+    assert_equal({ 'border-top-width' => '2px', 'border-top-color' => 'rgb(169, 68, 66)' },
+                 border.transform_values { |v| v.sub(/\Argba\((.*), 1\)\z/, 'rgb(\\1)') })
+  end
+
   # rubocop:disable-next Metrics/BlockLength
   test 'Can login and edit using custom account' do
     visit projects_path(locale: :en)
