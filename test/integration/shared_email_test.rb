@@ -55,8 +55,7 @@ class SharedEmailTest < ActionDispatch::IntegrationTest
         assert_difference -> { User.where(provider: 'local').count }, 1 do
           post users_path, params: {
             user: {
-              name: 'Local User', email: EMAIL,
-              password: PASSWORD, password_confirmation: PASSWORD
+              name: 'Local User', email: EMAIL
             },
             locale: :en
           }

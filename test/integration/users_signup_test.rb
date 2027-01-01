@@ -18,43 +18,13 @@ class UsersSignupTest < ActionDispatch::IntegrationTest
         post users_path, params: {
           user: {
             name:  '',
-            email: 'user@invalid',
-            password:              'foo',
-            password_confirmation: 'bar'
+            email: 'user@invalid'
           },
           locale: :en
         }
       end
     end
     assert_redirected_to root_url(locale: :en)
-  end
-
-  # rubocop: disable-next Metrics/BlockLength
-  test 'reject bad passwords' do
-    VCR.use_cassette('reject_bad_passwords') do
-      assert_no_difference 'User.count' do
-        post users_path, params: {
-          user: {
-            name:  'Example User',
-            email: 'user@example.com',
-            password:              '1234567',
-            password_confirmation: '1234567'
-          },
-          locale: :en
-        }
-      end
-      assert_no_difference 'User.count' do
-        post users_path, params: {
-          user: {
-            name:  'Example User',
-            email: 'user@example.com',
-            password:              'password',
-            password_confirmation: 'password'
-          },
-          locale: :en
-        }
-      end
-    end
   end
 
   # rubocop: disable-next Metrics/BlockLength
@@ -65,9 +35,7 @@ class UsersSignupTest < ActionDispatch::IntegrationTest
         post users_path, params: {
           user: {
             name:  'Example User',
-            email: 'user@example.com',
-            password:              'a-g00d!Xpassword',
-            password_confirmation: 'a-g00d!Xpassword'
+            email: 'user@example.com'
           },
           locale: :en
         }
@@ -172,9 +140,7 @@ class UsersSignupTest < ActionDispatch::IntegrationTest
       login_params = {
         user: {
           name: 'Example User',
-                email: 'forgetful@example.com',
-                password:              'password',
-                password_confirmation: 'password'
+                email: 'forgetful@example.com'
         }
       }
       assert_equal 0, ActionMailer::Base.deliveries.size
@@ -212,15 +178,32 @@ class UsersSignupTest < ActionDispatch::IntegrationTest
 
   # Otherwise someone could sign up with your email address and a password
   # they know, and then use your account once you activated it.
-  test 'activation replaces the password given at signup' do
-    user = User.create!(
-      provider: 'local', name: 'Example User', email: 'victim@example.com',
-      password: 'chosen-by-4ttacker', password_confirmation: 'chosen-by-4ttacker'
-    )
+  # rubocop:disable-next Metrics/BlockLength
+  test 'only activation sets the password of a new local account' do
+    get signup_path(locale: :en)
+    assert_select 'input[type=password]', count: 0
+
+    attacker = 'chosen-by-4ttacker'
+    email = 'victim@example.com'
+    stub_request(:get, /gravatar/).to_return(status: 404)
+    post users_path, params: {
+      user: { name: 'Example User', email: email, password: attacker, password_confirmation: attacker },
+      locale: :en
+    }
+    user = User.find_local_by_email(email)
+    assert_nil user.password_digest
+    assert_nil User.authenticate_local_user(email, attacker)
+    assert_nil User.authenticate_local_user(email, '')
+
+    # We only store the token's digest, so make a token that we know
+    user.create_activation_digest
+    user.save!
     path = "/en/account_activations/#{user.activation_token}"
     good = 'chosen-by-0wner'
     [
       nil, 'not a hash', { password: '', password_confirmation: '' },
+      { password: '1234567', password_confirmation: '1234567' }, # Too short
+      { password: 'password', password_confirmation: 'password' }, # Known bad
       { password: good }, { password: good, password_confirmation: 'different' }
     ].each do |rejected|
       patch path, params: { email: user.email, user: rejected }.compact
@@ -233,7 +216,7 @@ class UsersSignupTest < ActionDispatch::IntegrationTest
     assert_redirected_to login_path(locale: :en)
     assert_predicate user.reload, :activated?
     assert user.authenticate(good)
-    assert_not user.authenticate('chosen-by-4ttacker')
+    assert_not user.authenticate(attacker)
   end
 
   test 'activated user still shows root page' do

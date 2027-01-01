@@ -99,7 +99,8 @@ class User < ApplicationRecord
   # The "allow_nil" means that updates may have an empty "password" field,
   # which will be interpreted as "do not change the password".
   # This is important for GitHub users, who don't give us passwords.
-  # Non-nil passwords (which are *required* when creating a local account,
+  # Local accounts have no password until they're activated.
+  # Non-nil passwords (which are *required* when activating a local account,
   # and also occur on password changes) must pass these validations,
   # including the bad-password check.
   validates :password,
@@ -184,14 +185,14 @@ class User < ApplicationRecord
     # This sequence ensures we always do *one* crypto comparison algorithm,
     # whether or not the user exists, eliminating timing attacks since
     # both branches perform the same calculation.
-    if user
-      # User exists, verify against their actual password hash
+    if user&.password_digest.present?
+      # User exists and has a password, verify against their actual hash.
+      # (Users have no password until they activate their account.)
       authenticated = user.authenticate(password)
     else
-      # User doesn't exist in our database. Perform a dummy verification
-      # (whose result we will ignore) prevent
-      # timing attacks from revealing that the user is not present in
-      # our database.
+      # User doesn't exist in our database, or has no password yet. Perform
+      # a dummy verification (whose result we will ignore) to prevent
+      # timing attacks from revealing that.
       verify_password_against_hash?(DUMMY_HASH, password)
       authenticated = false
     end

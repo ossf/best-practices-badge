@@ -30,9 +30,9 @@ class AccountActivationsController < ApplicationController
   end
 
   # Process a local user account activation request (POST/PATCH).
-  # The user must choose a password here, replacing the one given at signup.
-  # Anyone can sign up using someone else's email address, so until now we
-  # don't know that whoever chose that password can read this email.
+  # The user must choose a password here, not at signup. Anyone can sign up
+  # using someone else's email address, but only someone who can read its
+  # email can get here.
   # rubocop:disable-next Metrics/AbcSize, Metrics/MethodLength
   def update
     activation_params = params.permit(:email, :token)
@@ -75,7 +75,7 @@ class AccountActivationsController < ApplicationController
     user.password_confirmation = submitted[:password_confirmation].to_s
     return user.valid? if user.password.present?
 
-    # Rails ignores an empty password, so we'd keep the one from signup
+    # Rails ignores an empty password, so the user would be valid without one
     user.errors.add(:password, t('password_resets.password_empty'))
     false
   end

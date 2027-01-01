@@ -331,6 +331,18 @@ class UserTest < ActiveSupport::TestCase
     assert_not User.verify_password_against_hash?(hash, 'wrong_password')
   end
 
+  # Otherwise a fast answer would reveal who signed up but hasn't activated.
+  test 'authenticate_local_user does the same work if there is no password yet' do
+    user = users(:test_user)
+    user.update_column(:password_digest, nil) # rubocop:disable Rails/SkipsModelValidations
+    checked = []
+    # Claim a match, to show that we ignore the dummy check's result
+    User.stub(:verify_password_against_hash?, ->(hash, _password) { checked << hash }) do
+      assert_nil User.authenticate_local_user(user.email, 'password')
+    end
+    assert_equal [User::DUMMY_HASH], checked
+  end
+
   test 'authenticate_local_user timing protection against email enumeration' do
     user = users(:test_user)
 

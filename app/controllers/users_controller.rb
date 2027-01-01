@@ -263,6 +263,8 @@ class UsersController < ApplicationController
   # Create new user account (signup functionality).
   # NOTE: Rate limiting for account creation is handled by Rack::Attack
   # (see config/initializers/rack_attack.rb)
+  # We ignore any password. Users choose it when they activate the account,
+  # since that's when we know that they can read the address's email.
   # rubocop: disable Metrics/MethodLength, Metrics/AbcSize
   def create
     if Rails.application.config.deny_login
@@ -270,7 +272,7 @@ class UsersController < ApplicationController
       render 'new', status: :forbidden
       return
     end
-    user_parameter_values = compute_user_params
+    user_parameter_values = compute_user_params.except(:password, :password_confirmation)
     @user = User.find_local_by_email(user_parameter_values[:email])
     if @user
       # If user exists but is not activated, retry activation unless too soon
