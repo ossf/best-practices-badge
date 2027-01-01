@@ -12,6 +12,7 @@ class GithubContentAccess
     @fullname = fullname
     @octokit_client_factory = octokit_client_factory
     @octokit_client = nil
+    @info = {} # Maps filename to what GitHub told us (nil if not found)
   end
 
   # The GitHub contents API is defined here:
@@ -50,15 +51,16 @@ class GithubContentAccess
   # avoid revealing that the repo exists), deleted repos, and occasionally
   # transient errors. Note: empty repos return 409 Conflict, not 404.
   #
+  # Several detectives want the same information (e.g., the top directory),
+  # so we only ask GitHub once per filename. Treat the result as read-only.
+  #
   # @param not_found_result [Object] value to return when the GitHub API
   #   returns 404. Defaults to EMPTY (a frozen []) so callers can iterate
   #   safely. Pass nil when the caller needs to distinguish a successful
   #   (possibly empty) scan from an inaccessible repo.
   def get_info(filename, not_found_result: EMPTY)
-    @octokit_client = @octokit_client_factory.call if @octokit_client.nil?
-    @octokit_client.contents(@fullname, path: filename)
-  rescue Octokit::NotFound
-    not_found_result
+    @info[filename] = fetch_info(filename) unless @info.key?(filename)
+    @info[filename].nil? ? not_found_result : @info[filename]
   end
 
   # Get the actual content of a file (not just metadata).
@@ -130,6 +132,16 @@ class GithubContentAccess
 
     content
   rescue StandardError
+    nil
+  end
+
+  private
+
+  # Ask GitHub about a filename; return nil if it's not found.
+  def fetch_info(filename)
+    @octokit_client = @octokit_client_factory.call if @octokit_client.nil?
+    @octokit_client.contents(@fullname, path: filename)
+  rescue Octokit::NotFound
     nil
   end
 end
