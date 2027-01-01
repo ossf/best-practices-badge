@@ -527,6 +527,16 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert body.key?('user_id')
   end
 
+  test 'projects CSV withholds badging-process bookkeeping' do
+    get '/projects.csv'
+    assert_response :success
+    rows = CSV.parse(response.body, headers: true)
+    assert_equal Project.column_names - Project::BOOKKEEPING_FIELDS.to_a, rows.headers
+    row = rows.find { |r| r['id'] == @project.id.to_s }
+    assert_equal @project.name, row['name']
+    assert_equal @project.repo_url, row['repo_url']
+  end
+
   test 'should show project JSON data without locale' do
     get "/projects/#{@project.id}.json"
     assert_response :success

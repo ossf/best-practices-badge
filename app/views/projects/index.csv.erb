@@ -1,5 +1,7 @@
 <% require 'csv' -%>
-<%= CSV.generate_line(Project.column_names) -%>
+<%# Publish the same columns as the JSON; see Project::BOOKKEEPING_FIELDS. -%>
+<% columns = Project.column_names.reject { |c| Project::BOOKKEEPING_FIELDS.include?(c) } -%>
+<%= CSV.generate_line(columns) -%>
 <%- @projects.each do |project| -%>
-<%=   raw CSV.generate_line(Project.column_names.map {|c| project[c]}) -%>
+<%=   raw CSV.generate_line(columns.map { |c| project[c] }) -%>
 <%- end -%>

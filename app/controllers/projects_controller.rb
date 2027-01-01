@@ -1468,7 +1468,9 @@ class ProjectsController < ApplicationController
       else
         Project.cached_index_count(PROJECTS_COUNT_TTL)
       end
-    @pagy, @projects = pagy(:offset, @projects.includes(:user), count: count)
+    # Only the CSV shows nothing about the project's user
+    @projects = @projects.includes(:user) unless format == :csv
+    @pagy, @projects = pagy(:offset, @projects, count: count)
     # We want the *total* count, even when paging; pagy exposes it (reusing
     # the value we seeded above on the unfiltered path).
     @count = @pagy.count

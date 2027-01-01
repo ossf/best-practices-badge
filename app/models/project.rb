@@ -171,8 +171,8 @@ class Project < ApplicationRecord
     ALL_CRITERIA_JUSTIFICATION.map(&:to_s).freeze
 
   # Columns that record how *we* run the badging process, as opposed to
-  # anything about the project or its owner.  The published JSON is meant
-  # to describe the project; when we last emailed someone about it, how
+  # anything about the project or its owner.  The published JSON and CSV are
+  # meant to describe the project; when we last emailed someone about it, how
   # many delivery attempts we have made, and which edit form they have
   # opened are our business, not the reader's.
   #
