@@ -188,6 +188,31 @@ class LinkCheckerTest < ActiveSupport::TestCase
     end
   end
 
+  test 'with skip_dead_sites, a 429 stops later requests to that site for a while' do
+    key = LinkChecker.dead_site_cache_key(URI('https://busy.example.org/'))
+    stub_link_check_dns('busy.example.org')
+    busy = stub_request(:get, %r{\Ahttps://busy\.example\.org/}).to_return(status: 429)
+    LinkChecker.new.url_status('https://busy.example.org/a')
+    assert_not Rails.cache.exist?(key) # The batch keeps this to itself
+    2.times do |i|
+      checker = LinkChecker.new(skip_dead_sites: true)
+      assert_equal :inconclusive, checker.url_status("https://busy.example.org/#{i}")
+    end
+    assert_requested busy, times: 2
+  ensure
+    Rails.cache.delete(key)
+  end
+
+  test 'slow DNS cannot exceed the time limits' do
+    slow_dns = ->(_host) { sleep(5) }
+    [{ timeout: 0.1 }, { timeout: 3, max_total_duration: 0.1 }].each do |limits|
+      checker = LinkChecker.new(retries: 0, resolver: slow_dns, **limits)
+      start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      assert_equal :inconclusive, checker.url_status('https://www.example.org/slow-dns')
+      assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - start, :<, 2
+    end
+  end
+
   test 'a slow or missing page does not make its site dead' do
     Rails.cache.delete(LinkChecker.dead_site_cache_key(URI('https://www.example.org/')))
     checker = LinkChecker.new(retries: 0, timeout_result: :timeout, skip_dead_sites: true)

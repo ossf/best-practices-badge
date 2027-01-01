@@ -192,6 +192,13 @@ module ProjectLinkChecking
     affected | form
   end
 
+  # Soon check the links on this form, to make the check after a save faster.
+  # @param level [String] internal name of the form's level, e.g., "0"
+  # @return [void]
+  def precheck_links(level)
+    LinkPrechecker.enqueue("#{id}/#{level}", values_at(*FORM_LINK_FIELDS[level]))
+  end
+
   # The check after a save; see the plan's "The check after a save".
   # Only a success changes anything (it clears the URL's entry): one quick
   # try is too weak to count as a failure.

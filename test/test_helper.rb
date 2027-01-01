@@ -18,6 +18,9 @@ require 'simplecov'
 # *MUST* state VERY EARLY that we're in the test environment.
 ENV['RAILS_ENV'] ||= 'test'
 
+# Tests aren't thread-safe, so only LinkPrechecker's own tests use its thread.
+ENV['BADGEAPP_LINK_PRECHECK'] = 'false'
+
 # Log report emails aren't sent unless BADGEAPP_REPORT_LOG_EMAIL is set.
 # Set it (before Rails loads) so tests exercise those emails;
 # RFC 2606 reserves example.org.

@@ -26,30 +26,15 @@ class ProjectsController < ApplicationController
     general_comments
   ].freeze
 
-  # Map each section/level to the set of valid automatable field names.
-  # Includes both criteria-specific fields (_status, _justification) and
-  # always-automatable fields (name, description, etc.).
+  # Map each form's internal level (e.g., "0") to the set of its valid
+  # automatable field names: the always-automatable ones, and the status and
+  # justification of every criterion it shows (even future and obsolete ones).
   # Built once at load time for efficient O(1) lookup during automation filtering.
   FIELDS_BY_SECTION =
-    begin
-      fields_map = {}
-      # Use ALL_CRITERIA_LEVEL_NAMES which includes both metal and baseline levels
-      Sections::ALL_CRITERIA_LEVEL_NAMES.each do |level_name|
-        # Convert to internal format (e.g., "passing" -> "0", "baseline-1" -> "baseline-1")
-        internal_level = Sections::INPUT_TO_INTERNAL[level_name] || level_name
-        field_set = Set.new(ALWAYS_AUTOMATABLE) # Start with always-automatable fields
-
-        # Get all criteria for this level
-        criteria_hash = Criteria[internal_level]
-        criteria_hash&.each_key do |criterion_name|
-          # Add both _status and _justification fields
-          field_set << :"#{criterion_name}_status"
-          field_set << :"#{criterion_name}_justification"
-        end
-        fields_map[internal_level] = field_set.freeze
-      end
-      fields_map.freeze
-    end
+    Criteria.keys.index_with do |level|
+      criteria_fields = Criteria[level].each_value.flat_map { |c| [c.status_symbol, c.justification_symbol] }
+      Set.new(ALWAYS_AUTOMATABLE + criteria_fields).freeze
+    end.freeze
 
   # Every field a URL can propose in some section, as query parameter names.
   PROPOSABLE_FIELDS = FIELDS_BY_SECTION.values.reduce(:|).map(&:to_s).freeze
@@ -94,6 +79,7 @@ class ProjectsController < ApplicationController
   # that data (e.g., to check on who owns the project)
   # NOTE: Rails 8+ automatically raises ActiveModel::MissingAttributeError when
   # code tries to access attributes that weren't included in SELECT queries.
+  # Update needs all values: saving recalculates every level's percentage.
   before_action :set_project_all_values, only: %i[update show_json]
   before_action :set_criteria_level, only: %i[show edit update]
   before_action :set_project_for_section, only: %i[show edit]
@@ -217,6 +203,12 @@ class ProjectsController < ApplicationController
     end
   end
 
+  # @param fields [Array<Symbol>] column names
+  # @return [String] those columns, for use in an SQL SELECT
+  def self.sql_field_list(fields)
+    fields.map { |f| quoted_sql_fieldname(f.to_s) }.join(',').freeze
+  end
+
   # Memory optimization: Pre-computed field lists when you only need
   # a limited number of fields. In many cases we don't even need them,
   # but a separate edit in (for example) the delete form might easily
@@ -225,11 +217,13 @@ class ProjectsController < ApplicationController
   # Include badge percentages for deletion email template.
   # Pre-computed as comma-separated SQL string to avoid array-to-string
   # conversion on every request (same optimization as PROJECT_FIELDS_FOR_SECTION).
-  PROJECT_LIMITED_FIELDS = %i[
-    id user_id name description homepage_url repo_url repo_github_account_id
-    created_at updated_at lock_version
-    tiered_percentage badge_percentage_0 badge_percentage_1 badge_percentage_2
-  ].map { |f| quoted_sql_fieldname(f.to_s) }.join(',').freeze
+  PROJECT_LIMITED_FIELDS = sql_field_list(
+    %i[
+      id user_id name description homepage_url repo_url repo_github_account_id
+      created_at updated_at lock_version
+      tiered_percentage badge_percentage_0 badge_percentage_1 badge_percentage_2
+    ]
+  )
 
   # Memory optimization: Pre-computed field lists for selective Project loading
   # IMPORTANT: These lists control which fields are loaded from the database.
@@ -240,7 +234,9 @@ class ProjectsController < ApplicationController
   # lock_version isn't needed for mere viewing, but it's a *big* problem
   # if we forget to include it where needed, so let's include it.
   # Base fields always needed for all project views/edits
-  # Dynamically include saved flags for all levels
+  # Dynamically include saved flags and badge percentages for all levels
+  # (e.g., every baseline page's badge image depends on all of baseline's).
+  # Editing any level checks notify_for_static_analysis?('0').
   PROJECT_BASE_FIELDS = (
     %i[
       id user_id name description homepage_url repo_url
@@ -250,54 +246,19 @@ class ProjectsController < ApplicationController
       achieved_passing_at achieved_silver_at achieved_gold_at
       lost_passing_at lost_silver_at lost_gold_at
       lock_version disabled_reminders last_reminder_at
-    ] + Sections::LEVEL_SAVED_FLAGS.values
+      static_analysis_status static_analysis_justification
+    ] + Sections::LEVEL_SAVED_FLAGS.values + Project::BADGE_PERCENTAGE_FIELD_NAMES.values.uniq
   ).freeze
 
   # Complete field lists for each section as SQL strings
   # Pre-computed as comma-separated strings to avoid runtime symbol-to-string
   # conversion and array splatting (saves ~130 objects per request)
   # Dynamically computed from Criteria data - updates automatically when criteria change
-  # rubocop:disable-next Metrics/BlockLength
+  # The permissions section has no criteria, so it uses only the base fields.
   PROJECT_FIELDS_FOR_SECTION =
-    {}.tap do |hash|
-      # Add fields for each criteria level section (passing, silver, gold, baseline-N)
-      Project::LEVEL_IDS.each do |level_id|
-        level_number = level_id
-        level_name = Project::LEVEL_NUMBER_TO_NAME[level_number] || level_number
-
-        fields = PROJECT_BASE_FIELDS.dup
-        # Add badge percentage field for this criteria level
-        fields << :"badge_percentage_#{level_number}"
-
-        # Add all criteria status and justification fields for this criteria level
-        Criteria.active(level_number).each do |criterion|
-          fields << :"#{criterion.name}_status"
-          fields << :"#{criterion.name}_justification"
-        end
-
-        # The edit action checks notify_for_static_analysis?('0') for all levels,
-        # so we need to ensure static_analysis fields (from passing level) are
-        # loaded for silver and gold edit pages
-        if level_number != '0' && level_number != 'baseline-1'
-          fields << :static_analysis_status
-          fields << :static_analysis_justification
-        end
-
-        # Convert to string, quoting only non-trivial column names
-        quoted_fields =
-          fields.map do |f|
-            ProjectsController.quoted_sql_fieldname(f.to_s)
-          end
-        hash[level_name] = quoted_fields.join(',').freeze
-      end
-
-      # Add fields for permissions section (only uses base fields)
-      quoted_base =
-        PROJECT_BASE_FIELDS.map do |f|
-          ProjectsController.quoted_sql_fieldname(f.to_s)
-        end
-      hash['permissions'] = quoted_base.join(',').freeze
-    end.freeze # rubocop:disable Style/MethodCalledOnDoEndBlock
+    Sections::ALL_CANONICAL_NAMES.index_with do |section|
+      sql_field_list(PROJECT_BASE_FIELDS | FIELDS_BY_SECTION[Sections::INPUT_TO_INTERNAL[section]].to_a)
+    end.freeze
 
   # as= values that redirect to a badge image, one per badge series
   # (e.g., as=badge and as=baseline). Each is also its URL suffix.
@@ -479,9 +440,6 @@ class ProjectsController < ApplicationController
     # at once, without touching the other series or any badge/JSON cache.
     series_text_key = SERIES_TEXT_SURROGATE_KEY[Sections.section_type(@section)]
     set_surrogate_key_header(*[@project.record_key, series_text_key].compact)
-
-    # Load section-specific data for rendering
-    load_section_data_for_show(@section)
 
     cache_on_cdn_if_safe
 
@@ -669,6 +627,9 @@ class ProjectsController < ApplicationController
     # Only check static analysis notification for criteria sections (not permissions)
     # Permissions section doesn't load criteria fields
     unless @criteria_level == 'permissions'
+      # Do this first, while @project has only saved values: an attacker can
+      # propose values in a query string, and we mustn't fetch their URLs.
+      @project.precheck_links(criteria_level_to_internal(@criteria_level))
       init_automation_fields
 
       # Run first-edit automation if this level hasn't been edited yet
@@ -1551,39 +1512,16 @@ class ProjectsController < ApplicationController
   # Optimized project loading for section-based actions - loads only needed fields.
   # Used by show and edit actions which are section-specific.
   # Memory optimization: Loads only base fields + fields of the current section
-  # Saves ~438 objects (34.5%) per request when displaying a specific section,
-  # when we only had passing/silver/gold/baseline-1, and that savings is
-  # expected to increase over time.
+  # We have hundreds of columns, and each section needs well under half.
   # We receive a brutally large number of "show" and "edit" requests, so
   # optimizing these (e.g., reducing objects created each time) is worth doing.
-  # Falls back to loading all fields if section is unknown.
+  # We use "fetch" so that a section without a list raises an exception.
+  # With "[]" we'd get nil, and "select(nil)" quietly loads everything.
   # @return [void] Sets @project instance variable
+  # rubocop:disable-next Style/HashLookupMethod
   def set_project_for_section
-    # Look up pre-calculated SQL field list for this section
-    section = @criteria_level # NOTE: @criteria_level actually contains the section name
-    fields_to_load = PROJECT_FIELDS_FOR_SECTION[section]
-
-    # Load project with selected fields, or all fields if section unknown
-    @project =
-      if fields_to_load
-        Project.select(fields_to_load).find(params.expect(:id))
-      else
-        # Unknown section - load all fields as fallback
-        Project.find(params.expect(:id))
-      end
-  end
-
-  # Load section-specific data for show action
-  # Only loads data needed for the requested section (performance optimization)
-  # @param section [String] section name (e.g., 'passing', 'permissions')
-  # @return [void] Sets instance variables for view rendering
-  def load_section_data_for_show(section)
-    # Different sections need different data
-    # For now, all data loading is handled by set_project_for_section
-    # which optimizes field selection based on section
-    # Permissions section: no criteria needed, just render the view
-    # Criteria sections: @project already loaded with optimized fields
-    # This method is a placeholder for future section-specific loading
+    # NOTE: @criteria_level actually contains the section name
+    @project = Project.select(PROJECT_FIELDS_FOR_SECTION.fetch(@criteria_level)).find(params.expect(:id))
   end
 
   # Enable CDN caching of the response when it carries no per-user state.

@@ -68,8 +68,8 @@ class LinkChecker
     Errno::ECONNREFUSED, Errno::EHOSTUNREACH, Errno::ENETUNREACH
   ].freeze
 
-  # How long to skip a site that we couldn't connect to. It's short because
-  # the site may come back.
+  # How long to skip a site that we couldn't connect to, or that said we sent
+  # too many requests. It's short because the site may come back.
   DEAD_SITE_CACHE_TTL = 5.minutes
 
   # Seconds to try to connect, if we're skipping dead sites. It must be less
@@ -296,8 +296,9 @@ class LinkChecker
     # Host => URLs skipped. Once a host answers 429 ("too many requests"),
     # we send it nothing more this run. Share it across one run's checkers.
     @stopped_hosts = stopped_hosts
-    # If true, once we can't connect to a site, give its other links the same
-    # result without trying. Rails.cache has an entry for each such site.
+    # If true, once we can't connect to a site (or it answers 429), give its
+    # other links the same result without trying. Rails.cache has an entry
+    # for each such site.
     # The batch must not use this, because it needs evidence about each link.
     @skip_dead_sites = skip_dead_sites
     # What url_status returns if the site never answers in time. A caller
@@ -423,11 +424,19 @@ class LinkChecker
     Rails.cache.write(self.class.dead_site_cache_key(uri), status, expires_in: DEAD_SITE_CACHE_TTL)
   end
 
+  # Stop asking this host for the rest of the run and, if we're sharing what
+  # we learn about sites, for DEAD_SITE_CACHE_TTL.
+  def note_too_many_requests(uri)
+    @stopped_hosts[uri.host] ||= 0
+    note_dead_site(uri, :inconclusive) if @skip_dead_sites
+  end
+
   # Could a failure to connect be our network's fault instead of the site's?
   # It could if the site has only IPv6 addresses, since our network may not
-  # support IPv6 (Heroku's Cedar generation doesn't), or if DNS itself broke.
+  # support IPv6 (Heroku's Cedar generation doesn't), or if DNS itself broke
+  # or is too slow.
   def maybe_our_network?(hostname)
-    @resolver.call(hostname).none?(&:ipv4?)
+    Timeout.timeout(request_timeout_budget) { @resolver.call(hostname) }.none?(&:ipv4?)
   rescue StandardError
     true
   end
@@ -497,7 +506,7 @@ class LinkChecker
       :server_error
     else
       code = response.code.to_i
-      @stopped_hosts[uri.host] ||= 0 if code == 429
+      note_too_many_requests(uri) if code == 429
       NOT_THERE_CODES.include?(code) ? :not_there : :inconclusive
     end
   end

@@ -432,8 +432,6 @@ named calls are present verbatim):
     # Tell CDN the surrogate key so we can quickly erase cache later
     set_surrogate_key_header @project.record_key
 
-    load_section_data_for_show(@section)
-
     # Enable CDN caching for markdown format (no user-specific content)
     cache_on_cdn if request.format.symbol == :md
 
