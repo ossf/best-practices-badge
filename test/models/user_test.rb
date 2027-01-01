@@ -220,6 +220,10 @@ class UserTest < ActiveSupport::TestCase
     end
     stub_request(:head, url).to_timeout
     assert_nil user.gravatar_exists?
+    stub_request(:head, url).to_raise(Net::HTTPBadResponse)
+    assert_nil user.gravatar_exists?
+    stub_request(:head, url).to_return(status: 302, headers: { 'Location' => 'https://bad host/' })
+    assert_nil user.gravatar_exists?
   end
 
   test 'fix_use_gravatar corrects only local users whose answer we know' do

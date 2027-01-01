@@ -529,11 +529,14 @@ class User < ApplicationRecord
   def gravatar_exists?
     # The ?d=404 forces "not found" error code if none is found.
     # We use "head" because we don't need the full data at this point.
-    response = HTTParty.head(lookup_gravatar_url + '?d=404', timeout: GRAVATAR_TIMEOUT)
-    GRAVATAR_EXISTS_BY_CODE[response.code]
-  rescue HTTParty::Error, SocketError, SystemCallError, Timeout::Error,
-         OpenSSL::SSL::SSLError, EOFError => e
-    Rails.logger.warn "Gravatar check failed: #{e.class}"
+    code = HTTParty.head(lookup_gravatar_url + '?d=404', timeout: GRAVATAR_TIMEOUT).code
+    Rails.logger.info { "Gravatar check got code #{code}" } unless GRAVATAR_EXISTS_BY_CODE.key?(code)
+    GRAVATAR_EXISTS_BY_CODE[code] # nil for any other code
+  rescue StandardError => e
+    # An external service can fail in many ways (e.g., a malformed reply), and
+    # none of them should stop users from saving. We expect some failures, so
+    # this is only "info".
+    Rails.logger.info { "Gravatar check failed: #{e.class}" }
     nil
   end
 
