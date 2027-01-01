@@ -103,7 +103,7 @@ class LoginTest < ApplicationSystemTestCase
     assert_no_selector '.panel:has(#repo_public) .can-collapse.collapsed'
   end
 
-  test 'Save (and continue) shows and highlights a field whose link failed' do
+  test 'Save (and continue) and Submit (and exit) show and highlight a field whose link failed' do
     field = 'project_repo_public_justification'
     checker = Object.new
     checker.define_singleton_method(:url_status) { |_url| :fail }
@@ -126,6 +126,11 @@ class LoginTest < ApplicationSystemTestCase
     border = find_by_id(field).style('border-top-width', 'border-top-color')
     assert_equal({ 'border-top-width' => '2px', 'border-top-color' => 'rgb(169, 68, 66)' },
                  border.transform_values { |v| v.sub(/\Argba\((.*), 1\)\z/, 'rgb(\\1)') })
+    LinkChecker.stub(:new, ->(*) { checker }) do
+      click_button('Submit (and exit)', match: :first)
+      assert_current_path(%r{/en/projects/#{@project.id}/passing\?links_failed=})
+    end
+    assert_selector '#repo_public .link-problem + .justification-markdown', text: 'example.org/broken'
   end
 
   # rubocop:disable-next Metrics/BlockLength

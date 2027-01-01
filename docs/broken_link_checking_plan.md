@@ -622,6 +622,12 @@ It works this way:
 * If we show the form again (e.g., after "Save (and continue)"), we also
   highlight each field with such a URL, name all of its failed URLs there,
   and open its panel. That's in the same response, so it needs no cookie.
+* "Submit (and exit)" redirects to the page that shows the form's answers.
+  We highlight the fields there too, by putting in the URL each failed
+  link's field and its number in that field (e.g.,
+  `?links_failed=contribution_justification.1`). We don't use the in-memory
+  cache for this, because another dyno might answer the next request. We
+  ignore those parameters if there's no flash message.
 
 The cost is up to 10 seconds added to a "Submit (and exit)" on a
 form with many URLs. The pre-check makes that less likely.

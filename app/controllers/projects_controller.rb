@@ -447,7 +447,7 @@ class ProjectsController < ApplicationController
 
     # Respond to different formats
     respond_to do |format|
-      format.html # Renders projects/show.html.erb (single template for all sections)
+      format.html { load_link_problems } # Then renders projects/show.html.erb
       format.md { render_markdown_format }
     end
   end
@@ -923,6 +923,14 @@ class ProjectsController < ApplicationController
   BROKEN_LINKS_SHOWN = 3
   BROKEN_LINK_MAX_BYTES = 400
   BROKEN_LINKS_MAX_JSON_BYTES = 1350
+
+  # Query parameters that tell the page we redirect to after a save which
+  # links had each kind of problem; see link_problem_params.
+  LINK_PROBLEM_PARAMS = { fail: :links_failed, timeout: :links_slow }.freeze
+  # Most links to list in each, so that the URL can't get too long
+  LINK_PROBLEMS_IN_URL = 50
+  # Where a link is: a field and the link's number in it, starting at 1
+  LINK_PLACE = /([a-z\d_]+)\.([1-9]\d{0,3})/
 
   # Database fields for HTML index display (performance optimization)
   HTML_INDEX_FIELDS = 'projects.id, projects.name, description, entry_locale, ' \
@@ -2231,6 +2239,51 @@ class ProjectsController < ApplicationController
     @project.reload
   end
 
+  # Query parameters so that the page we redirect to can highlight the
+  # fields whose links had problems. They say where each link is, as a field
+  # and the link's number in it (e.g., "contribution_justification.1").
+  # They omit the link itself, so that a malicious URL can't use them to add
+  # text to our page.
+  # @return [Hash{Symbol=>String}] empty if this form's links had no problems
+  def link_problem_params
+    return {} if @link_problems.blank?
+
+    fields = Project::FORM_LINK_FIELDS[criteria_level_to_internal(@criteria_level)]
+    places =
+      @link_problems.transform_values do |links|
+        links.flat_map { |link| link.slice(*fields).map { |field, url| link_place(field, url) } }
+             .first(LINK_PROBLEMS_IN_URL).join('~').presence
+      end
+    places.compact.transform_keys(LINK_PROBLEM_PARAMS)
+  end
+
+  # @return [String] e.g., "contribution_justification.1"
+  def link_place(field, url)
+    "#{field}.#{@project.urls_in_field(field).values.index(url) + 1}"
+  end
+
+  # Undo link_problem_params. We ignore the parameters unless there's a
+  # warning to go with them, so reloading or sharing the URL doesn't show old
+  # results, and nothing here ends up in the CDN.
+  # @return [void]
+  def load_link_problems
+    given = LINK_PROBLEM_PARAMS.transform_values { |name| params[name] }.compact
+    return if given.empty? || flash[:warning].blank?
+
+    @link_problems = given.transform_values { |places| links_at(places.to_s) }
+  end
+
+  # @param places [String] from link_problem_params, but may be malicious
+  # @return [Array<Hash>] {field => URL} for each place that's on this form
+  def links_at(places)
+    fields = Project::FORM_LINK_FIELDS.fetch(criteria_level_to_internal(@criteria_level), []).index_by(&:name)
+    places.scan(LINK_PLACE).first(LINK_PROBLEMS_IN_URL).uniq.filter_map do |name, number|
+      field = fields[name]
+      url = @project.urls_in_field(field).values[number.to_i - 1] if field
+      { field => url } if url
+    end
+  end
+
   # Name only the first few links, shortened, and where each is. The flash
   # is stored in the session cookie, and a cookie over 4 KB makes the request
   # fail. Each byte of JSON takes about 1.9 bytes of cookie, and JSON escapes
@@ -2412,7 +2465,7 @@ class ProjectsController < ApplicationController
       render :edit
     else
       # Clean save-and-exit: the only remaining redirect.
-      redirect_to project_section_path(@project, section, locale: params[:locale]),
+      redirect_to project_section_path(@project, section, locale: params[:locale], **link_problem_params),
                   success: t('projects.edit.successfully_updated')
     end
   end

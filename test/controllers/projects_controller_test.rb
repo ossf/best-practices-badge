@@ -1570,7 +1570,7 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
         project: { contribution_justification: "See #{broken_url}" }
       }
     end
-    assert_redirected_to project_section_path(assigns(:project), 'passing')
+    assert_redirected_to project_section_path(@project, 'passing', links_failed: 'contribution_justification.1')
     assert_includes flash[:warning], broken_url
     @project.reload
     assert_equal "See #{broken_url}", @project.contribution_justification
@@ -1601,6 +1601,45 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
                   /couldn't reach 1 of your links.*broken 1 of your links took too long.*slow/
     # Later views have nothing to mark
     get "/en/projects/#{@project.id}/passing/edit"
+    assert_select '.link-problem', 0
+  end
+
+  test 'Submit (and exit) marks every field with a link that failed, once' do
+    broken = 'https://example.org/broken'
+    slow = 'https://example.org/slow'
+    # This one is on another form, so this page can't mark it
+    @project.update!(code_of_conduct_justification: 'https://example.org/silver')
+    results = Hash.new(:ok).merge(broken => :fail, slow => :timeout, 'https://example.org/silver' => :fail)
+    checker = Object.new
+    checker.define_singleton_method(:url_status) { |url| results[url] }
+    log_in_as(@project.user)
+    edit = { project: { repo_public_justification: "#{slow} and #{broken}", contribution_justification: "See #{broken}" } }
+    save =
+      lambda do
+        LinkChecker.stub(:new, ->(*) { checker }) { patch "/en/projects/#{@project.id}/passing/edit", params: edit }
+        response.location
+      end
+    save.call
+    shown = save.call # Nothing changed, so this checks the whole project
+    assert shown.end_with?('?links_failed=contribution_justification.1~repo_public_justification.2' \
+                           '&links_slow=repo_public_justification.1'), shown
+    # Don't use the cache to pass this on: another dyno might answer
+    Rails.cache.clear
+    get shown
+    assert_response :success
+    assert_select '.link-problem', 2
+    assert_select '#contribution .link-problem + .justification-markdown'
+    assert_select '#contribution .link-problem', /reach 1 of your links.*broken/
+    assert_select '#repo_public .link-problem', /reach 1 .*broken 1 of your links took too long.*slow/
+
+    # Reloading or sharing the URL doesn't repeat old results
+    get shown
+    assert_select '.link-problem', 0
+
+    # Ignore nonsense
+    save.call
+    get shown.sub(/\?.*/, '?links_failed=contribution_justification.9~x.1~user_id.1~repo_public_justification.0&links_slow[a]=b')
+    assert_response :success
     assert_select '.link-problem', 0
   end
 

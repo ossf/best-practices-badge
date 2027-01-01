@@ -156,6 +156,7 @@
 
     </div><%# end of existing column %>
     <div class="col-xs-12"><%# new section for justification and rule %>
+    <%= link_problem_note(justification_symbol) %>
 
     <% # Use precomputed symbol to avoid string concatenation
        justification_symbol = criterion.justification_symbol
@@ -170,7 +171,6 @@
         <% end # cache 'markdown'
          end # if..presence
        else %>
-      <%= link_problem_note(justification_symbol) %>
       <%= f.text_area justification_symbol,
                       class: 'justification-text', hide_label: true,
                       lang: project.entry_locale, spellcheck: true,

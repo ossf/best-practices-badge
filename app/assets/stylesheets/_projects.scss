@@ -199,7 +199,8 @@ tt {
   margin-bottom: 4px;
   overflow-wrap: anywhere; // URLs can be long
 
-  + .form-group .form-control {
+  // The first is for editing; the others are for viewing
+  + .form-group .form-control, + .justification-markdown, + .discussion-markdown {
     border: 2px solid #a94442;
     background-color: #fdf3f3;
   }

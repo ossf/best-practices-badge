@@ -65,12 +65,12 @@
 
             <div class="hidable-text-entry">
             <span><%= f.label :homepage_url, t('projects.form_basics.homepage_url.description') %></span>
+            <%= link_problem_note(:homepage_url) %>
             <% if view_only %>
               <div class="discussion-markdown" id="project_homepage_url">
                  <%= link_to_if project.contains_url?(project.homepage_url), project.homepage_url, project.homepage_url, rel: 'nofollow ugc' %>
               </div>
             <% else %>
-              <%= link_problem_note(:homepage_url) %>
               <%= f.text_field :homepage_url, skip_label: true, class: "form-control",
                                placeholder: t('projects.form_basics.homepage_url.placeholder'),
                                disabled: view_only %>
@@ -80,12 +80,12 @@
 
             <div class="hidable-text-entry">
             <span><%= f.label :repo_url, t('projects.form_basics.repo_url.description') %></span>
+            <%= link_problem_note(:repo_url) %>
             <% if view_only %>
               <div class="discussion-markdown" id="project_repo_url">
                  <%= link_to_if project.contains_url?(project.repo_url), project.repo_url, project.repo_url, rel: 'nofollow ugc' %>
               </div>
             <% else %>
-              <%= link_problem_note(:repo_url) %>
               <%= f.text_field :repo_url, class:"form-control",
                                skip_label: true,
                                placeholder:t('projects.form_basics.repo_url.placeholder'),

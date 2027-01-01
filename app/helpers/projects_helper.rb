@@ -47,8 +47,8 @@ module ProjectsHelper
     )
   end
 
-  # A note to put just before a field's input, if the check after a save found
-  # problems with its links. CSS also highlights the input that follows it.
+  # A note to put just before a field's input or text, if the check after a
+  # save found problems with its links. CSS also highlights what follows it.
   # Unlike the flash, this isn't stored in a cookie, so it lists every URL.
   # @param field [Symbol] member of ProjectLinkChecking::LINK_FIELDS
   # @return [ActiveSupport::SafeBuffer, nil] the note's HTML, nil if none
