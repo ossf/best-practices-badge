@@ -9,16 +9,11 @@ require 'test_helper'
 # Tests for the cached unfiltered projects-index count and its invalidation.
 # Transactional tests are disabled here because after_commit callbacks (which
 # perform the invalidation) do not fire when the surrounding test transaction
-# is rolled back. We clean up created rows and the cache key in teardown.
+# is rolled back. We clean up created rows in teardown.
 class ProjectCountCacheTest < ActiveSupport::TestCase
   self.use_transactional_tests = false
 
-  setup { Rails.cache.delete(Project::INDEX_COUNT_CACHE_KEY) }
-
-  teardown do
-    Project.where('name LIKE ?', 'CountCache %').delete_all
-    Rails.cache.delete(Project::INDEX_COUNT_CACHE_KEY)
-  end
+  teardown { Project.where('name LIKE ?', 'CountCache %').delete_all }
 
   test 'cached_index_count returns the total and populates the cache' do
     base = Project.count

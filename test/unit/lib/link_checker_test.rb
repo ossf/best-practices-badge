@@ -199,8 +199,6 @@ class LinkCheckerTest < ActiveSupport::TestCase
       assert_equal :inconclusive, checker.url_status("https://busy.example.org/#{i}")
     end
     assert_requested busy, times: 2
-  ensure
-    Rails.cache.delete(key)
   end
 
   test 'slow DNS cannot exceed the time limits' do
@@ -214,7 +212,6 @@ class LinkCheckerTest < ActiveSupport::TestCase
   end
 
   test 'a slow or missing page does not make its site dead' do
-    Rails.cache.delete(LinkChecker.dead_site_cache_key(URI('https://www.example.org/')))
     checker = LinkChecker.new(retries: 0, timeout_result: :timeout, skip_dead_sites: true)
     slow = 'https://www.example.org/slow'
     stub_request(:get, slow).to_raise(Net::ReadTimeout)

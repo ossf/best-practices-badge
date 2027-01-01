@@ -18,19 +18,11 @@ class ProjectLinkCheckingTest < ActiveSupport::TestCase
   HOME = 'https://www.example.org/' # perfect_passing's homepage, normalized
   REPO = 'https://www.example.org/code3'
 
-  # Hosts in the canaries and fixtures. Their fake DNS must not outlive
-  # these tests: other tests reach github.com through the same cache.
+  # Hosts in the canaries and fixtures
   EXTRA_HOSTS = %w[github.com www.google.com www.nasa.gov api.rubyonrails.org].freeze
-
-  teardown { EXTRA_HOSTS.each { |host| Rails.cache.delete("dns:#{host}") } }
 
   setup do
     stub_link_check_dns(*EXTRA_HOSTS)
-    # Other tests' saves may have cached results for these same URLs.
-    [DOC, HOME, REPO].each do |url|
-      Rails.cache.delete(LinkChecker.status_cache_key(url))
-      Rails.cache.delete(LinkChecker.dead_site_cache_key(URI(url)))
-    end
     @project = projects(:perfect_passing)
     # Met, and N/A, cite DOC (written with a fragment); Unmet cites it too.
     @project.update_columns(

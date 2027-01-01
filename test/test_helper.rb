@@ -205,17 +205,19 @@ module ActiveSupport
 
     # Add more helper methods to be used by all tests here...
 
+    # Tests must work in any order, but what we cache outlives a test, and we
+    # don't roll it back with the test's transaction. So start each test with
+    # an empty cache. This must be a setup block, not in the setup method
+    # below: blocks run before that method, and base class blocks run first,
+    # so a test's own setup blocks can still cache things (e.g., fake DNS).
+    setup { Rails.cache.clear }
+
     # Reset locale to English before each test to prevent locale state leakage
     # between tests (e.g., when a test logs in as a user with French preference)
     def setup
       @original_locale = I18n.locale
       # rubocop:disable-next Rails/I18nLocaleAssignment
       I18n.locale = :en
-      # The projects-index count cache key is process-global and is NOT rolled
-      # back with the test transaction, so clear it before each test to keep a
-      # stale count from leaking between tests. (after_commit invalidation does
-      # not fire under transactional tests, so we cannot rely on it here.)
-      Rails.cache.delete(Project::INDEX_COUNT_CACHE_KEY)
     end
 
     def teardown

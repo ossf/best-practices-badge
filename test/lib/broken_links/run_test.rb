@@ -527,8 +527,6 @@ class BrokenLinksRunTest < ActiveSupport::TestCase
 
     ProjectLinkChecking::LINK_CANARY_URLS.each { |url| stub_request(:get, url).to_return(status: 200) }
     assert_predicate checker, :network_ok?
-  ensure
-    %w[a.example.org b.example.org github.com www.google.com].each { |host| Rails.cache.delete("dns:#{host}") }
   end
 
   test 'site: reads projects by level' do

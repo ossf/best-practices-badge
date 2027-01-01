@@ -14,8 +14,6 @@ class LinkPrecheckerTest < ActiveSupport::TestCase
 
   setup do
     stub_link_check_dns
-    keys = [GOOD, BAD].map { |url| LinkChecker.status_cache_key(url) }
-    (keys + %w[link-prechecker/1 link-prechecker/2]).each { |key| Rails.cache.delete(key) }
     @good = stub_request(:get, GOOD).to_return(status: 200)
     @bad = stub_request(:get, BAD).to_return(status: 500)
   end
