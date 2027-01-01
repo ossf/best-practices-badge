@@ -17,7 +17,7 @@ class HowAccessRepoFilesDetective < Detective
   # Cannot override user input
   OVERRIDABLE_OUTPUTS = [].freeze
 
-  GITHUB_REPO = %r{https?://github.com/([\w\.-]*)/([\w\.-]*)}
+  GITHUB_REPO = %r{\Ahttps?://github\.com/([\w\.-]*)/([\w\.-]*)}
   def analyze(_evidence, current)
     repo_url = current[:repo_url]
     return {} if repo_url.blank?

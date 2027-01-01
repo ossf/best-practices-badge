@@ -33,6 +33,16 @@ class GithubBasicDetectiveTest < ActiveSupport::TestCase
     assert_equal @full_name, files[:repo_files][:value].instance_variable_get(:@fullname)
   end
 
+  test 'we only look for GitHub files if the repo is on GitHub' do
+    detective = HowAccessRepoFilesDetective.new
+    ['https://githubxcom/a/b', 'https://example.org/?u=https://github.com/a/b'].each do |repo_url|
+      assert_empty detective.analyze(@evidence, repo_url: repo_url), repo_url
+    end
+    ['http://github.com/a/b', 'https://github.com/a/b/tree/main'].each do |repo_url|
+      assert detective.analyze(@evidence, repo_url: repo_url).key?(:repo_files), repo_url
+    end
+  end
+
   # rubocop:disable-next Metrics/BlockLength
   test 'Mocked GitHub retrieves name, description (no emojis), and license' do
     VCR.use_cassette('unit_test_github_basic_detective') do
