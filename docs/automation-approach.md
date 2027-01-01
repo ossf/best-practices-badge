@@ -259,10 +259,10 @@ and Exit.
    cross-section fields that should not be applied here).
 3. Initializes `@overridden_fields`, `@automated_fields`, `@divergent_fields`
    to `{}`.
-4. `classify_chief_proposals(current_section_changes, user_set_values, track_automated:)`:
-   classifies into the three hashes. `user_set_values` is the snapshot of
-   what the user just typed (before Chief ran), used as the "original" for
-   comparison.
+4. `classify_chief_proposals(current_section_changes, original_values, track_automated:)`:
+   classifies into the three hashes. `original_values` is the snapshot of
+   every field in this section just before Chief ran (from
+   `capture_original_values`), including what the user just typed.
 5. `chief.apply_changes(@project, changes_to_apply)`: applies only forced
    proposals when `track_automated` is false; applies all proposals when
    true.
