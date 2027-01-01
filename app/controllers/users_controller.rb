@@ -288,7 +288,7 @@ class UsersController < ApplicationController
       @user = User.new(user_parameter_values)
       @user.provider = 'local'
       @user.preferred_locale = I18n.locale.to_s
-      @user.use_gravatar = @user.gravatar_exists? # this is local
+      @user.use_gravatar = @user.gravatar_exists? || false # this is local
       if @user.save
         @user.send_activation_email
       end
@@ -329,6 +329,11 @@ class UsersController < ApplicationController
     changes = cleanup_changes(
       @user.changes, old_email, @user.email_if_decryptable
     )
+    # If a new email address has no Gravatar (or we can't tell), we mustn't
+    # publish its MD5. So check before saving.
+    if @user.provider == 'local' && changes.key?('email') && @user.valid?
+      @user.use_gravatar = @user.gravatar_exists? || false
+    end
     if @user.save
       # We know the save actually succeeded here, not just that a PATCH
       # carrying a pending_resubmission_token arrived, so this is the right
@@ -354,7 +359,6 @@ class UsersController < ApplicationController
       # the change (e.g., because it's by an admin or by someone who broke
       # into their account), the user will know about it.
       UserMailer.user_update(@user, changes).deliver_now
-      @user.use_gravatar = @user.gravatar_exists? if @user.provider == 'local'
       flash[:success] = t('.profile_updated')
       locale_prefix = '/' + I18n.locale.to_s
       redirect_to "#{locale_prefix}/users/#{@user.id}"

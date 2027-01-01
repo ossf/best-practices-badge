@@ -517,16 +517,38 @@ class User < ApplicationRecord
     end
   end
 
+  # Seconds to wait for Gravatar. Users may be waiting too, so keep it short.
+  GRAVATAR_TIMEOUT = 3
+
+  GRAVATAR_EXISTS_BY_CODE = { 200 => true, 404 => false }.freeze
+
   # Checks if a Gravatar exists for this user's email address.
   # Uses HTTP HEAD request with ?d=404 to force 404 if no Gravatar exists.
-  # @return [Boolean] true if Gravatar exists
+  # @return [Boolean, nil] true if Gravatar exists, or nil if we can't tell
+  #   (e.g., Gravatar is down or is limiting our requests)
   def gravatar_exists?
     # The ?d=404 forces "not found" error code if none is found.
     # We use "head" because we don't need the full data at this point.
-    response = HTTParty.head(lookup_gravatar_url + '?d=404')
-    # Assume we won't be redirected if something is found, so the
-    # only thing we care about is if we get 200 (success) or not.
-    response.code == 200
+    response = HTTParty.head(lookup_gravatar_url + '?d=404', timeout: GRAVATAR_TIMEOUT)
+    GRAVATAR_EXISTS_BY_CODE[response.code]
+  rescue HTTParty::Error, SocketError, SystemCallError, Timeout::Error,
+         OpenSSL::SSL::SSLError, EOFError => e
+    Rails.logger.warn "Gravatar check failed: #{e.class}"
+    nil
+  end
+
+  # Correct use_gravatar for local users, since they can add or remove a
+  # Gravatar without telling us. If we can't tell, we change nothing.
+  # @return [void]
+  def self.fix_use_gravatar
+    where(provider: 'local').find_each do |user|
+      exists = user.gravatar_exists?
+      next if exists.nil? || exists == user.use_gravatar
+
+      # This isn't a change by the user, so don't change updated_at.
+      # rubocop:disable-next Rails/SkipsModelValidations
+      user.update_column(:use_gravatar, exists)
+    end
   end
 
   # Creates and assigns the activation token and digest for email verification.

@@ -210,6 +210,31 @@ class UserTest < ActiveSupport::TestCase
                  users(:admin_user).lookup_gravatar_url(decryption_available: false)
   end
 
+  test 'gravatar_exists? is nil if we cannot tell' do
+    user = users(:test_user)
+    url = "#{user.lookup_gravatar_url}?d=404"
+    { 200 => true, 404 => false, 429 => nil, 500 => nil }.each do |code, expected|
+      stub_request(:head, url).to_return(status: code)
+      actual = user.gravatar_exists?
+      assert expected == actual, "#{code} gave #{actual.inspect}"
+    end
+    stub_request(:head, url).to_timeout
+    assert_nil user.gravatar_exists?
+  end
+
+  test 'fix_use_gravatar corrects only local users whose answer we know' do
+    added, removed, unknown = User.where(provider: 'local').first(3)
+    github = users(:github_user)
+    stub_request(:head, /secure\.gravatar\.com/).to_return(status: 500)
+    stub_request(:head, "#{added.lookup_gravatar_url}?d=404").to_return(status: 200)
+    stub_request(:head, "#{removed.lookup_gravatar_url}?d=404").to_return(status: 404)
+    added.update_columns(use_gravatar: false)
+    [removed, unknown, github].each { |user| user.update_columns(use_gravatar: true) }
+    User.fix_use_gravatar
+    results = [added, removed, unknown, github].map { |user| user.reload.use_gravatar }
+    assert_equal [true, false, true, true], results
+  end
+
   test 'Bcrypt of text with full rounds' do
     ActiveModel::SecurePassword.min_cost = false
     assert_match(/\$2a\$/, User.digest('foobar'))
