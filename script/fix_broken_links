@@ -51,8 +51,13 @@ BrokenLinks::SafeOutput.install
 site = BrokenLinks::Site.new(options[:site])
 begin
   if options[:file]
-    puts site.replace_links(BrokenLinks::ChangeFile.read(options[:file]))
-    exit
+    results =
+      BrokenLinks::ChangeFile.read(options[:file]).group_by(&:first).values.flat_map do |changes|
+        site.replace_links(changes).each { |line| puts line }
+      end
+    verified = results.count { |line| line.start_with?('VERIFIED') }
+    puts "Changed and verified: #{verified} of #{results.size}"
+    exit(verified == results.size)
   end
 
   Rails.cache = ActiveSupport::Cache::MemoryStore.new # For DNS answers

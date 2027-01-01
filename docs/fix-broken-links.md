@@ -19,14 +19,17 @@ script/fix_broken_links --help
 ```
 
 It shows each change it would ask for, and writes them to
-`,broken-links/SITE/proposals-TIME.tsv`. To make those changes, give it that
-file (first delete any lines you don't like):
+`,broken-links/SITE/proposals-TIME.tsv`. Delete any lines there that you don't
+like, and then make the changes:
 
 ```sh
 script/fix_broken_links --apply-file FILE
 ```
 
 You can instead use `--apply` to make changes as it finds them, without review.
+Either way, it then reads each project back from the site, and says `VERIFIED`
+only if the new link is there and the old one isn't.
+
 Add `--production` to any of these to use the real site. See
 [Running it every day](#running-it-every-day) for when to use which.
 
@@ -259,9 +262,18 @@ so its history gets at most one new version. It says what it did with each
 change: `CHANGED` or `REJECTED (reason)`. It rejects a change if the field
 no longer has that link, or if the change would affect anything else in the
 text. It doesn't change any answers, the project's "last updated" time, or
-notify its owner.
+notify its owner. The script then checks the project's public JSON, and shows
+each `CHANGED` as `VERIFIED` or `NOT VERIFIED`.
+
+Heroku's connection to the site sometimes fails, so the script tries up to 3
+times. That's safe even if an earlier try made the changes: the site rejects
+them the second time, and the script shows `VERIFIED (reason)` because the new
+links are there.
 
 The new version in the project's history (from PaperTrail) has
 `whodunnit` 0. To undo a change, make a file like the proposals file (including
 its header line) with the old and new URLs swapped, and use `--apply-file`.
 That works only if the old URL is one we'd accept (e.g., `http` or `https`).
+
+Deploying to staging reloads its database from production, so that removes any
+changes you tried there.

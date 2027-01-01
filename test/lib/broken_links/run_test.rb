@@ -531,30 +531,40 @@ class BrokenLinksRunTest < ActiveSupport::TestCase
     %w[a.example.org b.example.org github.com www.google.com].each { |host| Rails.cache.delete("dns:#{host}") }
   end
 
-  test 'site: reads projects by level and sends changes to Heroku' do
+  test 'site: reads projects by level' do
     site = BrokenLinks::Site.new('staging', pause: 0)
     stub_request(:get, %r{\Ahttps://staging\.bestpractices\.dev/en/projects\.json}).to_return(body: '[]')
     stub_request(:get, /gteq=300.*page=1&/).to_return(body: '[{"id":1},{"id":2}]')
     stub_request(:get, /gteq=100.*page=1&/).to_return(body: '[{"id":3}]')
     assert_equal [1, 2, 3], site.badged_projects.pluck('id')
-    stub_request(:get, 'https://staging.bestpractices.dev/projects/9.json').to_return(body: '{"id":9}')
+    stub_request(:get, %r{/projects/9\.json\?uncached=\d+\z}).to_return(body: '{"id":9}')
     assert_equal 9, site.project(9)['id']
-    stub_request(:get, 'https://staging.bestpractices.dev/projects/8.json').to_return(status: 404)
+    stub_request(:get, %r{/projects/8\.json}).to_return(status: 404)
     assert_raises(BrokenLinks::Site::Error) { site.project(8) }
     assert_raises(ArgumentError) { BrokenLinks::Site.new('elsewhere') }
+  end
 
+  test 'site: sends changes to Heroku, and verifies them' do
+    site = BrokenLinks::Site.new('staging', pause: 0)
     commands = []
     success = true
-    results = [2, 1, 2, 0]
+    results = [%w[CHANGED REJECTED CHANGED], %w[CHANGED CHANGED], %w[CHANGED], []]
     run =
       lambda do |*command|
         commands << command
-        ["noise \xE2\r\n#{"CHANGED: x\r\n" * results.shift}", Struct.new(:success?).new(success)]
+        lines = results.shift.map { |result| "#{result}: x\r\n" }.join
+        ["noise \xE2\r\n#{lines}Errorcode: 0\r\n", Struct.new(:success?).new(success)]
       end
+    old = 'https://a.example.org/x'
+    new = "#{old}/new"
+    stub_request(:get, %r{/projects/7\.json}).to_return(body: { f: "See <#{new}>", g: "See #{old}", h: "#{old} #{new}" }.to_json)
+    stub_request(:get, %r{/projects/8\.json}).to_return(body: { homepage_url: new, f: nil }.to_json)
     # One request per project, even if a human reordered the file
-    changes = [[7, 'f', 'old1', 'new1'], [8, 'f', 'old', 'new'], [7, 'g', 'old2', 'new2']]
+    changes = [[7, 'f', old, new], [8, 'homepage_url', old, new], [7, 'g', old, new], [7, 'h', old, new], [8, 'f', old, new]]
     Open3.stub(:capture2e, run) do
-      assert_equal ['CHANGED: x'] * 3, site.replace_links(changes)
+      # We don't just believe CHANGED: we look at the project
+      assert_equal ['VERIFIED: x', 'REJECTED: x', 'NOT VERIFIED: x', 'VERIFIED: x', 'NOT VERIFIED: x'],
+                   site.replace_links(changes)
       success = false
       assert_raises(BrokenLinks::Site::Error) { site.replace_links(changes) }
       success = true # But it didn't tell us about every change
@@ -563,8 +573,32 @@ class BrokenLinksRunTest < ActiveSupport::TestCase
     assert_equal 'staging-bestpractices', commands.first[1]
     sent = commands.first(2).map { |c| JSON.parse(Base64.urlsafe_decode64(c.last.delete_prefix('EDITS='))) }
     assert_equal [
-      { 'project' => 7, 'edits' => [%w[f old1 new1], %w[g old2 new2]] }, { 'project' => 8, 'edits' => [%w[f old new]] }
+      { 'project' => 7, 'edits' => [['f', old, new], ['g', old, new], ['h', old, new]] },
+      { 'project' => 8, 'edits' => [['homepage_url', old, new], ['f', old, new]] }
     ], sent
+  end
+
+  test 'site: try again only if the connection to Heroku failed' do
+    site = BrokenLinks::Site.new('staging', pause: 0)
+    old = 'https://a.example.org/x'
+    new = "#{old}/new"
+    stub_request(:get, %r{/projects/7\.json}).to_return(body: { f: new }.to_json)
+    failed = ["Error: Could not connect to dyno!\n", false]
+    send =
+      lambda do |*outputs|
+        run = ->(*) { outputs.shift.then { |output, success| [output, Struct.new(:success?).new(success)] } }
+        result = nil
+        capture_io { Open3.stub(:capture2e, run) { result = site.replace_links([[7, 'f', old, new]]) } }
+        result
+      ensure
+        assert_empty outputs
+      end
+    assert_equal ['VERIFIED: x'], send.call(failed, failed, ["CHANGED: x\nErrorcode: 0\n", true])
+    # An earlier try made the change, but the connection failed before we knew
+    assert_equal ['VERIFIED (not there): x'], send.call(failed, ["REJECTED (not there): x\nErrorcode: 0\n", true])
+    assert_raises(BrokenLinks::Site::Error) { send.call(failed, failed, failed) }
+    # It ran, and failed
+    assert_raises(BrokenLinks::Site::Error) { send.call(["Errorcode: 1\n", false]) }
   end
 
   # Stands in for Heroku: a shell on a real terminal
