@@ -1560,9 +1560,7 @@ task change_owner: :environment do
     puts('No change, nothing done')
   else
     project.user_id = new_owner_id
-    # Don't change updated_at; Project#entry_license uses it to determine
-    # which license the submitter agreed to.
-    project.save!(touch: false)
+    project.save!(touch: project.update_time_should_change?)
     puts("Revert with: rake change_owner -- #{project.id} #{old_owner_id}")
   end
   # Rake tries to run the arguments which is annoying.

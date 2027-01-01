@@ -656,11 +656,12 @@ class Project < ApplicationRecord
 
   # Determines the license of this entry's data. Submitters agree to the
   # license in effect when they save, so it depends on updated_at.
+  # @param agreed_at [Time] when the submitter agreed to the license
   # @return [String] SPDX license expression (a key of ENTRY_LICENSE_FIELDS)
-  def entry_license
-    if updated_at >= ENTRY_LICENSE_CDLA_PERMISSIVE_20_DATE
+  def entry_license(agreed_at = updated_at)
+    if agreed_at >= ENTRY_LICENSE_CDLA_PERMISSIVE_20_DATE
       'CDLA-Permissive-2.0'
-    elsif updated_at >= ENTRY_LICENSE_EXPLICIT_DATE
+    elsif agreed_at >= ENTRY_LICENSE_EXPLICIT_DATE
       'CC-BY-3.0+'
     else
       # This is older data and the user didn't indicate anything,
@@ -668,6 +669,24 @@ class Project < ApplicationRecord
       # otherwise noted it's released under CC-BY-3.0 only.
       'CC-BY-3.0'
     end
+  end
+
+  # Should saving the current changes also change updated_at? Almost always.
+  # Use this (as save's "touch") wherever someone can change the owner.
+  #
+  # The exception is when only the owner changed, and the entry was last
+  # updated under an older license. We use updated_at to determine the
+  # license that the submitter agreed to (see entry_license), and we don't
+  # ask anyone to agree to a license when changing the owner. So if we
+  # changed updated_at, we'd claim a newer license that nobody agreed to.
+  #
+  # Otherwise we do change updated_at when the owner changes, because that's
+  # a big change, and updated_at also affects reminders, the feed, and
+  # statistics. We never prevent an ownership change, and PaperTrail always
+  # records it.
+  # @return [Boolean] true if we should change updated_at
+  def update_time_should_change?
+    changed != ['user_id'] || entry_license == entry_license(Time.now.utc)
   end
 
   # Determines which field to display for the data license.

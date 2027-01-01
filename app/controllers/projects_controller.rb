@@ -774,6 +774,7 @@ class ProjectsController < ApplicationController
       final_project_params.each do |key, user_value| # mass assign
         @project[key] = user_value
       end
+      touch = @project.update_time_should_change? # Ask before we change other fields
 
       # Capture what the user just set (BEFORE Chief runs)
       user_set_values = {}
@@ -807,7 +808,7 @@ class ProjectsController < ApplicationController
         # The project model's "save" method updates the various
         # percentage values (via a `before_save`), so we can depend on them
         # after saving.
-        if @project.save
+        if @project.save(touch: touch)
           # Check links after the edits are safely persisted.
           check_saved_links
           successful_update(format, old_badge_level, @criteria_level)

@@ -1319,6 +1319,41 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert_equal @project.user_id, @admin.id
   end
 
+  # The permissions form doesn't ask anyone to agree to a newer license.
+  test 'changing only the owner never changes the license' do
+    log_in_as(@user)
+    {
+      '2016-01-01T00:00:00Z' => ['CC-BY-3.0', false],
+      '2024-08-23T11:59:59Z' => ['CC-BY-3.0+', false],
+      '2024-08-23T12:00:00Z' => ['CDLA-Permissive-2.0', true]
+    }.each do |updated_at, (license, touched)|
+      # We tidy this homepage_url when saving; that isn't a change by the user.
+      @project.update_columns(
+        user_id: @user.id, updated_at: updated_at, homepage_url: 'https://www.example.com/'
+      )
+      assert_difference('@project.versions.count', 1) do
+        patch "/en/projects/#{@project.id}/permissions", params: {
+          project: { user_id: @admin.id, user_id_repeat: @admin.id }
+        }
+      end
+      @project.reload
+      assert_equal @admin.id, @project.user_id
+      assert_equal license, @project.entry_license
+      assert_equal touched, @project.updated_at != Time.iso8601(updated_at), updated_at
+    end
+  end
+
+  test 'changing the owner and an answer uses the current license' do
+    log_in_as(@user)
+    @project.update_columns(updated_at: '2016-01-01T00:00:00Z')
+    patch "/en/projects/#{@project.id}/passing", params: {
+      project: { user_id: @admin.id, user_id_repeat: @admin.id, name: 'New name' }
+    }
+    @project.reload
+    assert_equal [@admin.id, 'New name'], [@project.user_id, @project.name]
+    assert_equal 'CDLA-Permissive-2.0', @project.entry_license
+  end
+
   # Don't allow users other than admin or owner to change the owner.
   test 'Normal user cannot change ownership of a project they do not own' do
     test_user = users(:test_user_mark)
