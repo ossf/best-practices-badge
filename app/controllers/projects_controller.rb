@@ -2492,7 +2492,7 @@ class ProjectsController < ApplicationController
         "fields=#{@overridden_fields.keys.join(',')}"
       )
       render :edit
-    elsif params[:continue]
+    elsif params[:continue].present?
       flash.now[:info] = t('projects.edit.successfully_updated')
       render :edit
     else

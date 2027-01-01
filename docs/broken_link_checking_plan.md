@@ -630,10 +630,10 @@ It works this way:
 * We don't use the in-memory cache for this, because another dyno might
   answer the next request. The flash is stored in the session cookie, which
   can't exceed 4 KB, so it has the whole warning only if that's short
-  (`LINK_WARNING_MAX_BYTES`); otherwise, the page shows the URL's list. We ignore the URL's list unless there's
-  a flash message from the save, so reloading or sharing it doesn't show old
-  results. It contains no links, so nobody can use it to add a link or text
-  to our page.
+  (`LINK_WARNING_MAX_BYTES`); otherwise, the page shows the URL's list. We
+  ignore the URL's list unless there's a flash message, so reloading or
+  sharing it doesn't show old results. It contains no links, so nobody can
+  use it to add a link or text to our page.
 
 The cost is up to 10 seconds added to a "Submit (and exit)" on a
 form with many URLs. The pre-check makes that less likely.

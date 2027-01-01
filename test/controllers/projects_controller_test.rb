@@ -1648,6 +1648,21 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert_select '.alert-warning', /now: contribution #1; repo_public #2;/
   end
 
+  test 'an empty "continue" means to exit, so its warning is shown once' do
+    log_in_as(@project.user)
+    checker = Object.new
+    checker.define_singleton_method(:url_status) { |_url| :fail }
+    LinkChecker.stub(:new, ->(*) { checker }) do
+      patch "/en/projects/#{@project.id}/passing/edit",
+            params: { continue: '', project: { test_justification: 'https://example.org/broken' } }
+    end
+    assert_response :redirect
+    follow_redirect!
+    assert_select '.alert-warning', 1
+    get "/en/projects/#{@project.id}/passing"
+    assert_select '.alert-warning', 0
+  end
+
   test 'which links a save checks depends on the button and the form' do
     log_in_as(@project.user)
     get "/en/projects/#{@project.id}/passing/edit"
