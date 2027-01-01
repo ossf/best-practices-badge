@@ -503,6 +503,16 @@ function ToggleExpandAllPanels(e) {
   expandAllPanels();
 }
 
+// Tell the browser to leave room for our fixed header whenever it scrolls
+// to something, so that the header doesn't cover it. This matters even when
+// our code isn't involved, e.g., if you press Enter in the URL bar when it
+// already has an anchor. We measure the header because its height varies
+// (e.g., it can wrap on a narrow screen).
+function reserveHeaderSpace() {
+  var height = $('.navbar-fixed-top').outerHeight() || 0;
+  document.documentElement.style.scrollPaddingTop = height + 'px';
+}
+
 function scrollToAnchor() {
   var hash = window.location.hash;
   if (!hash) {
@@ -513,16 +523,8 @@ function scrollToAnchor() {
   if (!$target.length) {
     return;
   }
-  var scrollPosition = $target.offset().top;
-
-  // Correct for navbar if present so the navbar doesn't cover it
-  var $navbar = $('.navbar-fixed-top');
-  if ($navbar) {
-    var navbarHeight = $navbar.length ? $navbar.outerHeight() : 100;
-    scrollPosition -= navbarHeight;
-  }
-
-  $('html, body').animate({scrollTop: scrollPosition}, 0);
+  reserveHeaderSpace();
+  $target[0].scrollIntoView();
 }
 
 function showHash() {
@@ -793,6 +795,12 @@ function setupProjectForm() {
   }
 
   getAllPanelsReady();
+
+  // Also do this whenever the header's height changes
+  $('.navbar-fixed-top').each(function() {
+    new window.ResizeObserver(reserveHeaderSpace)
+      .observe(this, { box: 'border-box' });
+  });
 
   // Handle anchor on page load/refresh
   showHash();
