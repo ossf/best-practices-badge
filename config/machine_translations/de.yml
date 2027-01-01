@@ -51,11 +51,18 @@ de:
         divergent_detail: Automatisierung hat stattdessen %{status}.%{justification_part} ermittelt
         divergent_justification_part: " %{justification}"
         divergent_proposed_value: 'Automatisierungsvorschlag: %{proposed_value}'
+        proposals_ignored: 'Wir haben einige Vorschläge in dieser URL ignoriert: %{fields}. Wir ignorieren einen Vorschlag, wenn sein Status ungültig ist, wenn er nicht zu diesem Abschnitt gehört oder wenn bereits eine abweichende Begründung vorhanden ist und die URL diese nicht überschreibt.'
+        long_url: Diese URL ist über 2.000 Zeichen lang. Wir akzeptieren das, aber manche anderen Programme schneiden lange URLs ab, bevor sie uns erreichen. Prüfen Sie daher, ob alle Vorschläge der URL hier angekommen sind. Falls nicht, verwenden Sie mehrere kürzere URLs.
       save_and_continue_tooltip: Führt Automatisierung aus, um unbekannte Werte zu füllen
-      automation_hint_html: Sie können Tools und KI-Systeme nutzen, um Änderungen über eine einfache URL vorzuschlagen, z. B. <tt>https://%{badge_hostname}/%{app_locale}/projects/%{project_id}/choose/edit?osps_ac_01_01_status=Met&amp;osps_ac_01_01_justification=GitHub+enforced</tt>. Wie das geht, erfahren Sie in unserem <a href="%{automation_proposals_url}">Automatisierungsvorschlagssystem</a>.
+      automation_hint_html: Sie können Werkzeuge und KI-Systeme verwenden, um Änderungen über eine einfache URL vorzuschlagen, wie zum Beispiel <tt>https://%{badge_hostname}/%{app_locale}/projects/%{project_id}/choose/edit?contribution_status=Met&amp;contribution_justification=See+https%3A%2F%2Fexample.org%2FCONTRIBUTING.md</tt>. Wie das geht, erfahren Sie in unserem <a href="%{automation_proposals_url}">System für Automatisierungsvorschläge</a>. Jedes Kriterium sollte eine Begründung haben, die spezifisch für dieses Projekt ist und Hyperlink(s) zu öffentlich sichtbaren, projektspezifischen Belegen enthält (z. B. die Datei, das Dokument oder die Seite, die die Antwort stützt), nicht nur eine bloße Schlussfolgerung.
+      link_problems:
+        fail: 'Wir konnten %{total} Ihrer Links gerade nicht erreichen; bitte überprüfen Sie diese: %{urls}'
+        timeout: 'Die Antwort von %{total} Ihrer Links hat gerade zu lange gedauert, sodass wir nicht feststellen konnten, ob sie funktionieren; bitte überprüfen Sie diese: %{urls}'
+      submit_and_exit_tooltip: Speichert und prüft dann die Links in diesem Formular (oder ALLE Links des Projekts, wenn Sie nichts geändert haben)
     show:
       section_selector: Abschnitt
       cdla_permissive_20_html: Diese Daten sind unter der <a href="https://cdla.dev/permissive-2-0/" >Community Data License Agreement – Permissive, Version 2.0 (CDLA-Permissive-2.0)</a> verfügbar. Dies bedeutet, dass ein Datenempfänger die Daten mit oder ohne Änderungen weitergeben darf, solange der Datenempfänger den Text dieser Vereinbarung mit den weitergegebenen Daten zur Verfügung stellt. Bitte nennen Sie %{user} und die OpenSSF Best Practices Badge-Mitwirkenden als Urheber.<br><br>
+      markdown_justification_note: Jedes Kriterium sollte eine Begründung haben, die spezifisch für dieses Projekt ist und Hyperlink(s) zu öffentlich sichtbaren, projektspezifischen Belegen enthält (z. B. die Datei, das Dokument oder die Seite, die die Antwort stützt), nicht nur eine bloße Schlussfolgerung. Wie Sie Antworten vorschlagen können, erfahren Sie unter %{automation_proposals_url}
     form_early:
       got_baseline_badge:
         description_1: 'Wenn dies Ihr Projekt ist, zeigen Sie bitte Ihren Baseline-Badge-Status auf Ihrer Projektseite! Der Baseline-Badge-Status sieht so aus:'
@@ -79,6 +86,7 @@ de:
       entry_locale:
         description: Welche Sprache wird für die Beschreibung und Begründungen dieses Badge-Eintrags verwendet?
         details: Wählen Sie die Sprache aus, die für die Projektbeschreibung und den Begründungstext der Kriterien verwendet wird. Dies hilft Browser-Übersetzungstools, die Sprache dieses Inhalts korrekt zu identifizieren. Die meisten Projekte verwenden Englisch.
+      broken_link: Defekter Link (schlägt seit %{date} fehl)
     new:
       reminder_email_html: Wenn Ihr Projekt noch kein Badge erhalten hat und Sie seit mindestens 30 Tagen keine Änderungen vorgenommen haben, senden wir Ihnen eine Erinnerungs-E-Mail (Sie können Erinnerungen jederzeit deaktivieren, wenn Sie möchten).
       github_repo_label: Ein GitHub-Repository auswählen (optional)
@@ -108,6 +116,39 @@ de:
       am %{effective_date} verloren gehen könnte, wenn aktualisierte Kriterien in Kraft treten.
       Bitte überprüfen Sie Ihren Abzeichen-Eintrag unter der folgenden URL vor diesem Datum:
     warned_level_message_no_date: 'Dies ist eine Vorabankündigung, dass das "%{old_level}"-Abzeichen Ihres Projekts verloren gehen könnte, wenn aktualisierte Kriterien in Kraft treten. Bitte überprüfen Sie Ihren Badge-Eintrag unter der folgenden URL:'
+    subject_broken_links: Defekte Links im Badge-Eintrag von %{project_name} festgestellt
+    broken_links_body_html: |-
+      <h1>Defekte Links in %{project_name}</h1>
+      <p>
+      Unsere automatischen Prüfungen haben ergeben, dass diese Links in Ihrem
+      OpenSSF-Best-Practices-Badge-Eintrag für "%{project_name}" unter
+      <a href="%{project_info_url}">%{project_info_url}</a>
+      über mehrere Tage hinweg wiederholt fehlgeschlagen sind. Wir haben noch
+      nichts geändert.
+      </p>
+    broken_links_body_text: |-
+      Unsere automatischen Prüfungen haben ergeben, dass diese Links in Ihrem
+      OpenSSF-Best-Practices-Badge-Eintrag für "%{project_name}" unter
+      %{project_info_url}
+      über mehrere Tage hinweg wiederholt fehlgeschlagen sind. Wir haben noch
+      nichts geändert.
+    broken_link_item: "%{url} (verwendet in %{places}; schlägt seit %{first_failed_on} fehl; wir markieren ihn am oder nach dem %{deadline} als defekt)"
+    broken_links_after_html: |-
+      <p>
+      Wenn ein Link wieder funktioniert oder Sie ihn ersetzen, passiert nichts weiter.
+      Andernfalls markieren wir einen Link in einer Begründung dort als defekt.
+      Wenn keiner der Links dieser Begründung funktioniert, ändern wir
+      möglicherweise auch das betreffende Kriterium von "Erfüllt" auf "?". Neben
+      der URL Ihrer Homepage oder Ihres Repositorys zeigen wir einen Hinweis auf
+      den defekten Link an; diese URLs ändern wir niemals selbst.
+      </p>
+    broken_links_after_text: |-
+      Wenn ein Link wieder funktioniert oder Sie ihn ersetzen, passiert nichts weiter.
+      Andernfalls markieren wir einen Link, der in einer Begründung steht, dort als defekt.
+      Wenn keiner der Links dieser Begründung funktioniert, ändern wir möglicherweise auch
+      dieses Kriterium von "Erfüllt" auf "?". Bei der URL Ihrer Homepage oder Ihres
+      Repositorys zeigen wir daneben einen Hinweis auf den defekten Link an; diese URLs
+      ändern wir niemals selbst.
   criteria:
     '0':
       maintained:
@@ -412,6 +453,7 @@ de:
       osi_approved: Die %{license}-Lizenz ist von der Open Source Initiative (OSI) genehmigt.
       osi_approved_repository: Die %{license}-Lizenz für den Repository-Inhalt ist von der Open Source Initiative (OSI) genehmigt.
       not_in_osi_list: Lizenz wurde nicht in der OSI-Liste gefunden.
+      not_oss: "%{license} ist keine Lizenz für Open-Source-Software. Falls dies nicht die Lizenz dieses Projekts ist, korrigieren Sie bitte das Lizenzfeld."
     hardened_sites:
       all_headers_found: Alle erforderlichen Security-Hardening-Header gefunden.
       headers_missing: 'Erforderliche Security-Hardening-Header fehlen: '
@@ -454,3 +496,10 @@ de:
     last: Letzte
   sessions:
     login_failed: Entschuldigung, dieser Anmeldeversuch konnte nicht abgeschlossen werden. Bitte versuchen Sie es erneut.
+    auto_logged_out: Sie wurden automatisch abgemeldet. Bitte melden Sie sich an, um fortzufahren.
+    csrf_failed_retry: Das hat nicht geklappt, weil sich Ihre Sitzung geändert hat. Bitte versuchen Sie es erneut.
+    resubmission_restored: Sie wurden abgemeldet, bevor dies gespeichert werden konnte. Wir haben Ihre Eingaben unten wieder eingetragen; bitte prüfen Sie sie und speichern Sie erneut.
+    resubmission_sensitive_dropped: Die Änderung Ihrer E-Mail-Adresse und/oder Ihres Passworts konnte hier nicht wiederhergestellt werden; bitte geben Sie sie bei Bedarf separat erneut ein.
+    login_rate_limited: Zu viele Anmeldungen bei diesem Konto in letzter Zeit. Bitte warten Sie eine Minute und versuchen Sie es erneut.
+    github_nickname_changed: Ihr GitHub-Benutzername hat sich von %{old_nickname} in %{new_nickname} geändert.
+  rate_limited: Zu viele Versuche in letzter Zeit. Bitte warten Sie eine Weile und versuchen Sie es erneut.

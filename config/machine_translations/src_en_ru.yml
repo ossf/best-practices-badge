@@ -9,6 +9,12 @@ en:
 
       '
     login_failed: Sorry, that login attempt could not be completed. Please try again.
+    auto_logged_out: You were automatically logged out, please log in to continue.
+    csrf_failed_retry: That didn't go through because your session changed. Please try again.
+    resubmission_restored: You were logged out before this could be saved. We filled in what you typed below; review it and save again.
+    resubmission_sensitive_dropped: Your email and/or password change couldn't be restored here; please re-enter it separately if needed.
+    login_rate_limited: Too many recent logins for this account. Please wait a minute and try again.
+    github_nickname_changed: Your GitHub username changed from %{old_nickname} to %{new_nickname}.
   unsubscribe:
     header: Unsubscribe
     description: We're sorry you no longer want to receive notifications. If you are certain, please confirm your notification unsubscribe request.
@@ -86,11 +92,18 @@ en:
         divergent_detail: Automation instead determined %{status}.%{justification_part}
         divergent_justification_part: " %{justification}"
         divergent_proposed_value: 'Automation suggested: %{proposed_value}'
+        proposals_ignored: 'We ignored some proposals in this URL: %{fields}. We ignore a proposal if its status isn''t valid, if it isn''t in this section, or if there''s already a different justification and the URL doesn''t override it.'
+        long_url: This URL is over 2,000 characters long. We accept that, but some other programs cut off long URLs before they reach us, so check that all its proposals are here. If not, use several shorter URLs.
       save_and_continue_tooltip: Runs automation to fill unknown values
-      automation_hint_html: You can use tools and AI systems to propose changes via a simple URL, such as <tt>https://%{badge_hostname}/%{app_locale}/projects/%{project_id}/choose/edit?osps_ac_01_01_status=Met&amp;osps_ac_01_01_justification=GitHub+enforced</tt>. See our <a href="%{automation_proposals_url}">automation proposals system</a> for how to do that.
+      automation_hint_html: You can use tools and AI systems to propose changes via a simple URL, such as <tt>https://%{badge_hostname}/%{app_locale}/projects/%{project_id}/choose/edit?contribution_status=Met&amp;contribution_justification=See+https%3A%2F%2Fexample.org%2FCONTRIBUTING.md</tt>. See our <a href="%{automation_proposals_url}">automation proposals system</a> for how to do that. Each criterion should have a justification that's specific to this project and has hyperlink(s) to publicly visible, project-specific evidence (e.g., the file, document, or page that supports the answer), not just a stated conclusion.
+      link_problems:
+        fail: 'We couldn''t reach %{total} of your links just now; please check them: %{urls}'
+        timeout: "%{total} of your links took too long to answer just now, so we couldn't tell if they work; please check them: %{urls}"
+      submit_and_exit_tooltip: Saves, then checks the links on this form (or ALL of the project's links if you haven't changed anything)
     show:
       section_selector: Section
       cdla_permissive_20_html: This data is available under the <a href="https://cdla.dev/permissive-2-0/" >Community Data License Agreement – Permissive, Version 2.0 (CDLA-Permissive-2.0)</a>. This means that a Data Recipient may share the Data, with or without modifications, so long as the Data Recipient makes available the text of this agreement with the shared Data. Please credit %{user} and the OpenSSF Best Practices badge contributors.<br><br>
+      markdown_justification_note: Each criterion should have a justification that's specific to this project and has hyperlink(s) to publicly visible, project-specific evidence (e.g., the file, document, or page that supports the answer), not just a stated conclusion. To propose answers, see %{automation_proposals_url}
     form_early:
       level:
         baseline-1: Baseline Level 1
@@ -110,6 +123,7 @@ en:
       entry_locale:
         description: What language is used for this badge entry's description and justifications?
         details: Select the language used for the project description and criterion justification text. This helps browser translation tools correctly identify the language of this content. Most projects use English.
+      broken_link: Broken link (failing since %{date})
     misc:
       reminder_notification_note:
         title: Email Notification Settings
@@ -138,6 +152,37 @@ en:
       This is an advance notice that your project's "%{old_level}" badge may be
       lost when updated criteria take effect.
       Please review your badge entry at the following URL:
+    subject_broken_links: Broken links detected in %{project_name} badge entry
+    broken_links_body_html: |-
+      <h1>Broken links in %{project_name}</h1>
+      <p>
+      Our automated checks have found that these links in your OpenSSF
+      Best Practices badge entry for "%{project_name}" at
+      <a href="%{project_info_url}">%{project_info_url}</a>
+      have failed repeatedly over several days. We haven't changed
+      anything yet.
+      </p>
+    broken_links_body_text: |-
+      Our automated checks have found that these links in your OpenSSF
+      Best Practices badge entry for "%{project_name}" at
+      %{project_info_url}
+      have failed repeatedly over several days. We haven't changed
+      anything yet.
+    broken_link_item: "%{url} (used in %{places}; failing since %{first_failed_on}; we'll mark it broken on or after %{deadline})"
+    broken_links_after_html: |-
+      <p>
+      If a link works again, or you replace it, nothing more happens.
+      Otherwise, for a link in a justification, we'll mark it broken there.
+      If none of that justification's links work, we may also change that
+      criterion from Met to "?". For your home page or repository URL, we'll
+      show a broken-link note next to it; we never change those ourselves.
+      </p>
+    broken_links_after_text: |-
+      If a link works again, or you replace it, nothing more happens.
+      Otherwise, for a link in a justification, we'll mark it broken there.
+      If none of that justification's links work, we may also change that
+      criterion from Met to "?". For your home page or repository URL, we'll
+      show a broken-link note next to it; we never change those ourselves.
   criteria:
     baseline-1:
       osps_ac_01_01:
@@ -436,6 +481,7 @@ en:
       osi_approved: The %{license} license is approved by the Open Source Initiative (OSI).
       osi_approved_repository: The %{license} license for the repository contents is approved by the Open Source Initiative (OSI).
       not_in_osi_list: Did not find license in the OSI list.
+      not_oss: "%{license} isn't an open source software license. If it isn't this project's license, please correct the license field."
     hardened_sites:
       all_headers_found: Found all required security hardening headers.
       headers_missing: 'Required security hardening headers missing: '
@@ -471,3 +517,4 @@ en:
   pagination:
     first: First
     last: Last
+  rate_limited: Too many recent attempts. Please wait a while and try again.
