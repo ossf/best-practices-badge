@@ -146,6 +146,26 @@ require 'uri'
 # PaperTrail doesn't cause a crash in the various tests, and that's worth
 # checking.
 
+# Fail any test where a detective could override an answer without listing that
+# field in OVERRIDABLE_OUTPUTS, since "Save and exit" could then skip it.
+# We ignore values that aren't answers (e.g., repo_files).
+module CheckOverridableOutputs
+  def analyze(*)
+    results = super
+    undeclared =
+      (results || {}).select do |field, data|
+        data[:confidence].to_f >= Chief::CONFIDENCE_OVERRIDE &&
+          Chief::ALLOWED_FIELDS.include?(field)
+      end.keys - self.class::OVERRIDABLE_OUTPUTS
+    return results if undeclared.empty?
+
+    # This isn't a StandardError, so the code we're testing won't rescue it.
+    raise Minitest::Assertion,
+          "#{self.class} must list #{undeclared.join(', ')} in OVERRIDABLE_OUTPUTS"
+  end
+end
+Chief::ALL_DETECTIVES.each { |detective| detective.prepend(CheckOverridableOutputs) }
+
 module ActiveSupport
   # rubocop: disable-next Metrics/ClassLength
   class TestCase
