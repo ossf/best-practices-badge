@@ -3162,6 +3162,19 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert_not_requested :get, %r{api\.github\.com/repos/bestpracticestest/permissions-form/contents}
   end
 
+  test 'saving reports forced changes to answers that were not submitted' do
+    use_repo_without_license_file('unsubmitted-answers')
+    log_in_as(@project.user)
+    patch "/en/projects/#{@project.id}/passing.json", params: { project: { name: 'New name' } }
+    assert_response :success
+    assert_equal CriterionStatus::UNMET, @project.reload.license_location_status
+    overridden = response.parsed_body.dig('automation', 'overridden') || []
+    change = overridden.find { |item| item['field'] == 'license_location_status' }
+    assert_not_nil change, 'we changed an answer without reporting it'
+    assert_equal CriterionStatus::MET, change['old_value']
+    assert_equal CriterionStatus::UNMET, change['new_value']
+  end
+
   test 'run_save_automation: forced proposal IS applied on save-and-exit' do
     log_in_as(@user)
     controller = ProjectsController.new

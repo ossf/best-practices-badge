@@ -2168,26 +2168,10 @@ class ProjectsController < ApplicationController
     @divergent_fields  = {}
   end
 
-  # Capture original field values for this level before automation
-  # @return [Hash] Field name => current value
+  # Capture this section's values before automation changes them
+  # @return [Hash{Symbol => Object}] Field name => current value
   def capture_original_values
-    original = {}
-    # Convert level to internal format for Criteria.active
-    internal_level = criteria_level_to_internal(@criteria_level)
-    Criteria.active(internal_level).each do |criterion|
-      # Capture both status and justification for criteria
-      status_field = :"#{criterion.name}_status"
-      justification_field = :"#{criterion.name}_justification"
-      original[status_field] = @project.public_send(status_field)
-      original[justification_field] = @project.public_send(justification_field) if @project.respond_to?(justification_field)
-    end
-
-    # Also capture non-criteria fields that can be automated
-    ALWAYS_AUTOMATABLE.each do |field_name|
-      original[field_name] = @project.public_send(field_name) if @project.respond_to?(field_name)
-    end
-
-    original
+    fields_for_current_section.index_with { |field| @project[field] }
   end
 
   # Parse a proposed status value from a URL parameter, returning nil for
@@ -2288,7 +2272,10 @@ class ProjectsController < ApplicationController
     # track_automated controls whether yellow and ≠ are recorded (suppressed on
     # save-and-exit since non-forced results haven't been reviewed by the user).
     init_automation_fields
-    classify_chief_proposals(current_section_changes, user_set_values,
+    # Compare with the whole section, not just user_set_values: automation can
+    # also change fields that weren't submitted (e.g., using our API), and we
+    # must report that.
+    classify_chief_proposals(current_section_changes, capture_original_values,
                              track_automated: track_automated)
 
     # On save-and-exit (track_automated: false), only apply FORCED proposals.
