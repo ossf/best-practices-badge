@@ -1571,7 +1571,7 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
       }
     end
     assert_redirected_to "/en/projects/#{@project.id}/passing?links_failed=contribution_justification:1"
-    assert_equal "Links we couldn't reach just now: ….", flash[:warning]
+    assert_equal "Links we couldn't reach just now: contribution #1 (#{broken_url}).", flash[:warning]
     @project.reload
     assert_equal "See #{broken_url}", @project.contribution_justification
     assert_nil @project.pending_findings
@@ -1599,8 +1599,8 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert_select '#contribution .link-problem + .form-group textarea.form-control'
     assert_select '#contribution .link-problem',
                   /couldn't reach just now: #1\. Links that took too long to answer just now: #2\./
-    assert_select '.alert-warning', "Links we couldn't reach just now: homepage_url #1; contribution #1. " \
-                                    'Links that took too long to answer just now: contribution #2.'
+    assert_select '.alert-warning', "Links we couldn't reach just now: homepage_url #1 (#{broken}); contribution #1 (#{broken}). " \
+                                    "Links that took too long to answer just now: contribution #2 (#{slow})."
     # Later views have nothing to mark
     get "/en/projects/#{@project.id}/passing/edit"
     assert_select '.link-problem', 0
@@ -1645,7 +1645,7 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     get shown.sub(/\?.*/, '?links_failed=test_justification:0,x,99999~user_id:1~x:1~~:~homepage_url~more&links_slow[a]=b')
     assert_response :success
     assert_select '.link-problem', 0
-    assert_select '.alert-warning', "Links we couldn't reach just now: …. Links that took too long to answer just now: …."
+    assert_select '.alert-warning', /now: contribution #1; repo_public #2;/
   end
 
   test 'which links a save checks depends on the button and the form' do
@@ -1745,6 +1745,37 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     save.call(continue: 'Save')
     assert_response :success # This doesn't need the URL, so it lists them all
     assert_select '.alert-warning', /: contribution #1, #2, .*, #479; test #1, .*, #479\.\z/
+  end
+
+  # Save with these links, all broken, and return the size of the cookie.
+  def cookie_size_after_saving(links)
+    checker = Object.new
+    checker.define_singleton_method(:url_status) { |url| url.start_with?('https://example.org/') ? :fail : :ok }
+    LinkChecker.stub(:new, ->(*) { checker }) do
+      patch "/en/projects/#{@project.id}/passing/edit",
+            params: { project: { contribution_justification: links.join(' ') } }
+    end
+    cookies['_BadgeApp_session'].bytesize
+  end
+
+  test 'a few broken links are shown with their URLs, if there is room' do
+    log_in_as(@project.user)
+    small = 'https://example.org/'
+    # The largest warning that fits; JSON escapes "&" as 6 bytes
+    room = ProjectsController::LINK_WARNING_MAX_BYTES -
+           "Links we couldn't reach just now: contribution #1 (#{small}?), #2 (#{small}).".to_json.bytesize
+    links = [small, "#{small}?#{'a' * (room - 1)}"]
+    fits = cookie_size_after_saving(links)
+    assert_includes flash[:warning], links.last
+    assert_operator fits, :<, 1500 # It was 1272; the limit is 4096
+    follow_redirect!
+    assert_select '.alert-warning', /contribution #1 \(#{Regexp.escape(small)}\), #2 \(.*a\)\.\z/
+
+    # Too long for the cookie, so show only the numbers
+    too_long = [small, "#{small}?#{'&a' * 200}"]
+    assert_operator cookie_size_after_saving(too_long), :<, fits
+    follow_redirect!
+    assert_select '.alert-warning', "Links we couldn't reach just now: contribution #1, #2."
   end
 
   test 'should NOT destroy own project if rationale too short' do
@@ -3442,7 +3473,7 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
   end
 
   # Integration tests using TestForcedDetective to trigger forced overrides
-  test 'save with forced override renders edit with warning' do
+  test 'save with forced override and a broken link renders edit with both warnings' do
     log_in_as(@user)
 
     # Set repo_url to trigger TestForcedDetective forced override
@@ -3455,15 +3486,20 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert_equal 'https://example.com/test/force-override', @project.repo_url
 
     # User tries to change description_good
-    patch edit_project_section_path(@project, 'passing'), params: {
-      project: { description_good_status: 'Met' },
-      continue: '1' # Save and continue
-    }
+    checker = Object.new
+    checker.define_singleton_method(:url_status) { |_url| :fail }
+    LinkChecker.stub(:new, ->(*) { checker }) do
+      patch edit_project_section_path(@project, 'passing'), params: {
+        project: { description_good_status: 'Met', test_justification: 'https://example.org/broken' },
+        continue: '1' # Save and continue
+      }
+    end
 
     # Should render edit (not redirect) with warning about override
     assert_response :success
     assert_nil response.location
     assert_includes response.body, 'highlight-overridden'
+    assert_select '.alert-warning', /We corrected 1 field.*test #1 \(https:..example\.org.broken\)\.\z/m
   end
 
   test 'save with forced override on exit renders edit with warning' do

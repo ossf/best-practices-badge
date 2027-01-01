@@ -208,11 +208,11 @@ module ProjectLinkChecking
   #   see link_fields_to_check
   # @param checker [LinkChecker, nil] injectable for testing
   # @return [Hash{Symbol=>Hash}] :fail and :timeout (if any), each with
-  #   {field => numbers of its links with that problem}. A field's first link
-  #   is 1, and we number a repeated link only once.
+  #   {field => {number => URL as written}} for its links with that problem.
+  #   A field's first link is 1, and we number a repeated link only once.
   def check_links_after_save!(fields, checker: nil)
-    urls_in = fields.index_with { |field| urls_in_field(field).keys }
-    urls = [].union(*urls_in.values)
+    urls_in = fields.index_with { |field| urls_in_field(field) }
+    urls = [].union(*urls_in.values.map(&:keys))
     checker ||= LinkChecker.new(
       retries: 0, timeout: LINK_CHECK_SAVE_TIMEOUT,
       max_total_duration: LINK_CHECK_SAVE_MAX_DURATION, timeout_result: :timeout,
@@ -220,14 +220,19 @@ module ProjectLinkChecking
     )
     results = urls.group_by { |url| checker.url_status(url) }
     apply_link_results(results.fetch(:ok, []).index_with(:ok)) if pending_findings.present?
-    results.slice(:fail, :timeout).transform_values { |bad| link_numbers_by_field(urls_in, bad) }
+    results.slice(:fail, :timeout).transform_values { |bad| number_links(urls_in, bad) }
   end
 
-  # @param urls_in [Hash{Symbol=>Array<String>}] field => its URLs, in order
-  # @param bad [Array<String>] the URLs to find
-  # @return [Hash{Symbol=>Array<Integer>}] field => those URLs' numbers in it
-  def link_numbers_by_field(urls_in, bad)
-    urls_in.transform_values { |urls| (urls & bad).map { |url| urls.index(url) + 1 } }.compact_blank
+  # @param urls_in [Hash{Symbol=>Hash}] field => its urls_in_field
+  # @param bad [Array<String>] the normalized URLs to find
+  # @return [Hash{Symbol=>Hash}] field => {number => URL as written}
+  def number_links(urls_in, bad)
+    bad = bad.to_set
+    numbered =
+      urls_in.transform_values do |urls|
+        urls.each_with_index.filter_map { |(url, written), i| [i + 1, written] if bad.include?(url) }.to_h
+      end
+    numbered.compact_blank
   end
 
   # Edit justifications, usually to replace broken links, or homepage_url (if

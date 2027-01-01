@@ -617,7 +617,8 @@ It works this way:
 * The page after the save lists every link that failed at the top, as a field
   and the link's number in it (e.g., "contribution #1, #4"), changed fields
   first. We number a field's links from 1, and a repeated link only once.
-  The text has no counts or ordinals, so that it's easy to translate.
+  The text has no counts or ordinals, so that it's easy to translate. If
+  there are only a few, it also shows their URLs.
 * That page also highlights each such field, lists its links' numbers there,
   and opens its panel.
 * "Save (and continue)" shows the form again in the same response, so it
@@ -627,8 +628,9 @@ It works this way:
   In each, `~` separates fields, `:` ends a field's name, and `,` separates
   numbers. A list that's too long ends with `~more`.
 * We don't use the in-memory cache for this, because another dyno might
-  answer the next request, nor the flash, because it's stored in the session
-  cookie, which can't exceed 4 KB. We ignore the URL's list unless there's
+  answer the next request. The flash is stored in the session cookie, which
+  can't exceed 4 KB, so it has the whole warning only if that's short
+  (`LINK_WARNING_MAX_BYTES`); otherwise, the page shows the URL's list. We ignore the URL's list unless there's
   a flash message from the save, so reloading or sharing it doesn't show old
   results. It contains no links, so nobody can use it to add a link or text
   to our page.

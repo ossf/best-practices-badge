@@ -67,10 +67,11 @@ module ProjectsHelper
     t(kind, scope: 'projects.edit.link_problems', links: links)
   end
 
-  # @param numbers [Array<Integer, String>] of links in a field
-  # @return [String] e.g., "#1, #4"
-  def link_numbers(numbers)
-    numbers.map { |number| "##{number}" }.join(', ')
+  # @param links [Hash{Integer, String=>String}] number => URL
+  # @param urls [Boolean] include the URLs?
+  # @return [String] e.g., "#1, #4" or "#4 (https://example.org)"
+  def link_numbers(links, urls: false)
+    links.map { |number, url| urls ? "##{number} (#{url})" : "##{number}" }.join(', ')
   end
 
   # Invoke markdown processor, which is in its own module.

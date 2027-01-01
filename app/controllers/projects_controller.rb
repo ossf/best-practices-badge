@@ -930,6 +930,12 @@ class ProjectsController < ApplicationController
   MORE_LINK_PROBLEMS = '~more'
   LINK_NUMBER = /\A[1-9]\d{0,3}\z/
   LINK_PROBLEM_FIELDS = Project::LINK_FIELDS.index_by(&:name).freeze
+  # Show the problem links' URLs at the top if there are at most this many
+  LINK_PROBLEMS_WITH_URLS = 3
+  # Most bytes (as JSON) of the warning to store in the session cookie. Each
+  # takes about 1.9 bytes there, and the cookie can't exceed 4 KB, so this
+  # leaves plenty of room for everything else.
+  LINK_WARNING_MAX_BYTES = 500
 
   # Database fields for HTML index display (performance optimization)
   HTML_INDEX_FIELDS = 'projects.id, projects.name, description, entry_locale, ' \
@@ -2238,9 +2244,7 @@ class ProjectsController < ApplicationController
     @link_problems = @project.check_links_after_save!(fields)
     return if @link_problems.empty?
 
-    # If we redirect, this is stored in the session cookie, which can't exceed
-    # 4 KB. So store no list; load_link_problems adds it.
-    update_flash[:warning] = link_problems_warning(list: showing_form?)
+    update_flash[:warning] = showing_form? ? link_problems_warning : link_problems_for_cookie
   rescue StandardError => e
     Rails.logger.error("Post-save link check failed: #{e.class} #{e.message}")
     # The check mutates in-memory attributes; drop anything it did not
@@ -2248,16 +2252,32 @@ class ProjectsController < ApplicationController
     @project.reload
   end
 
-  # The warning to show at the top of the page after a save.
-  # @param list [Boolean] name every link that had a problem?
-  # @return [String]
-  def link_problems_warning(list: true)
+  # @param urls [Boolean] include the URLs?
+  # @return [String] the warning to show at the top of the page after a save
+  def link_problems_warning(urls: few_link_problems?)
     warnings =
       @link_problems.map do |kind, fields|
-        links = fields.map { |field, numbers| "#{field_ids([field])} #{link_numbers(numbers)}".strip } if list
-        link_problem_text(kind, links&.join('; ') || '…')
+        places = fields.map { |field, links| "#{field_ids([field])} #{link_numbers(links, urls: urls)}".strip }
+        link_problem_text(kind, places.join('; '))
       end
     warnings.join(' ')
+  end
+
+  # If we redirect, the warning is stored in the session cookie. If it's too
+  # long for that, omit its lists; load_link_problems adds them.
+  # @return [String]
+  def link_problems_for_cookie
+    warning = link_problems_warning
+    warning.to_json.bytesize <= LINK_WARNING_MAX_BYTES ? warning : link_problems_without_list
+  end
+
+  # @return [String] the same warning, but with "…" instead of each list
+  def link_problems_without_list
+    @link_problems.keys.map { |kind| link_problem_text(kind, '…') }.join(' ')
+  end
+
+  def few_link_problems?
+    @link_problems.values.flat_map(&:values).sum(&:size) <= LINK_PROBLEMS_WITH_URLS
   end
 
   # The path to redirect to after a save, including LINK_PROBLEM_PARAMS. We
@@ -2272,10 +2292,10 @@ class ProjectsController < ApplicationController
     "#{path}?#{query.join('&')}"
   end
 
-  # @param fields [Hash{Symbol=>Array<Integer>}]
+  # @param fields [Hash{Symbol=>Hash}] field => {number => URL}
   # @return [String] e.g., "contribution_justification:1,4~homepage_url:1"
   def format_link_problems(fields)
-    text = fields.map { |field, numbers| "#{field}:#{numbers.join(',')}" }.join('~')
+    text = fields.map { |field, links| "#{field}:#{links.keys.join(',')}" }.join('~')
     return text if text.size <= LINK_PROBLEMS_MAX_LENGTH
 
     "#{text[0...text.rindex(/[~,]/, LINK_PROBLEMS_MAX_LENGTH)]}#{MORE_LINK_PROBLEMS}"
@@ -2284,15 +2304,15 @@ class ProjectsController < ApplicationController
   # Undo format_link_problems. This may be malicious, so omit anything we
   # don't recognize.
   # @param text [String]
-  # @return [Hash{Symbol=>Array<String>}]
+  # @return [Hash{Symbol=>Hash}] field => {number => nil}, as it has no URLs
   def parse_link_problems(text)
     fields =
       text.split('~').to_h do |place|
         name, numbers = place.split(':', 2)
-        [LINK_PROBLEM_FIELDS[name], numbers.to_s.split(',').grep(LINK_NUMBER)]
+        [LINK_PROBLEM_FIELDS[name], numbers.to_s.split(',').grep(LINK_NUMBER).index_with(nil)]
       end
     fields = fields.except(nil).compact_blank
-    fields[:…] = [] if fields.any? && text.end_with?(MORE_LINK_PROBLEMS) # Shown as is
+    fields[:…] = {} if fields.any? && text.end_with?(MORE_LINK_PROBLEMS) # Shown as is
     fields
   end
 
@@ -2305,7 +2325,10 @@ class ProjectsController < ApplicationController
 
     @link_problems =
       LINK_PROBLEM_PARAMS.transform_values { |name| parse_link_problems(params[name].to_s) }.compact_blank
-    flash.now[:warning] = link_problems_warning if @link_problems.any?
+    # Add the list, unless the warning already has it
+    return if @link_problems.empty? || flash[:warning] != link_problems_without_list
+
+    flash.now[:warning] = link_problems_warning(urls: false)
   end
 
   # Run Chief automation during save with override detection

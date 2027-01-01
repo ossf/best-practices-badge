@@ -296,7 +296,7 @@ class ProjectLinkCheckingTest < ActiveSupport::TestCase
       calls << url
       url == DOC ? :fail : :ok
     end
-    broken = { fail: { contribution_justification: [1] } }
+    broken = { fail: { contribution_justification: { 1 => "#{DOC}#how" } } }
     assert_equal broken, @project.check_links_after_save!([:contribution_justification], checker: checker)
     assert_equal [DOC], calls
     fields = %i[contribution_justification homepage_url repo_url]
@@ -311,7 +311,7 @@ class ProjectLinkCheckingTest < ActiveSupport::TestCase
     # A site too slow for this quick check isn't called broken.
     stub_request(:get, HOME).to_timeout
     Rails.cache.delete(LinkChecker.status_cache_key(HOME))
-    assert_equal broken.merge(timeout: { homepage_url: [1] }),
+    assert_equal broken.merge(timeout: { homepage_url: { 1 => @project.homepage_url } }),
                  @project.check_links_after_save!(fields)
     assert_nil @project.reload.pending_findings
   end
@@ -322,8 +322,11 @@ class ProjectLinkCheckingTest < ActiveSupport::TestCase
     checker = Object.new
     checker.define_singleton_method(:url_status) { |url| url.match?(/[ac]\.example/) ? :fail : :ok }
     fields = %i[test_justification contribution_justification homepage_url]
-    assert_equal({ fail: { test_justification: [2], contribution_justification: [1, 3] } },
-                 @project.check_links_after_save!(fields, checker: checker))
+    problems = @project.check_links_after_save!(fields, checker: checker)
+    assert_equal [:fail], problems.keys
+    assert_equal({ 2 => 'https://c.example' }, problems[:fail][:test_justification])
+    assert_equal({ 1 => 'https://a.example', 3 => 'https://c.example' }, problems[:fail][:contribution_justification])
+    assert_equal 2, problems[:fail].size
   end
 
   test 'which fields to check after a save' do
