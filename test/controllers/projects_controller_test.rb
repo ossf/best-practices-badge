@@ -553,6 +553,24 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert_equal @project.repo_url, row['repo_url']
   end
 
+  test 'projects CSV shows statuses as words, matching the JSON' do
+    statuses = %w[
+      description_good_status interact_status contribution_status
+      osps_ac_01_01_status
+    ]
+    @project.update_columns(statuses.zip(0..3).to_h)
+    get '/projects.csv'
+    row = CSV.parse(response.body, headers: true).find { |r| r['id'] == @project.id.to_s }
+    assert_equal %w[? Unmet N/A Met], row.values_at(*statuses)
+
+    get "/projects/#{@project.id}.json"
+    json = response.parsed_body
+    Project::ALL_CRITERIA_STATUS_STRINGS.each do |field|
+      json_name = ProjectsHelper::BASELINE_FIELD_DISPLAY_NAME_MAP.fetch(field, field)
+      assert_equal json[json_name], row[field], field
+    end
+  end
+
   test 'should show project JSON data without locale' do
     get "/projects/#{@project.id}.json"
     assert_response :success

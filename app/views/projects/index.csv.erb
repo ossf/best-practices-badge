@@ -2,6 +2,11 @@
 <%# Publish the same columns as the JSON; see Project::BOOKKEEPING_FIELDS. -%>
 <% columns = Project.column_names.reject { |c| Project::BOOKKEEPING_FIELDS.include?(c) } -%>
 <%= CSV.generate_line(columns) -%>
+<%# Like the JSON, show statuses as words (e.g., "Met"), not as stored. -%>
+<% statuses = columns.map { |c| Project::ALL_CRITERIA_STATUS_STRINGS.include?(c) } -%>
 <%- @projects.each do |project| -%>
-<%=   raw CSV.generate_line(columns.map { |c| project[c] }) -%>
+<%    values = columns.each_with_index.map do |c, i|
+        statuses[i] ? CriterionStatus::STATUS_VALUES[project[c]] : project[c]
+      end -%>
+<%=   raw CSV.generate_line(values) -%>
 <%- end -%>
