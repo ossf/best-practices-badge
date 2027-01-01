@@ -3190,9 +3190,8 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
   }.freeze
 
   # Give @project FORCEABLE_ANSWERS and a GitHub repo with no files.
-  # Stubs persist into later tests, so use a different name in each test.
-  def use_repo_without_license_file(name)
-    path = "bestpracticestest/#{name}"
+  def use_repo_without_license_file
+    path = 'bestpracticestest/no-license-file'
     json = { 'Content-Type' => 'application/json' }
     stub_request(:get, /#{path}/).to_return(headers: json, body: '{}')
     stub_request(:get, %r{\Ahttps://api\.github\.com/repos/#{path}/contents})
@@ -3202,7 +3201,7 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
   end
 
   test 'saving the permissions form changes no answers' do
-    use_repo_without_license_file('permissions-form')
+    use_repo_without_license_file
     log_in_as(@project.user)
     answers = (Project::ALL_CRITERIA_STATUS - %i[achieve_passing_status achieve_silver_status]) +
               Project::ALL_CRITERIA_JUSTIFICATION
@@ -3215,11 +3214,11 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     end
     assert_response :redirect
     assert_equal before, @project.reload.slice(*answers)
-    assert_not_requested :get, %r{api\.github\.com/repos/bestpracticestest/permissions-form/contents}
+    assert_not_requested :get, %r{api\.github\.com/repos/bestpracticestest/no-license-file/contents}
   end
 
   test 'saving reports forced changes to answers that were not submitted' do
-    use_repo_without_license_file('unsubmitted-answers')
+    use_repo_without_license_file
     log_in_as(@project.user)
     patch "/en/projects/#{@project.id}/passing.json", params: { project: { name: 'New name' } }
     assert_response :success

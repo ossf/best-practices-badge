@@ -98,6 +98,7 @@ badging application depends on when it was last updated:
 
 In a project's JSON data, `project_entry_license` is the SPDX license
 identifier of that project's entry.
+
 If referencing collectively or not
 otherwise noted, please credit the OpenSSF Best Practices badge contributors.
 
