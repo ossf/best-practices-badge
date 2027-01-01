@@ -61,6 +61,12 @@ zh-CN:
     login_disabled: 所有登录暂时禁用
     cannot_login_yet: 抱歉，您还不能登录。作为一种反垃圾邮件措施，激活本地帐户后会有一定的延迟才能登录。
     login_failed:
+    auto_logged_out:
+    csrf_failed_retry:
+    resubmission_restored:
+    resubmission_sensitive_dropped:
+    login_rate_limited:
+    github_nickname_changed:
   users:
     new:
       signup_header: 注册
@@ -233,6 +239,7 @@ zh-CN:
       last_achieved_html: 最后在 %{when} 获得通过徽章。
       cdla_permissive_20_html:
       section_selector:
+      markdown_justification_note:
     edit:
       submit_cc_by_3plus_html: >-
         通过提交有关该项目的数据，您同意至少在<a href="https://creativecommons.org/licenses/by/3.0/us"
@@ -277,7 +284,13 @@ zh-CN:
         analysis_failed:
           one:
           other:
+        proposals_ignored:
+        long_url:
       automation_hint_html:
+      link_problems:
+        fail:
+        timeout:
+      submit_and_exit_tooltip:
     form_basics:
       project_name:
         description: 项目的人类可读的名称是什么？
@@ -321,6 +334,7 @@ zh-CN:
       entry_locale:
         description:
         details:
+      broken_link:
     form_early:
       badge_intro:
         description: 遵循以下最佳实践的项目将能够自愿的自我认证，并显示他们已经实现了核心基础设施计划（OpenSSF）徽章。
@@ -648,6 +662,12 @@ zh-CN:
     subject_warned_level:
     warned_level_message:
     warned_level_message_no_date:
+    subject_broken_links:
+    broken_links_body_html:
+    broken_links_body_text:
+    broken_link_item:
+    broken_links_after_html:
+    broken_links_after_text:
   project_name_unknown: "(未知名称)"
   locale_name:
     en: 英文
@@ -1800,6 +1820,7 @@ zh-CN:
       osi_approved:
       osi_approved_repository:
       not_in_osi_list:
+      not_oss:
     hardened_sites:
       all_headers_found:
       headers_missing:
@@ -1834,3 +1855,4 @@ zh-CN:
   pagination:
     first:
     last:
+  rate_limited:

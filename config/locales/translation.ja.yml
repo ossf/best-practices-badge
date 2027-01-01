@@ -59,10 +59,10 @@ ja:
       few: スパム対策として、ログインできるまでに、アクティベーション後%{count}時間待つ必要があります。
       other: スパム対策として、ログインできるまでに、アクティベーション後%{count}時間待つ必要があります。
       many: スパム対策として、ログインできるまでに、アクティベーション後%{count}時間待つ必要があります。
-    link_invalid_or_used:
-    confirm_heading:
-    confirm_prompt:
-    confirm_button:
+    link_invalid_or_used: アクティベーションに失敗しました。アカウントが既にアクティベートされている場合は、ログインしてください。
+    confirm_heading: アカウントの有効化
+    confirm_prompt: アカウントの確認と有効化を行うには、下のボタンをクリックしてください。
+    confirm_button: アカウントの有効化
   password_resets:
     forgot_password: パスワードを忘れた方はこちら
     reset_password: パスワードをリセットしてください
@@ -98,6 +98,12 @@ ja:
     cannot_login_yet: >-
       申し訳ありませんが、まだログインできません。スパム対策として、ローカルアカウントをアクティベーションした後、ログインできるようになるまでに遅延があります。
     login_failed:
+    auto_logged_out:
+    csrf_failed_retry:
+    resubmission_restored:
+    resubmission_sensitive_dropped:
+    login_rate_limited:
+    github_nickname_changed:
   users:
     new:
       signup_header: サインアップ
@@ -279,6 +285,7 @@ ja:
       last_achieved_html: 最後に%{when}にバッジ合格を達成しました。
       cdla_permissive_20_html:
       section_selector:
+      markdown_justification_note:
     edit:
       submit_cc_by_3plus_html: >-
         プロジェクトに関するこのデータを送信することにより、少なくとも、<a href="https://creativecommons.org/licenses/by/3.0/us"
@@ -325,7 +332,13 @@ ja:
         analysis_failed:
           one:
           other:
+        proposals_ignored:
+        long_url:
       automation_hint_html:
+      link_problems:
+        fail:
+        timeout:
+      submit_and_exit_tooltip:
     form_basics:
       project_name:
         description: プロジェクトの名前は何ですか？
@@ -378,6 +391,7 @@ ja:
       entry_locale:
         description:
         details:
+      broken_link:
     form_early:
       badge_intro:
         description: >-
@@ -671,6 +685,12 @@ ja:
     subject_warned_level:
     warned_level_message:
     warned_level_message_no_date:
+    subject_broken_links:
+    broken_links_body_html:
+    broken_links_body_text:
+    broken_link_item:
+    broken_links_after_html:
+    broken_links_after_text:
   user_mailer:
     account_activation:
       before_html: |-
@@ -1581,20 +1601,28 @@ ja:
         description: プロジェクトは、シルバー レベル バッジを達成しなければなりません。
     baseline-1:
       osps_ac_01_01:
-        description:
-        details:
+        description: >-
+          ユーザーがプロジェクトの公式リポジトリ内の機密性の高いリソースを読み取りまたは変更しようとした場合、システムはユーザーに多要素認証プロセスを完了することを要求しなければならない。
+        details: >-
+          プロジェクトのバージョン管理システムに多要素認証を適用し、機密データへのアクセスやリポジトリ設定の変更時に、共同作業者が2つ目の認証方法を提供するよう要求します。パスキーもこの認証方法として使用できます。
       osps_ac_02_01:
-        description:
-        details:
+        description: >-
+          新しい共同作業者が追加された場合、バージョン管理システムは手動での権限割り当てを要求するか、デフォルトで共同作業者の権限を最低限の権限に制限する必要があります。
+        details: >-
+          ほとんどの公開バージョン管理システムはこのように設定されています。プロジェクトのバージョン管理システムでは、共同作業者を追加する際に、必ずデフォルトで利用可能な最低限の権限を割り当て、必要な場合にのみ追加の権限を付与するようにしてください。
       osps_ac_03_01:
-        description:
-        details:
+        description: プロジェクトのプライマリブランチで直接コミットが試みられた場合、強制メカニズムによって変更の適用を防ぐ必要があります。
+        details: >-
+          VCSが集中管理型の場合は、プロジェクトのVCSのプライマリブランチにブランチ保護を設定してください。あるいは、Linuxカーネルのように分散型のアプローチを採用することもできます。この場合、変更はまず別のリポジトリで提案され、プライマリリポジトリへのマージには別途特別な手順が必要となります。
       osps_ac_03_02:
-        description:
-        details:
+        description: >-
+          プロジェクトのプライマリブランチを削除しようとした場合、バージョン管理システムはこれを機密性の高い操作として扱い、意図の明示的な確認を要求する必要があります。
+        details: プロジェクトのバージョン管理システムで、プライマリブランチにブランチ保護を設定し、削除を防止してください。
       osps_br_01_01:
-        description:
-        details:
+        description: >-
+          CI/CDパイプラインが信頼できないメタデータに基づいて動作する場合、それらのパラメータはパイプラインで使用する前に必ずサニタイズおよび検証されなければなりません。
+        details: >-
+          CI/CDパイプラインは、信頼できないソースに対応するすべてのメタデータ入力をサニタイズ（引用符で囲む、エスケープする、または期待値で終了する）する必要があります。これには、ブランチ名、コミットメッセージ、タグ、プルリクエストのタイトル、作成者情報などのデータが含まれます。
       osps_br_03_01:
         description:
         details:
@@ -1620,7 +1648,8 @@ ja:
         description:
         details:
       osps_le_02_02:
-        description:
+        description: >-
+          リリースされるソフトウェア資産のライセンスは、OSIオープンソース定義またはFSFフリーソフトウェア定義を満たさなければなりません。
         details:
       osps_le_03_01:
         description:
@@ -1702,7 +1731,8 @@ ja:
         description:
         details:
       osps_vm_03_01:
-        description:
+        description: >-
+          プロジェクト文書には、プロジェクト内のセキュリティ担当者へ脆弱性を非公開で直接報告できる手段を必ず記載しなければならない。
         details:
       osps_vm_04_01:
         description:
@@ -2129,6 +2159,7 @@ ja:
       osi_approved:
       osi_approved_repository:
       not_in_osi_list:
+      not_oss:
     hardened_sites:
       all_headers_found:
       headers_missing:
@@ -2163,3 +2194,4 @@ ja:
   pagination:
     first:
     last:
+  rate_limited:

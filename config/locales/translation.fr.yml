@@ -87,6 +87,12 @@ fr:
       de mesure anti-spam, il y a un délai après l'activation
       d'un compte local avant de pouvoir vous connecter.
     login_failed:
+    auto_logged_out:
+    csrf_failed_retry:
+    resubmission_restored:
+    resubmission_sensitive_dropped:
+    login_rate_limited:
+    github_nickname_changed:
   users:
     new:
       signup_header: S'inscrire
@@ -373,6 +379,7 @@ fr:
       last_achieved_html: Le dernier badge obtenu l'a été le %{when}.
       cdla_permissive_20_html:
       section_selector:
+      markdown_justification_note:
     edit:
       submit_cc_by_3plus_html: >-
         En soumettant ces données sur le projet, vous acceptez
@@ -435,7 +442,13 @@ fr:
         analysis_failed:
           one:
           other:
+        proposals_ignored:
+        long_url:
       automation_hint_html:
+      link_problems:
+        fail:
+        timeout:
+      submit_and_exit_tooltip:
     form_basics:
       project_name:
         description: Quel est le nom intelligible du projet ?
@@ -543,6 +556,7 @@ fr:
       entry_locale:
         description:
         details:
+      broken_link:
     form_early:
       badge_intro:
         description: >-
@@ -1010,6 +1024,12 @@ fr:
     subject_warned_level:
     warned_level_message:
     warned_level_message_no_date:
+    subject_broken_links:
+    broken_links_body_html:
+    broken_links_body_text:
+    broken_link_item:
+    broken_links_after_html:
+    broken_links_after_text:
   project_name_unknown: "(Nom inconnu)"
   locale_name:
     en: Anglais
@@ -3992,6 +4012,7 @@ fr:
       osi_approved:
       osi_approved_repository:
       not_in_osi_list:
+      not_oss:
     hardened_sites:
       all_headers_found:
       headers_missing:
@@ -4026,3 +4047,4 @@ fr:
   pagination:
     first: Premier
     last: Dernier
+  rate_limited:
