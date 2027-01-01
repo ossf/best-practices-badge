@@ -530,10 +530,20 @@ class LinkChecker
   def follow_redirect(base_uri, location, limit, headers)
     return :inconclusive if location.blank?
 
-    target_url = URI.join(base_uri.to_s, location).to_s
+    target_url = URI.join(base_uri.to_s, percent_encode_invalid(location)).to_s
     perform_request(target_url, limit - 1, headers)
   rescue URI::InvalidURIError
     :fail
+  end
+
+  # Percent-encode what a URL can't include (e.g., spaces and non-ASCII
+  # characters), byte by byte. Some sites redirect to such locations, and
+  # browsers follow them. We leave the rest alone, since changing it could
+  # ask for a different page.
+  # @param location [String] a redirect's Location header
+  # @return [String]
+  def percent_encode_invalid(location)
+    location.b.gsub(INVALID_URI_CHARS) { |byte| format('%%%02X', byte.ord) }
   end
 
   # When running in the test suite with WebMock/VCR, unstubbed URLs in

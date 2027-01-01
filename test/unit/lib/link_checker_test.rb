@@ -340,6 +340,33 @@ class LinkCheckerTest < ActiveSupport::TestCase
     assert_equal :ok, checker.url_status(start_url)
   end
 
+  test 'url_status follows redirects that need percent-encoding' do
+    {
+      "/caf\u00e9" => '/caf%C3%A9', "/caf\xE9".b => '/caf%E9', '/a b' => '/a%20b',
+      '/a|b' => '/a%7Cb', '/{a}' => '/%7Ba%7D', '/a%20b?c=%2f' => '/a%20b?c=%2f'
+    }.each do |location, path|
+      url = 'https://www.example.org/start'
+      SsrfFilter.stub(:get, redirect_then_ok(url, location, path)) do
+        assert_equal :ok, LinkChecker.new.url_status(url), location.inspect
+      end
+    end
+  end
+
+  # WebMock treats equivalent URLs alike, so use a fake SsrfFilter.get to see
+  # exactly what we request.
+  def redirect_then_ok(start, location, path)
+    lambda do |url, **_options, &block|
+      if url == start
+        response = Net::HTTPFound.new('1.1', '302', 'Found')
+        response['Location'] = location
+      else
+        assert_equal "https://www.example.org#{path}", url
+        response = Net::HTTPOK.new('1.1', '200', 'OK')
+      end
+      block.call(response)
+    end
+  end
+
   # @return [Hash] WebMock options matching only the browser-like retry
   def browser_like
     { headers: LinkChecker::BROWSER_LIKE_HEADERS.slice('User-Agent') }

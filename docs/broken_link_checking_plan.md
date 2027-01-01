@@ -83,7 +83,7 @@ project's time (`LINK_CHECK_MAX_DURATION`). The final result of a check is:
 | Result | Responses |
 | ------ | --------- |
 | OK | 2xx after following redirects, unless it's a bot challenge |
-| FAIL | 404 or 410, unless asking again with a browser-like user agent gets the page; no answer at all (timeout, DNS failure, connection refused or reset, or TLS error); a URL we refuse to fetch because it's invalid or its host name has a private address; a redirect to a URL that's invalid, local, or private |
+| FAIL | 404 or 410, unless asking again with a browser-like user agent gets the page; no answer at all (timeout, DNS failure, connection refused or reset, or TLS error); a URL we refuse to fetch because it's invalid or its host name has a private address; a redirect to a URL that's invalid (even after percent-encoding its invalid characters), local, or private |
 | INCONCLUSIVE | a local URL (`localhost`, `.local`, or a private or loopback address); a page whose 404 is known to tell us nothing (`KNOWN_INCONCLUSIVE_URLS`); a bot challenge sent with 2xx; every other 4xx or 5xx; too many redirects or a redirect loop; a redirect with no `Location`; no answer from a site that has only IPv6 addresses; an error in our own DNS lookup; our own time budget for the run ran out before we checked it; a URL we still can't parse after normalizing it |
 
 The principle is that **we must not take away a badge merely because we
