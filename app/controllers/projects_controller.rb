@@ -853,8 +853,8 @@ class ProjectsController < ApplicationController
     respond_to do |format|
       @project.homepage_url ||= project_find_default_url
       format.html do
+        flash[:success] = t('projects.delete.done')
         redirect_to projects_path
-        flash.now[:success] = t('projects.delete.done')
       end
       format.json { head :no_content }
     end

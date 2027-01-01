@@ -1510,6 +1510,9 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert_equal 'Project was successfully deleted.', flash['success']
     assert_redirected_to projects_path
     assert_equal num + 1, ActionMailer::Base.deliveries.size
+    follow_redirect!
+    assert_response :success
+    assert_select '.alert-success', text: /Project was successfully deleted\./
   end
 
   test 'the history of a destroyed project has all its values' do
