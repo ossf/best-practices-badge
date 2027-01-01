@@ -342,7 +342,7 @@ class LinkCheckerTest < ActiveSupport::TestCase
 
   test 'url_status follows redirects that need percent-encoding' do
     {
-      "/caf\u00e9" => '/caf%C3%A9', "/caf\xE9".b => '/caf%E9', '/a b' => '/a%20b',
+      "/\u00e9" => '/%C3%A9', "/\xE9".b => '/%E9', '/a b' => '/a%20b',
       '/a|b' => '/a%7Cb', '/{a}' => '/%7Ba%7D', '/a%20b?c=%2f' => '/a%20b?c=%2f'
     }.each do |location, path|
       url = 'https://www.example.org/start'
