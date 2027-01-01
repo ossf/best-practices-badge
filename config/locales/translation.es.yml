@@ -86,6 +86,12 @@ es:
     login_disabled:
     cannot_login_yet:
     login_failed:
+    auto_logged_out:
+    csrf_failed_retry:
+    resubmission_restored:
+    resubmission_sensitive_dropped:
+    login_rate_limited:
+    github_nickname_changed:
   static_pages:
     home:
       badge_program: Programa de OpenSSF Best Practices Badge
@@ -352,7 +358,13 @@ es:
         analysis_failed:
           one:
           other:
+        proposals_ignored:
+        long_url:
       automation_hint_html:
+      link_problems:
+        fail:
+        timeout:
+      submit_and_exit_tooltip:
     show:
       edit:
       delete:
@@ -367,6 +379,7 @@ es:
       cc_by_3only_html:
       cdla_permissive_20_html:
       section_selector:
+      markdown_justification_note:
     form_early:
       badge_intro:
         description:
@@ -461,6 +474,7 @@ es:
       entry_locale:
         description:
         details:
+      broken_link:
     misc:
       in_javascript:
         collapse_all_title:
@@ -543,6 +557,12 @@ es:
     subject_warned_level:
     warned_level_message:
     warned_level_message_no_date:
+    subject_broken_links:
+    broken_links_body_html:
+    broken_links_body_text:
+    broken_link_item:
+    broken_links_after_html:
+    broken_links_after_text:
   user_mailer:
     account_activation:
       before_html:
@@ -1396,6 +1416,7 @@ es:
       osi_approved:
       osi_approved_repository:
       not_in_osi_list:
+      not_oss:
     hardened_sites:
       all_headers_found:
       headers_missing:
@@ -1430,3 +1451,4 @@ es:
   pagination:
     first: "&laquo;"
     last: "&raquo;"
+  rate_limited:

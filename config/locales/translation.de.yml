@@ -125,6 +125,12 @@ de:
       müssen Sie  nach der Aktivierung einige Zeit warten, bevor
       Sie sich anmelden können.
     login_failed:
+    auto_logged_out:
+    csrf_failed_retry:
+    resubmission_restored:
+    resubmission_sensitive_dropped:
+    login_rate_limited:
+    github_nickname_changed:
   users:
     new:
       signup_header: Anmelden
@@ -391,6 +397,7 @@ de:
       last_achieved_html: 'Letztes erreichtes Badge: %{when}.'
       cdla_permissive_20_html:
       section_selector:
+      markdown_justification_note:
     edit:
       submit_cc_by_3plus_html: >-
         Indem Sie diese Daten über das Projekt eingeben, stimmen
@@ -454,7 +461,13 @@ de:
         analysis_failed:
           one:
           other:
+        proposals_ignored:
+        long_url:
       automation_hint_html:
+      link_problems:
+        fail:
+        timeout:
+      submit_and_exit_tooltip:
     form_basics:
       project_name:
         description: Was ist der von Menschen lesbare Name des
@@ -556,6 +569,7 @@ de:
       entry_locale:
         description:
         details:
+      broken_link:
     form_early:
       badge_intro:
         description: >-
@@ -954,6 +968,12 @@ de:
     subject_warned_level:
     warned_level_message:
     warned_level_message_no_date:
+    subject_broken_links:
+    broken_links_body_html:
+    broken_links_body_text:
+    broken_link_item:
+    broken_links_after_html:
+    broken_links_after_text:
   user_mailer:
     account_activation:
       before_html: |-
@@ -3588,6 +3608,7 @@ de:
       osi_approved:
       osi_approved_repository:
       not_in_osi_list:
+      not_oss:
     hardened_sites:
       all_headers_found:
       headers_missing:
@@ -3622,3 +3643,4 @@ de:
   pagination:
     first: "&laquo;"
     last: "&raquo;"
+  rate_limited:
