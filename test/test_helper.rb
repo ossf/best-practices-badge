@@ -51,6 +51,8 @@ require File.expand_path('../config/environment', __dir__)
 require_relative 'test_postgres'
 TestPostgres.ensure_available
 require 'rails/test_help'
+# Many tests use "stub". Load it here so every test file also works by itself.
+require 'minitest/mock'
 
 # NOTE: Rails 8+ automatically raises ActiveModel::MissingAttributeError when
 # code tries to access attributes that weren't included in SELECT queries.
