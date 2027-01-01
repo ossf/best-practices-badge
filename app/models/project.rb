@@ -1659,13 +1659,14 @@ class Project < ApplicationRecord
   # without sending do not.  Stops as soon as the cap is hit.  What each
   # outcome does to the pending flag is in record_outcome.
   #
-  # Mail is delivered synchronously (deliver_now), as
+  # Mail is delivered synchronously (deliver_now!), as
   # ProjectsController.send_reminders already does at a larger volume, so
   # that the outcome of delivery is known here.  With deliver_later the
   # loop learned only that a job had been enqueued, which is why
   # last_loss_sent_at and last_warning_sent_at could not honestly claim to
   # record deliveries.  The cost is that SMTP latency now sits in the
-  # nightly task, bounded by +cap+.
+  # nightly task, bounded by +cap+.  Blocks must use "deliver_now!", with
+  # the "!": in production, "deliver_now" hides delivery failures.
   #
   # @param pending [ActiveRecord::Relation] projects with a pending flag
   # @param cap [Integer] most emails to send in this run
@@ -1827,7 +1828,7 @@ class Project < ApplicationRecord
     return :not_relevant if deadline && deadline < Time.zone.today
 
     ReportMailer.warn_owner_with_user(project, user, old_level,
-                                      badge_suffix).deliver_now
+                                      badge_suffix).deliver_now!
     :sent
   end
   private_class_method :send_warning_email
