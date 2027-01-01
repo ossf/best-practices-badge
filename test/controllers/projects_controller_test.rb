@@ -2324,6 +2324,18 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert_equal before, fresh.lock_version
   end
 
+  test 'an email address we cannot decrypt does not stop other reminders' do
+    projects = Project.projects_to_remind.to_a
+    assert_operator projects.map(&:user_id).uniq.size, :>, 1
+    # rubocop:disable-next Rails/SkipsModelValidations
+    User.where(id: projects.first.user_id).update_all("email = 'not encrypted'")
+
+    assert_equal projects.map(&:id), ProjectsController.send(:send_reminders)
+    assert_empty Project.projects_to_remind.map(&:id) & projects.map(&:id)
+    recipients = ActionMailer::Base.deliveries.flat_map(&:to)
+    assert_includes recipients, projects.last.user.email
+  end
+
   # Sending a reminder writes only last_reminder_at, which is withheld
   # from the project JSON and shown on no cached page, so it must not
   # cost a CDN purge.  Purging for a field nobody can see is the waste
