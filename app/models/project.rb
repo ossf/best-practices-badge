@@ -656,7 +656,7 @@ class Project < ApplicationRecord
 
   # Determines the license of this entry's data. Submitters agree to the
   # license in effect when they save, so it depends on updated_at.
-  # @return [String] SPDX license identifier (a key of ENTRY_LICENSE_FIELDS)
+  # @return [String] SPDX license expression (a key of ENTRY_LICENSE_FIELDS)
   def entry_license
     if updated_at >= ENTRY_LICENSE_CDLA_PERMISSIVE_20_DATE
       'CDLA-Permissive-2.0'

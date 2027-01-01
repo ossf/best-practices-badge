@@ -96,8 +96,8 @@ badging application depends on when it was last updated:
   or later (CC-BY-3.0+)
 * Otherwise: CC-BY version 3.0 only (CC-BY-3.0)
 
-In a project's JSON data, `project_entry_license` is the SPDX license
-identifier of that project's entry.
+In a project's JSON data, `project_entry_license` is the SPDX license expression
+for that project's entry.
 
 If referencing collectively or not
 otherwise noted, please credit the OpenSSF Best Practices badge contributors.
