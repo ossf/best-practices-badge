@@ -12,8 +12,8 @@ class SubdirFileContentsDetective < Detective
   INPUTS = [:repo_files].freeze
   OUTPUTS = %i[documentation_basics_status].freeze
 
-  # This detective can override documentation criteria with moderate confidence
-  OVERRIDABLE_OUTPUTS = %i[documentation_basics_status].freeze
+  # We're never confident enough to override an answer
+  OVERRIDABLE_OUTPUTS = [].freeze
 
   DOCS_BASICS = {
     folder: /\Adoc(s|umentation)?\Z/i,

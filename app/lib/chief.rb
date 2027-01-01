@@ -203,12 +203,13 @@ class Chief
 
   # Determine which detectives are needed to produce the requested outputs.
   # Uses backward search from needed_outputs through detective dependency graph.
-  # @param needed_outputs [Set] Set of field symbols we want to produce
+  # @param needed_outputs [Set, nil] Set of field symbols we want to produce
+  #   (nil = everything; an empty set needs no detectives)
   # @param pool [Array<Class>] Detective classes to search (default ALL_DETECTIVES)
   # @return [Array<Class>] Array of detective classes needed
   # rubocop:disable-next Metrics/MethodLength
   def filter_needed_detectives(needed_outputs, pool = ALL_DETECTIVES)
-    return pool if needed_outputs.blank?
+    return pool if needed_outputs.nil?
 
     required_detectives = Set.new
     required_outputs = needed_outputs.dup
@@ -232,6 +233,17 @@ class Chief
     end
 
     required_detectives.to_a
+  end
+
+  # Like filter_needed_detectives, but only include detectives that can force
+  # a needed output (per OVERRIDABLE_OUTPUTS) and the suppliers of their inputs.
+  # @param needed_outputs [Set] Set of field symbols we want to produce
+  # @param pool [Array<Class>] Detective classes to search
+  # @return [Array<Class>] Array of detective classes needed
+  def filter_overriding_detectives(needed_outputs, pool)
+    overriding = pool.select { |d| d::OVERRIDABLE_OUTPUTS.to_set.intersect?(needed_outputs) }
+    inputs = overriding.flat_map { |d| d::INPUTS }.to_set
+    overriding | filter_needed_detectives(inputs, pool)
   end
 
   # Sort detectives in topological order based on their INPUTS/OUTPUTS.
@@ -317,7 +329,8 @@ class Chief
   #   (nil = all detective outputs, e.g. cron job)
   # @param changed_fields [Array<Symbol>, nil] Fields that were explicitly changed
   # @param only_consider_overrides [Boolean] Whether to only run detectives that
-  #   can force overrides (confidence >= CONFIDENCE_OVERRIDE). Default false.
+  #   can force overrides (per OVERRIDABLE_OUTPUTS) and their suppliers.
+  #   Default false.
   #   Set to true for "save and exit" to skip unnecessary work.
   # rubocop:disable-next Metrics/MethodLength, Metrics/AbcSize
   def propose_changes(needed_fields: nil, changed_fields: nil, only_consider_overrides: false)
@@ -333,6 +346,9 @@ class Chief
       # in the pool, each one's INPUTS would pull the other in transitively.
       pool, mapping_detective_class = partition_mapping_detective(needed)
 
+      # Mapping confidence is always <= 3, so it can never force an override.
+      mapping_detective_class = nil if only_consider_overrides
+
       # If a mapping detective was selected, add its INPUTS to the needed set
       # so the backward search in filter_needed_detectives pulls in any
       # detectives that produce those source fields (e.g. SubdirFileContentsDetective
@@ -341,7 +357,12 @@ class Chief
       needed.merge(mapping_detective_class::INPUTS) if mapping_detective_class
 
       # Filter to only needed detectives (subset varies per request)
-      detectives_to_run = filter_needed_detectives(needed, pool)
+      detectives_to_run =
+        if only_consider_overrides
+          filter_overriding_detectives(needed, pool)
+        else
+          filter_needed_detectives(needed, pool)
+        end
 
       # Sort that specific subset in dependency order
       detectives_to_run = topological_sort_detectives(detectives_to_run)
@@ -358,9 +379,7 @@ class Chief
       # Uses propose_mapping_change (not propose_one_change) so the full
       # current_proposal is passed to analyze for confidence scaling and
       # explanation text when the source value came from a prior detective.
-      # Skip on save-exit (only_consider_overrides) since mapping confidence is
-      # always <= 3 and can never force an override.
-      if !only_consider_overrides && mapping_detective_class
+      if mapping_detective_class
         mapping_detective = mapping_detective_class.new
         mapping_detective.octokit_client_factory = @client_factory
         current_proposal = propose_mapping_change(mapping_detective, current_proposal)

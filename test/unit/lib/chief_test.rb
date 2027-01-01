@@ -181,10 +181,53 @@ class ChiefTest < ActiveSupport::TestCase
     assert_equal Chief::ALL_DETECTIVES, result
   end
 
-  test 'filter_needed_detectives returns all when needed_outputs is empty' do
+  test 'filter_needed_detectives returns none when needed_outputs is empty' do
     chief = Chief.new(@sample_project, proc { Octokit::Client.new })
-    result = chief.filter_needed_detectives(Set.new)
-    assert_equal Chief::ALL_DETECTIVES, result
+    assert_empty chief.filter_needed_detectives(Set.new)
+  end
+
+  # Stub a GitHub repo with a docs folder but no license file, and return
+  # a project using it whose answers we can force.
+  def project_with_forceable_answers
+    path = 'bestpracticestest/chief-overrides'
+    json = { 'Content-Type' => 'application/json' }
+    api = "https://api.github.com/repos/#{path}"
+    docs = [{ name: 'docs', path: 'docs', type: 'dir', size: 0 }].to_json
+    stub_request(:get, /#{path}/).to_return(headers: json, body: '{}')
+    stub_request(:get, %r{\A#{api}/contents}).to_return(headers: json, body: '[]')
+    stub_request(:get, %r{\A#{api}/contents/*(\?.*)?\z}).to_return(headers: json, body: docs)
+    url = "https://github.com/#{path}"
+    Project.new(repo_url: url, homepage_url: url, license: 'MIT')
+  end
+
+  # This fails if a detective forces a field that's not in its
+  # OVERRIDABLE_OUTPUTS, since we'd then wrongly skip that detective.
+  test 'only_consider_overrides finds every forced proposal' do
+    project = project_with_forceable_answers
+    forced =
+      [false, true].map do |only_consider_overrides|
+        FIELDS.transform_values do |fields|
+          chief = Chief.new(project, proc { Octokit::Client.new })
+          proposals = chief.propose_changes(
+            needed_fields: fields, only_consider_overrides: only_consider_overrides
+          )
+          proposals.select { |field, data| data[:forced] && fields.include?(field) }
+        end
+      end
+    assert_includes forced.first['0'], :license_location_status
+    assert_includes forced.first['0'], :floss_license_status
+    assert_includes forced.first['baseline-1'], :osps_le_03_01_status
+    assert_equal forced.first, forced.last
+  end
+
+  test 'only_consider_overrides skips work that cannot force an answer' do
+    project = project_with_forceable_answers
+    FIELDS.each_value do |fields|
+      Chief.new(project, proc { Octokit::Client.new })
+           .propose_changes(needed_fields: fields, only_consider_overrides: true)
+    end
+    assert_not_requested :get, %r{/contents/+docs}
+    assert_not_requested :get, /security-insights/i
   end
 
   test 'filter_needed_detectives returns subset when specific outputs needed' do

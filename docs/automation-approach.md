@@ -64,7 +64,8 @@ Each detective declares:
   (e.g. `[:repo_url]`).
 - `OUTPUTS`: field symbols it can propose.
 - `OVERRIDABLE_OUTPUTS`: a subset of `OUTPUTS` it is allowed to force
-  (confidence ≥ `CONFIDENCE_OVERRIDE = 4`).
+  (confidence ≥ `CONFIDENCE_OVERRIDE = 4`). You must list every field it can
+  force, because Save and Exit only runs detectives for the listed fields.
 - `analyze(evidence, current)`: returns a hash of
   `{ field_sym => { value:, confidence:, explanation: } }`.
 
@@ -250,8 +251,9 @@ and Exit.
 ### `run_save_automation`
 
 1. `chief.propose_changes(needed_fields:, changed_fields:, only_consider_overrides:)`:
-   passes `only_consider_overrides: !track_automated` to skip non-forceable
-   detectives on Save and Exit.
+   passes `only_consider_overrides: !track_automated`, so on Save and Exit
+   we only run detectives that can force a field in this section (per
+   `OVERRIDABLE_OUTPUTS`) and the detectives that supply their inputs.
 2. `filter_to_current_section(proposed_changes)`: restricts proposals to
    fields visible on the current section's form (detectives can propose
    cross-section fields that should not be applied here).
