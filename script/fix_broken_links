@@ -14,45 +14,28 @@
 # Run this from the top directory, outside any compartment. See
 # docs/fix-broken-links.md for how it works and what you must set up first.
 
-require 'optparse'
-
-options = { site: 'staging', limit: 5, ai: true, compartment: true, days: 30, timeout: 600 }
-parser =
-  OptionParser.new do |o|
-    o.banner = "Usage: script/fix_broken_links [OPTION...] [PROJECT_ID...]\n" \
-               "With no PROJECT_ID, do the next projects with a badge, those we've never done first.\n\n"
-    o.on('--production', 'Use www.bestpractices.dev, not staging.bestpractices.dev') { options[:site] = 'production' }
-    o.on('--apply', "Really make the changes; otherwise, just show what we'd ask for") { options[:apply] = true }
-    o.on('--apply-file FILE', 'Only make the changes in FILE, from an earlier run') { |file| options[:file] = file }
-    o.on('--limit N', Integer, "Do at most N projects (default #{options[:limit]})") { |n| options[:limit] = n }
-    o.on('--no-ai', "Don't ask the local AI about links that our rules can't fix") { options[:ai] = false }
-    o.on('--no-compartment', 'Run Git and parse web pages as you, unprotected (the AI still needs compart)') do
-      options[:compartment] = false
-    end
-    o.on('--ai-dir DIR', "The AI's workspace (default ,broken-links/ai)") { |dir| options[:ai_dir] = dir }
-    o.on('--ai-timeout SECONDS', Integer, "Time for each project, plus 2 minutes per link (default #{options[:timeout]})") do |n|
-      options[:timeout] = n
-    end
-    o.on('--days N', Integer, "Don't redo what we did in the last N days (default #{options[:days]})") { |n| options[:days] = n }
-    o.on('-h', '--help', 'Show this') do
-      puts o
-      exit
-    end
-  end
-
 begin
-  ids = parser.parse(ARGV).map { |id| Integer(id, 10) }
-rescue OptionParser::ParseError, ArgumentError => e
-  abort "#{e.message}\n#{parser}"
+  options = BrokenLinks::Options.parse(ARGV)
+rescue BrokenLinks::Options::Error => e
+  abort "#{e.message}\nFor help: script/fix_broken_links --help"
+end
+if options[:help]
+  puts options[:help]
+  exit
 end
 
 $stdout.sync = true
 BrokenLinks::SafeOutput.install
 site = BrokenLinks::Site.new(options[:site])
+directory = ",broken-links/#{options[:site]}"
 begin
   if options[:file]
+    file = options[:file] == :newest ? BrokenLinks::ChangeFile.newest(directory) : options[:file]
+    abort "There's no file of changes: #{file || directory}" unless file && File.file?(file)
+
+    puts "Making the changes in #{file} on #{site.name}"
     results =
-      BrokenLinks::ChangeFile.read(options[:file]).group_by(&:first).values.flat_map do |changes|
+      BrokenLinks::ChangeFile.read(file).group_by(&:first).values.flat_map do |changes|
         site.replace_links(changes).each { |line| puts line }
       end
     verified = results.count { |line| line.start_with?('VERIFIED') }
@@ -61,16 +44,14 @@ begin
   end
 
   Rails.cache = ActiveSupport::Cache::MemoryStore.new # For DNS answers
-  directory = ",broken-links/#{options[:site]}"
   FileUtils.mkdir_p(directory)
   time = Time.now.utc.strftime('%Y%m%dT%H%M%SZ')
   proposals = "#{directory}/proposals-#{time}.tsv"
   refused = "#{directory}/refused-#{time}.tsv"
   if options[:ai]
-    ai_directory = options[:ai_dir] || ',broken-links/ai'
-    FileUtils.mkdir_p(ai_directory)
-    ai_ram = BrokenLinks::Ram.of_compartment(ai_directory)
-    ai = BrokenLinks::Ai.new(ai_directory, ram: ai_ram, timeout: options[:timeout])
+    FileUtils.mkdir_p(options[:ai_dir])
+    ai_ram = BrokenLinks::Ram.of_compartment(options[:ai_dir])
+    ai = BrokenLinks::Ai.new(options[:ai_dir], ram: ai_ram, timeout: options[:timeout])
   end
   counts =
     BrokenLinks::Worker.open(',broken-links/worker', compart: ('compart' if options[:compartment])) do |worker|
@@ -79,7 +60,7 @@ begin
         proposals: BrokenLinks::ChangeFile.new(proposals), refused: BrokenLinks::ChangeFile.new(refused),
         github: BrokenLinks::Github.new(worker), saved_copy: BrokenLinks::SavedCopy.new(worker),
         state: BrokenLinks::State.new("#{directory}/state.json", keep_days: options[:days])
-      ).call(ids: ids, limit: options[:limit])
+      ).call(ids: options[:ids], limit: options[:limit])
     end
 rescue BrokenLinks::Site::Error, BrokenLinks::Ai::Error, BrokenLinks::Worker::Error => e
   abort "Stopped: #{e.message}"

@@ -601,6 +601,12 @@ class BrokenLinksRunTest < ActiveSupport::TestCase
     assert_raises(BrokenLinks::Site::Error) { send.call(["Errorcode: 1\n", false]) }
   end
 
+  test 'the newest proposals file, for --apply-newest' do
+    assert_nil BrokenLinks::ChangeFile.newest(@directory)
+    %w[proposals-20261230T1Z.tsv proposals-20261231T1Z.tsv refused-20270101T1Z.tsv].each { |name| File.write(file(name), '') }
+    assert_equal file('proposals-20261231T1Z.tsv').to_s, BrokenLinks::ChangeFile.newest(@directory)
+  end
+
   # Stands in for Heroku: a shell on a real terminal
   FAKE_HEROKU = <<~'RUBY'
     #!/usr/bin/env ruby
