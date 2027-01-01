@@ -786,7 +786,10 @@ class ProjectsController < ApplicationController
       #   - user changed the repo URL (full re-analysis of the new repo is needed;
       #     redirect to edit so they can review all new proposals)
       track_automated = params[:continue].present? || @project.repo_url_changed?
-      run_save_automation(changed_fields, user_set_values, track_automated: track_automated)
+      # A section with no criteria (permissions) has nothing to automate.
+      if fields_for_current_section
+        run_save_automation(changed_fields, user_set_values, track_automated: track_automated)
+      end
 
       @project.repo_url_updated_at = Time.now.utc if @project.repo_url_changed?
       update_repo_github_account_id
@@ -2312,16 +2315,13 @@ class ProjectsController < ApplicationController
     handle_chief_save_failure(e, changed_fields, user_set_values)
   end
 
-  # Filter a Hash to only include fields in the current section.
+  # Filter a Hash to only include fields in the current section. If the
+  # section has no list of fields, the result is empty: automation must never
+  # change fields that the user can't see.
   # @param collection [Hash] Items keyed by field symbol
   # @return [Hash] Filtered to fields valid for the current section
   def filter_to_current_section(collection)
-    valid_fields = fields_for_current_section
-
-    # If we don't have a valid field set, don't filter (safety fallback)
-    return collection if valid_fields.nil?
-
-    collection.slice(*valid_fields)
+    collection.slice(*fields_for_current_section)
   end
 
   # Handle Chief failures during save

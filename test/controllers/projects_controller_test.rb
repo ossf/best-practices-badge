@@ -3124,6 +3124,44 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert_predicate @project.license, :blank?
   end
 
+  # These answers are right, but automation would force them to Unmet,
+  # because the (stubbed) repository has no license file.
+  FORCEABLE_ANSWERS = {
+    license_location_status: CriterionStatus::MET,
+    license_location_justification: 'See https://example.com/license',
+    osps_le_03_01_status: CriterionStatus::MET,
+    osps_le_03_01_justification: 'See https://example.com/license'
+  }.freeze
+
+  # Give @project FORCEABLE_ANSWERS and a GitHub repo with no files.
+  # Stubs persist into later tests, so use a different name in each test.
+  def use_repo_without_license_file(name)
+    path = "bestpracticestest/#{name}"
+    json = { 'Content-Type' => 'application/json' }
+    stub_request(:get, /#{path}/).to_return(headers: json, body: '{}')
+    stub_request(:get, %r{\Ahttps://api\.github\.com/repos/#{path}/contents})
+      .to_return(headers: json, body: '[]')
+    url = "https://github.com/#{path}"
+    @project.update_columns(repo_url: url, homepage_url: url, **FORCEABLE_ANSWERS)
+  end
+
+  test 'saving the permissions form changes no answers' do
+    use_repo_without_license_file('permissions-form')
+    log_in_as(@project.user)
+    answers = (Project::ALL_CRITERIA_STATUS - %i[achieve_passing_status achieve_silver_status]) +
+              Project::ALL_CRITERIA_JUSTIFICATION
+    before = @project.reload.slice(*answers)
+    assert_difference('AdditionalRight.count', 1) do
+      patch "/en/projects/#{@project.id}/permissions", params: {
+        project: { user_id_repeat: '' },
+        additional_rights_changes: "+#{users(:test_user_mark).id}"
+      }
+    end
+    assert_response :redirect
+    assert_equal before, @project.reload.slice(*answers)
+    assert_not_requested :get, %r{api\.github\.com/repos/bestpracticestest/permissions-form/contents}
+  end
+
   test 'run_save_automation: forced proposal IS applied on save-and-exit' do
     log_in_as(@user)
     controller = ProjectsController.new
