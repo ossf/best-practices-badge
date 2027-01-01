@@ -12,7 +12,8 @@ class SubdirFileContentsDetective < Detective
   INPUTS = [:repo_files].freeze
   OUTPUTS = %i[documentation_basics_status].freeze
 
-  # We're never confident enough to override an answer
+  # We still propose OUTPUTS, but our confidence is always below
+  # Chief::CONFIDENCE_OVERRIDE, so we never override an existing answer.
   OVERRIDABLE_OUTPUTS = [].freeze
 
   DOCS_BASICS = {
