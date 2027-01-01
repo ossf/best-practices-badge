@@ -45,6 +45,13 @@ class Project < ApplicationRecord
   # When did we switch to CDLA-Permissive-2.0?
   ENTRY_LICENSE_CDLA_PERMISSIVE_20_DATE = Time.iso8601('2024-08-23T12:00:00Z')
 
+  # Map each possible entry_license to its i18n field in "projects.show"
+  ENTRY_LICENSE_FIELDS = {
+    'CDLA-Permissive-2.0' => 'cdla_permissive_20_html',
+    'CC-BY-3.0+' => 'cc_by_3plus_html',
+    'CC-BY-3.0' => 'cc_by_3only_html'
+  }.freeze
+
   # Validation accepts ONLY integers - status values are stored as smallint (0-3).
   # Conversion between integers and strings happens at system boundaries:
   #
@@ -647,35 +654,26 @@ class Project < ApplicationRecord
     ReportMailer.email_new_project_owner(self).deliver_now
   end
 
-  # Checks if we should show an explicit license for the data.
-  # Old entries did not set a license; we only show entry licenses
-  # if the updated_at field indicates there was agreement to it.
-  # @return [Boolean] true if entry license should be displayed
-  def show_entry_license?
-    updated_at >= ENTRY_LICENSE_EXPLICIT_DATE
-  end
-
-  # Checks if we should show CDLA-Permissive-2.0 license.
-  # @return [Boolean] true if CDLA-Permissive-2.0 license should be displayed
-  def show_cdla_permissive_20_license?
-    updated_at >= ENTRY_LICENSE_CDLA_PERMISSIVE_20_DATE
-  end
-
-  # Determines which field to display for the data license.
-  # Uses the project's last updated_at value to return the name of the
-  # field in i18n "projects.show" to display as the license.
-  # @return [String] i18n field name for the appropriate license
-  def data_license_field
-    if show_cdla_permissive_20_license?
-      'cdla_permissive_20_html'
-    elsif show_entry_license?
-      'cc_by_3plus_html'
+  # Determines the license of this entry's data. Submitters agree to the
+  # license in effect when they save, so it depends on updated_at.
+  # @return [String] SPDX license identifier (a key of ENTRY_LICENSE_FIELDS)
+  def entry_license
+    if updated_at >= ENTRY_LICENSE_CDLA_PERMISSIVE_20_DATE
+      'CDLA-Permissive-2.0'
+    elsif updated_at >= ENTRY_LICENSE_EXPLICIT_DATE
+      'CC-BY-3.0+'
     else
       # This is older data and the user didn't indicate anything,
       # so the "terms of use" of CII apply, which said that unless
       # otherwise noted it's released under CC-BY-3.0 only.
-      'cc_by_3only_html'
+      'CC-BY-3.0'
     end
+  end
+
+  # Determines which field to display for the data license.
+  # @return [String] field name in i18n "projects.show"
+  def data_license_field
+    ENTRY_LICENSE_FIELDS[entry_license]
   end
 
   # Updates the badge percentage for a given level and relevant event datetime.

@@ -527,6 +527,22 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert body.key?('user_id')
   end
 
+  # The license depends on when the entry was last updated, and the HTML
+  # (which uses data_license_field) must agree with the JSON.
+  test 'project JSON reports the license in effect at the last update' do
+    {
+      '2017-02-20T11:59:59Z' => %w[CC-BY-3.0 cc_by_3only_html],
+      '2017-02-20T12:00:00Z' => %w[CC-BY-3.0+ cc_by_3plus_html],
+      '2024-08-23T11:59:59Z' => %w[CC-BY-3.0+ cc_by_3plus_html],
+      '2024-08-23T12:00:00Z' => %w[CDLA-Permissive-2.0 cdla_permissive_20_html]
+    }.each do |updated_at, (license, html_field)|
+      @project.update_columns(updated_at: updated_at)
+      get "/projects/#{@project.id}.json"
+      assert_equal license, response.parsed_body['project_entry_license'], updated_at
+      assert_equal html_field, @project.data_license_field, updated_at
+    end
+  end
+
   test 'projects CSV withholds badging-process bookkeeping' do
     get '/projects.csv'
     assert_response :success

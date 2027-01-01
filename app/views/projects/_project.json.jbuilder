@@ -40,8 +40,4 @@ json.additional_rights project.additional_rights.pluck(:user_id)
 json.project_entry_attribution(
   "Please credit #{project.user.name} and the CII Best Practices badge contributors."
 )
-if project.show_entry_license?
-  json.project_entry_license 'CC-BY-3.0+'
-else
-  json.project_entry_license 'CC-BY-3.0'
-end
+json.project_entry_license project.entry_license
