@@ -22,6 +22,12 @@ module BrokenLinks
       write(changes, 'a')
     end
 
+    # @param directory [String] where a site's files are
+    # @return [String, nil] the newest file of proposals there
+    def self.newest(directory)
+      Dir["#{directory}/proposals-*.tsv"].max # Their names have the time
+    end
+
     # Read a file, which a human may have edited. It needs only the first
     # 4 columns.
     # @return [Array<Array>] see Project.replace_links

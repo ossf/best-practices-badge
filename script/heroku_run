@@ -3,7 +3,7 @@
 # contributors
 # SPDX-License-Identifier: MIT
 
-# USAGE: script/heroku_run APP [COMMAND [ARG...]]
+# USAGE: script/heroku_run [-a|--app] APP [COMMAND [ARG...]]
 # Run command on heroku, working around block of port 5000 on some nets
 # by using "heroku ps:exec" instead. The ps:exec doesn't get config vars,
 # so we compensate. "ps:exec" only works on Cedar; on Fir, use "run:inside".
@@ -16,7 +16,11 @@
 
 set -euo pipefail
 
-app="${1:?usage: $0 APP [COMMAND [ARG...]]}"
+# Accept the same option for APP that heroku does
+case "${1:-}" in
+  -a | --app) shift ;;
+esac
+app="${1:?usage: $0 [-a|--app] APP [COMMAND [ARG...]]}"
 shift
 heroku apps:info --app "$app" >/dev/null
 
