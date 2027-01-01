@@ -15,6 +15,24 @@ class GithubBasicDetectiveTest < ActiveSupport::TestCase
     @repo_url = "https://github.com/#{@full_name}"
   end
 
+  # GitHub's API answers 404 if the repository's name includes ".git".
+  test 'a repo URL ending in .git is looked up without it' do
+    asked = []
+    client = Object.new
+    client.define_singleton_method(:repository) do |fullname|
+      asked << fullname
+      nil
+    end
+    Octokit::Client.stub(:new, client) do
+      results = GithubBasicDetective.new.analyze(@evidence, repo_url: "#{@repo_url}.git")
+      assert results.key?(:repo_track_status)
+    end
+    assert_equal [@full_name], asked
+
+    files = HowAccessRepoFilesDetective.new.analyze(@evidence, repo_url: "#{@repo_url}.git")
+    assert_equal @full_name, files[:repo_files][:value].instance_variable_get(:@fullname)
+  end
+
   # rubocop:disable-next Metrics/BlockLength
   test 'Mocked GitHub retrieves name, description (no emojis), and license' do
     VCR.use_cassette('unit_test_github_basic_detective') do

@@ -64,9 +64,7 @@ class GithubBasicDetective < Detective
     # Note: this limits what's accepted, otherwise we'd have to worry
     # about URL escaping.
     # rubocop:disable Metrics/BlockLength
-    repo_url.match(
-      %r{\Ahttps://github.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/?\Z}
-    ) do |m|
+    Project.github_path(repo_url)&.then do |fullname|
       # We have a github repo.
       results[:repo_public_status] = {
         value: CriterionStatus::MET, confidence: 3,
@@ -117,7 +115,6 @@ class GithubBasicDetective < Detective
       }
 
       # Get basic evidence
-      fullname = m[1] + '/' + m[2]
       client = Octokit::Client.new
       return results unless client
 
