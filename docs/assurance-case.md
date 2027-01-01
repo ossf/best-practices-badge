@@ -568,6 +568,14 @@ until that memory is recycled, but we assume that the underlying
 system will protect memory during the time before it is garbage-collected
 and reused.
 
+Anyone can sign up using someone else's email address. So to activate a
+local account, you must choose its password on the activation page
+that we email you a link to; we ignore any password given at signup.
+Otherwise an attacker could sign up using your email address, wait for
+you to activate the account, and then log in to it.
+This is verified by the automated test
+`only activation sets the password of a new local account`.
+
 To help users avoid the *worst* passwords, we check proposed passwords
 against a list of bad passwords and don't allow passwords to change to them.
 This complies with NIST Special Publication 800-63B section 5.1.1.2.

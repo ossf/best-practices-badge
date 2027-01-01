@@ -55,8 +55,7 @@ class SharedEmailTest < ActionDispatch::IntegrationTest
         assert_difference -> { User.where(provider: 'local').count }, 1 do
           post users_path, params: {
             user: {
-              name: 'Local User', email: EMAIL,
-              password: PASSWORD, password_confirmation: PASSWORD
+              name: 'Local User', email: EMAIL
             },
             locale: :en
           }
@@ -70,7 +69,7 @@ class SharedEmailTest < ActionDispatch::IntegrationTest
     user = create_local_user(activated: false)
     when_unscoped_email_lookups_find_github do
       patch "/en/account_activations/#{user.activation_token}",
-            params: { email: EMAIL }
+            params: { email: EMAIL, user: { password: PASSWORD, password_confirmation: PASSWORD } }
     end
     assert user.reload.activated?
   end

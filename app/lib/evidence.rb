@@ -350,8 +350,16 @@ class Evidence
   # Perform a secure GET request using ssrf_filter, to prevent
   # reserved (private) IP address use.
   #
+  # Use GET, even when we only want the headers. HEAD is intended for that,
+  # but some sites reject or mishandle HEAD for pages that work with GET, and
+  # we want the headers that people's browsers get.
+  #
+  # Once we have what we need we must "throw" out of the block. If the block
+  # returns normally, Net::HTTP reads the rest of the body into memory, and
+  # whoever controls the site chooses how big that is.
+  #
   # @param url [String] The URL to fetch data from.
-  # @return [void]
+  # @return [Hash, nil] the fetch bundle, or nil if it wasn't successful.
   # rubocop:disable-next Metrics/MethodLength
   def get_secure(url, store_body:)
     # Use ssrf_filter to ensure GET requests are not performed if the
@@ -365,15 +373,33 @@ class Evidence
       headers: REQUEST_HEADERS
     }
     options[:resolver] = @resolver if @resolver
-    result = nil
-    SsrfFilter.get(url, options) do |res|
-      # ssrf_filter yields every hop; only the final success carries evidence.
-      result = build_result(res, store_body) if res.is_a?(Net::HTTPSuccess)
+    catch(:evidence) do
+      SsrfFilter.get(url, options) do |res|
+        # ssrf_filter yields every hop; only the final success carries evidence.
+        if res.is_a?(Net::HTTPRedirection)
+          discard_body(res)
+        else
+          throw :evidence, (build_result(res, store_body) if res.is_a?(Net::HTTPSuccess))
+        end
+      end
+      nil # We got a redirect that ssrf_filter couldn't follow
     end
-    result
   rescue SsrfFilter::Error => e
     Rails.logger.warn "SSRF Filter error fetching URL #{url}: #{e.message}"
     nil
+  end
+
+  # Read a redirect's body without keeping it. ssrf_filter only follows a
+  # redirect if we return normally, so we can't skip the body, but we give up
+  # on the whole fetch if it's larger than MAXREAD.
+  # @param res [Net::HTTPResponse] The redirect response.
+  # @return [void]
+  def discard_body(res)
+    size = 0
+    res.read_body do |chunk|
+      size += chunk.bytesize
+      throw :evidence if size > MAXREAD
+    end
   end
 
   # Perform an insecure GET request (allows private IPs) using open-uri.

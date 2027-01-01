@@ -331,6 +331,34 @@ class UserTest < ActiveSupport::TestCase
     assert_not User.verify_password_against_hash?(hash, 'wrong_password')
   end
 
+  # bcrypt raises an exception if given a null byte.
+  test 'a password with a null byte is rejected without an exception' do
+    user = users(:test_user)
+    bad = "a-g00d!X\0password"
+    assert_not user.update(password: bad, password_confirmation: bad)
+    assert_includes user.errors[:password], I18n.t('error_messages.valid_text')
+    user = User.find(user.id) # "reload" wouldn't clear the rejected password
+    assert user.authenticate('password'), 'the old password must still work'
+
+    [user.email, 'nonexistent@example.com'].each do |email|
+      assert_nil User.authenticate_local_user(email, "password\0")
+    end
+    user.create_reset_digest
+    assert_not user.authenticated?(:reset, "#{user.reset_token}\0")
+  end
+
+  # Otherwise a fast answer would reveal who signed up but hasn't activated.
+  test 'authenticate_local_user does the same work if there is no password yet' do
+    user = users(:test_user)
+    user.update_column(:password_digest, nil) # rubocop:disable Rails/SkipsModelValidations
+    checked = []
+    # Claim a match, to show that we ignore the dummy check's result
+    User.stub(:verify_password_against_hash?, ->(hash, _password) { checked << hash }) do
+      assert_nil User.authenticate_local_user(user.email, 'password')
+    end
+    assert_equal [User::DUMMY_HASH], checked
+  end
+
   test 'authenticate_local_user timing protection against email enumeration' do
     user = users(:test_user)
 

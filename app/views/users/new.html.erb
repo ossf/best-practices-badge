@@ -34,11 +34,6 @@
        <%= f.label :email, t('.email') %>
        <%= f.email_field :email, class:"form-control" %>
 
-       <%= f.label :password, t('.password') %>
-       <%= f.password_field :password, autocomplete: "off", class:"form-control", required: true, minlength: User::MIN_PASSWORD_LENGTH %>
-
-       <%= f.label :password_confirmation, t('.password_confirmation') %>
-       <%= f.password_field :password_confirmation, autocomplete: "off", class:"form-control", required: true, minlength: User::MIN_PASSWORD_LENGTH %>
        <%= f.hidden_field :provider, value: "local" %>
        <%= f.submit t('.create_account'), class: "btn btn-primary" %>
      <% end %>

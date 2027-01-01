@@ -6,6 +6,7 @@
 
 require 'application_system_test_case'
 
+# rubocop:disable-next Metrics/ClassLength
 class JavascriptTest < ApplicationSystemTestCase
   CHECK = /result_symbol_check/
   QUESTION = /result_symbol_question/
@@ -48,6 +49,72 @@ class JavascriptTest < ApplicationSystemTestCase
     refute_selector(:css, '#contribution_requirements')
     refute_selector(:css, '#report_tracker')
     refute_selector(:css, '#warnings_strict')
+  end
+
+  # JavaScript to get an element's top relative to our fixed header's bottom,
+  # and whether we can see the element's text. We can if the middle of its
+  # first visible text is on the screen with nothing (e.g., our header) over it.
+  ANCHORED_TEXT_STATE = <<~JAVASCRIPT
+    (function(target) {
+      var header = $('.navbar-fixed-top')[0].getBoundingClientRect();
+      var walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
+      var range = document.createRange();
+      var box = { width: 0 };
+      while (!box.width && walker.nextNode()) {
+        if (walker.currentNode.data.trim()) {
+          range.selectNodeContents(walker.currentNode);
+          box = range.getClientRects()[0] || box;
+        }
+      }
+      var shown = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      return [target.getBoundingClientRect().top - header.bottom, !!shown && target.contains(shown)];
+    })(this)
+  JAVASCRIPT
+
+  # Wait until we've scrolled to the element (so its top is just below our
+  # header) and can see its text.
+  def assert_scrolled_to(id)
+    assert_selector(:css, "##{id}") do |target|
+      distance, text_visible = target.evaluate_script(ANCHORED_TEXT_STATE)
+      distance.between?(-2, 20) && text_visible
+    end
+  end
+
+  test 'The header does not cover what an anchor names' do
+    # A panel's heading, and a criterion inside a panel that starts closed
+    %w[reporting build].each do |id|
+      visit 'about:blank' # Else we'd only change the anchor, not load the page
+      visit project_section_path(@project, 'passing', locale: :en, anchor: id)
+      wait_for_page_load
+      assert_scrolled_to id
+
+      # Going to the same URL again is what pressing Enter in the URL bar does.
+      # We can't type there, because it isn't part of the page.
+      # Do it again with a taller header, since its height can change.
+      [0, 150].each do |extra_height| # rubocop:disable Performance/CollectionLiteralInLoop
+        execute_script("$('.navbar-fixed-top').css('padding-bottom', #{extra_height}); window.scrollTo(0, 0);")
+        # Wait until the browser has shown this, as it would have for a person
+        evaluate_async_script(
+          'var done = arguments[0]; requestAnimationFrame(function() { requestAnimationFrame(done); });'
+        )
+        assert_equal 0, evaluate_script('window.scrollY')
+        execute_script('location.assign(location.href)')
+        assert_scrolled_to id
+      end
+    end
+  end
+
+  test 'Returning to the window does not scroll' do
+    visit project_section_path(@project, 'passing', locale: :en, anchor: 'build')
+    wait_for_page_load
+    assert_scrolled_to 'build'
+
+    execute_script('window.scrollTo(0, 0)')
+    execute_script("window.dispatchEvent(new Event('focus'))")
+    # A scroll would come after a 10 ms timer and an animation frame.
+    scrolled_to =
+      evaluate_async_script('var done = arguments[0]; setTimeout(function() { done(window.scrollY); }, 300);')
+    assert_equal 0, scrolled_to
   end
 
   test 'Warnings update live while editing' do

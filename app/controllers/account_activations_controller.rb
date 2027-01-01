@@ -30,6 +30,9 @@ class AccountActivationsController < ApplicationController
   end
 
   # Process a local user account activation request (POST/PATCH).
+  # The user must choose a password here, not at signup. Anyone can sign up
+  # using someone else's email address, but only someone who can read its
+  # email can get here.
   # rubocop:disable-next Metrics/AbcSize, Metrics/MethodLength
   def update
     activation_params = params.permit(:email, :token)
@@ -41,6 +44,11 @@ class AccountActivationsController < ApplicationController
       activation_params[:email], activation_params[:token]
     )
     if user
+      unless new_password_valid?(user)
+        @token, @email = activation_params.values_at(:token, :email)
+        @user = user
+        return render 'edit'
+      end
       user.can_login_starting_at = Time.zone.now + LOCAL_LOGIN_COOLOFF_TIME
       user.activate # This saves our result
       flash[:success] = t('account_activations.activated') + ' ' +
@@ -58,6 +66,19 @@ class AccountActivationsController < ApplicationController
   end
 
   private
+
+  # Set the user's password to the submitted one, but don't save it yet.
+  # @return [Boolean] true iff the user is valid with that password
+  def new_password_valid?(user)
+    submitted = hash_param(:user)
+    user.password = submitted[:password].to_s
+    user.password_confirmation = submitted[:password_confirmation].to_s
+    return user.valid? if user.password.present?
+
+    # Rails ignores an empty password, so the user would be valid without one
+    user.errors.add(:password, t('password_resets.password_empty'))
+    false
+  end
 
   # Returns true iff token and email are present and match expected formats.
   def valid_activation_params?(token, email)

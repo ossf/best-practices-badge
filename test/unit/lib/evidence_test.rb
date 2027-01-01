@@ -266,6 +266,58 @@ class EvidenceTest < ActiveSupport::TestCase
     assert_equal 'the body', evidence.get_body(url)
   end
 
+  # Serve one raw HTTP response, and get its headers with a real connection:
+  # Net::HTTP itself is what reads bodies, and WebMock replaces it.
+  # @return [Hash, nil] what get_headers returned
+  # rubocop:disable-next Metrics/MethodLength
+  def headers_from_real_response(response)
+    server = TCPServer.new('127.0.0.1', 0)
+    client = TCPSocket.new('127.0.0.1', server.addr[1])
+    connection = server.accept
+    writer =
+      Thread.new do
+        connection.write(response)
+      rescue Errno::EPIPE, Errno::ECONNRESET
+        nil # The client stopped reading, as we hope it will
+      end
+    WebMock.disable!
+    evidence = Evidence.new(@project, resolver: ->(_h) { [IPAddr.new('1.1.1.1')] })
+    TCPSocket.stub(:open, client) { evidence.get_headers('http://www.example.org/large') }
+  ensure
+    WebMock.enable!
+    # Close the client first, so the writer stops before we close its end.
+    client&.close
+    writer&.join
+    [connection, server].compact.each(&:close)
+  end
+
+  # The server never sends the body it promises, so trying to read it would
+  # time out and return nil.
+  test 'get_headers does not read response bodies' do
+    headers = headers_from_real_response(
+      "HTTP/1.1 200 OK\r\nX-Example: yes\r\nContent-Length: 1000000\r\n\r\n"
+    )
+    assert_equal 'yes', headers['x-example']
+  end
+
+  test 'a redirect with a huge body is abandoned' do
+    size = Evidence::MAXREAD * 2
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    # It promises more than it sends, so reading all of it would time out.
+    headers = headers_from_real_response(
+      "HTTP/1.1 302 Found\r\nLocation: /next\r\nContent-Length: #{size * 2}\r\n\r\n" + ('x' * size)
+    )
+    assert_nil headers
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 4
+  end
+
+  test 'a redirect without a location gives no evidence' do
+    url = 'http://nowhere.example.com/'
+    evidence = Evidence.new(@project, resolver: ->(_h) { [IPAddr.new('1.1.1.1')] })
+    stub_request(:get, url).to_return(status: 302, body: 'moved')
+    assert_nil evidence.get_headers(url)
+  end
+
   # store_body: true stashes the body in the same request, so a following
   # get_body needs no second fetch (the point of the flag).
   test 'get_headers store_body true lets get_body reuse one request' do

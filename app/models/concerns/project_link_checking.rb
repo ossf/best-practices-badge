@@ -47,8 +47,11 @@ module ProjectLinkChecking
   LINK_ABORT_MIN_URLS = (ENV['BADGEAPP_LINK_ABORT_MIN_URLS'] || 20).to_i
   LINK_ABORT_PERCENT = (ENV['BADGEAPP_LINK_ABORT_PERCENT'] || 50).to_i
 
-  # Seconds to spend checking one project's URLs (or one warning's).
-  LINK_CHECK_MAX_DURATION = 30
+  # Seconds to spend checking one project's URLs (or one warning's). It must
+  # be well over the time for one site that never answers, which is
+  # LinkChecker's DEFAULT_TIMEOUT for each of its tries. Otherwise
+  # we'd never conclude that such a site's links, or any after them, are broken.
+  LINK_CHECK_MAX_DURATION = 90
   # The check after a save must keep saves fast: one short try per URL.
   LINK_CHECK_SAVE_TIMEOUT = 3
   LINK_CHECK_SAVE_MAX_DURATION = 10

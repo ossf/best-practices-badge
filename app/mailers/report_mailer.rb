@@ -178,9 +178,12 @@ class ReportMailer < ApplicationMailer
 
     @project = project
     user = User.find(project.user_id)
-    return if user.nil?
-    return unless user.email?
-    return if user.email.exclude?('@')
+    # If this raised an exception instead (e.g., because we can't decrypt the
+    # address), no one after this user would be reminded, today or any day.
+    unless user.deliverable_email?
+      Rails.logger.warn "No reminder sent: no usable email address for user #{user.id}"
+      return
+    end
 
     # Security: Only send reminders to users who have notifications enabled
     return unless user.notification_emails?

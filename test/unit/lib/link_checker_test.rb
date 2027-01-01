@@ -127,6 +127,25 @@ class LinkCheckerTest < ActiveSupport::TestCase
     assert_equal :fail, LinkChecker.new(retries: 0, timeout_result: :timeout).url_status(url)
   end
 
+  test 'after a host times out, its other links get only one try' do
+    dead = %w[a b].map { |page| "https://dead.example.org/#{page}" }
+    stubs = dead.map { |url| stub_request(:get, url).to_timeout }
+    error_url = 'https://busy.example.org/'
+    error_stub = stub_request(:get, error_url).to_return(status: 500)
+
+    checker = LinkChecker.new(resolver: ->(_host) { [IPAddr.new('1.1.1.1')] })
+    dead.each { |url| assert_equal :fail, checker.url_status(url) }
+    assert_requested stubs.first, times: LinkChecker::DEFAULT_RETRIES + 1
+    assert_requested stubs.last, times: 1
+    checker.url_status(error_url)
+    assert_requested error_stub, times: LinkChecker::DEFAULT_RETRIES + 1
+  end
+
+  test 'a dead site leaves time to check a project\'s other links' do
+    one_dead_site = (LinkChecker::DEFAULT_RETRIES + 1) * LinkChecker::DEFAULT_TIMEOUT
+    assert_operator Project::LINK_CHECK_MAX_DURATION, :>=, 2 * one_dead_site
+  end
+
   test 'failing to connect is inconclusive if it may be our network' do
     url = 'https://public.example.org/ipv6'
     ipv6_only = ->(_host) { [IPAddr.new('2606:4700::6812:19ef')] }
@@ -319,6 +338,33 @@ class LinkCheckerTest < ActiveSupport::TestCase
 
     checker = LinkChecker.new
     assert_equal :ok, checker.url_status(start_url)
+  end
+
+  test 'url_status follows redirects that need percent-encoding' do
+    {
+      "/\u00e9" => '/%C3%A9', "/\xE9".b => '/%E9', '/a b' => '/a%20b',
+      '/a|b' => '/a%7Cb', '/{a}' => '/%7Ba%7D', '/a%20b?c=%2f' => '/a%20b?c=%2f'
+    }.each do |location, path|
+      url = 'https://www.example.org/start'
+      SsrfFilter.stub(:get, redirect_then_ok(url, location, path)) do
+        assert_equal :ok, LinkChecker.new.url_status(url), location.inspect
+      end
+    end
+  end
+
+  # WebMock treats equivalent URLs alike, so use a fake SsrfFilter.get to see
+  # exactly what we request.
+  def redirect_then_ok(start, location, path)
+    lambda do |url, **_options, &block|
+      if url == start
+        response = Net::HTTPFound.new('1.1', '302', 'Found')
+        response['Location'] = location
+      else
+        assert_equal "https://www.example.org#{path}", url
+        response = Net::HTTPOK.new('1.1', '200', 'OK')
+      end
+      block.call(response)
+    end
   end
 
   # @return [Hash] WebMock options matching only the browser-like retry

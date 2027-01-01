@@ -17,13 +17,16 @@ class HowAccessRepoFilesDetective < Detective
   # Cannot override user input
   OVERRIDABLE_OUTPUTS = [].freeze
 
-  GITHUB_REPO = %r{https?://github.com/([\w\.-]*)/([\w\.-]*)(.git|/)?}
+  GITHUB_REPO = %r{\Ahttps?://github\.com/([\w\.-]*)/([\w\.-]*)}
   def analyze(_evidence, current)
     repo_url = current[:repo_url]
     return {} if repo_url.blank?
 
     github_match = repo_url.match(GITHUB_REPO)
-    github_match ? assemble_result("#{github_match[1]}/#{github_match[2]}") : {}
+    return {} unless github_match
+
+    # GitHub's API doesn't accept the ".git" that some URLs end with.
+    assemble_result("#{github_match[1]}/#{github_match[2].delete_suffix('.git')}")
   end
 
   def assemble_result(fullname)

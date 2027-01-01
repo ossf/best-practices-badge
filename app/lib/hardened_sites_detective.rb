@@ -104,6 +104,9 @@ class HardenedSitesDetective < Detective
   end
 
   # Internal method that does the inspection work for the 'analyze' method.
+  # If we couldn't get a page (e.g., its site is down or blocks bots), we
+  # don't know its headers, so it can't show that any are missing. We mustn't
+  # say "Unmet" because of that: it would override the user's answer.
   # rubocop:disable-next Metrics/MethodLength
   def report_on_check_urls(evidence, homepage_url, repo_url)
     results = {}
@@ -111,15 +114,15 @@ class HardenedSitesDetective < Detective
     # When that isn't true other criteria will catch it first.
     if homepage_url.present? && repo_url.present?
       urls = [homepage_url, repo_url].to_set
-      all_problems = problems_in_urls(evidence, urls)
-      results[:hardened_site_status] =
-        if all_problems.empty?
-          met_result(urls)
-        else
-          answer = unmet_missing_result
-          answer[:explanation] += all_problems.join(', ')
-          answer
-        end
+      fetched = urls.select { |url| evidence.get_headers(url) }
+      all_problems = problems_in_urls(evidence, fetched)
+      if all_problems.any?
+        answer = unmet_missing_result
+        answer[:explanation] += all_problems.join(', ')
+        results[:hardened_site_status] = answer
+      elsif fetched.size == urls.size
+        results[:hardened_site_status] = met_result(urls)
+      end
     end
     results
   end

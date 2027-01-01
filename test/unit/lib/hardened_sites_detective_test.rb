@@ -217,6 +217,27 @@ class HardenedSitesDetectiveTest < ActiveSupport::TestCase
                  result[:hardened_site_status][:explanation])
   end
 
+  test 'a page we could not get never changes the answer to Unmet' do
+    good = {
+      'content-security-policy' => "frame-ancestors 'none'",
+      'strict-transport-security' => 'max-age=31536000',
+      'x-content-type-options' => 'nosniff'
+    }
+    urls = { homepage_url: 'https://down.example.com/', repo_url: 'https://github.com/example/repo' }
+    repo_page = ->(headers) { { meta: headers, body_raw: nil, encoding: nil } }
+
+    # nil is how Evidence caches a failed fetch
+    cached = { urls[:homepage_url] => nil, urls[:repo_url] => repo_page.call(good) }
+    @evidence.instance_variable_set(:@cached_data, cached)
+    assert_equal({}, @detective.analyze(@evidence, urls))
+
+    # Headers missing from a page that we did get still count
+    cached[urls[:repo_url]] = repo_page.call({})
+    result = @detective.analyze(@evidence, urls)[:hardened_site_status]
+    assert_equal CriterionStatus::UNMET, result[:value]
+    assert_not_includes result[:explanation], urls[:homepage_url]
+  end
+
   test 'analyze returns empty when homepage_url missing' do
     result = @detective.analyze(
       @evidence,
