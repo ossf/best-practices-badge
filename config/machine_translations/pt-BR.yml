@@ -90,6 +90,12 @@ pt-BR:
     no_login_time: "(Nenhum horário anterior registrado.)"
     cannot_login_yet: Desculpe, você ainda não pode entrar. Como medida anti-spam, há um atraso após ativar uma conta local antes que você possa entrar.
     login_failed: Desculpe, essa tentativa de login não pôde ser concluída. Por favor, tente novamente.
+    auto_logged_out: Sua sessão foi encerrada automaticamente. Faça login para continuar.
+    csrf_failed_retry: O envio não foi concluído porque sua sessão mudou. Tente novamente.
+    resubmission_restored: Sua sessão foi encerrada antes que isto pudesse ser salvo. Preenchemos abaixo o que você digitou; revise e salve novamente.
+    resubmission_sensitive_dropped: A alteração do seu e-mail e/ou da sua senha não pôde ser restaurada aqui; se necessário, digite novamente em separado.
+    login_rate_limited: Muitos logins recentes nesta conta. Aguarde um minuto e tente novamente.
+    github_nickname_changed: Seu nome de usuário do GitHub mudou de %{old_nickname} para %{new_nickname}.
   unsubscribe:
     header: Cancelar inscrição
     description: Lamentamos que você não queira mais receber notificações. Se você tem certeza, por favor confirme sua solicitação de cancelamento de notificações.
@@ -305,7 +311,7 @@ pt-BR:
       more_non_whitespace: Deve ter pelo menos 15 caracteres não-espaços em branco.
     edit:
       edit_status: Editar Status do Selo do Projeto
-      repo_url_limits: Você só pode alterar seu repo_url se (1) forem mais de 180 dias desde a última alteração, ou (2) for apenas uma mudança entre http e https. Por favor, registre uma questão (com justificativa) se precisar alterá-lo antes.
+      repo_url_limits: Você só pode alterar seu repo_url se (1) tiverem se passado mais de 180 dias desde a última alteração, ou (2) for apenas uma troca entre http e https, ou (3) o GitHub confirmar que o repositório foi movido para lá (por exemplo, foi renomeado ou transferido). Abra uma issue (com a justificativa) se precisar alterá-lo antes disso.
       changed_since_html: Outro usuário fez uma alteração nesse registro desde que você acessou o formulário de edição. <br>Por favor, abra um novo <a href="%{edit_url}" target="_blank" rel="noopener">formulário de edição</a> para transferir suas alterações.
       successfully_updated: O projeto foi atualizado com sucesso.
       congrats_new: PARABÉNS por ganhar um selo %{new_badge_level}! Se ainda não o fez, por favor mostre o status do seu selo na página do projeto (veja o texto "como incorporá-lo" logo abaixo se você não souber como fazer isso).
@@ -339,8 +345,14 @@ pt-BR:
         divergent_detail: A automação determinou %{status}.%{justification_part}
         divergent_justification_part: " %{justification}"
         divergent_proposed_value: 'Sugestão da automação: %{proposed_value}'
+        proposals_ignored: 'Ignoramos algumas propostas nesta URL: %{fields}. Ignoramos uma proposta se o status dela não for válido, se ela não pertencer a esta seção ou se já houver uma justificativa diferente e a URL não a substituir.'
+        long_url: Esta URL tem mais de 2.000 caracteres. Nós aceitamos isso, mas alguns outros programas cortam URLs longas antes que cheguem até nós, portanto verifique se todas as propostas dela estão aqui. Caso não estejam, use várias URLs mais curtas.
       save_and_continue_tooltip: Executa automação para preencher valores desconhecidos
-      automation_hint_html: Você pode usar ferramentas e sistemas de IA para propor alterações por meio de uma URL simples, como <tt>https://%{badge_hostname}/%{app_locale}/projects/%{project_id}/choose/edit?osps_ac_01_01_status=Met&amp;osps_ac_01_01_justification=GitHub+enforced</tt>. Veja nosso <a href="%{automation_proposals_url}">sistema de propostas de automação</a> para saber como fazer isso.
+      automation_hint_html: Você pode usar ferramentas e sistemas de IA para propor alterações por meio de uma URL simples, como <tt>https://%{badge_hostname}/%{app_locale}/projects/%{project_id}/choose/edit?contribution_status=Met&amp;contribution_justification=See+https%3A%2F%2Fexample.org%2FCONTRIBUTING.md</tt>. Consulte nosso <a href="%{automation_proposals_url}">sistema de propostas de automação</a> para saber como fazer isso. Cada critério deve ter uma justificativa específica para este projeto e com hiperlink(s) para evidências publicamente visíveis e específicas do projeto (por exemplo, o arquivo, documento ou página que fundamenta a resposta), e não apenas uma conclusão declarada.
+      link_problems:
+        fail: 'Não conseguimos acessar %{total} dos seus links agora há pouco; verifique-os: %{urls}'
+        timeout: "%{total} dos seus links demoraram demais para responder agora há pouco, por isso não foi possível saber se funcionam; verifique-os: %{urls}"
+      submit_and_exit_tooltip: Salva e depois verifica os links deste formulário (ou TODOS os links do projeto, caso você não tenha alterado nada)
     show:
       section_selector: Seção
       edit: Editar
@@ -355,6 +367,7 @@ pt-BR:
       cdla_permissive_20_html: Estes dados estão disponíveis sob o <a href="https://cdla.dev/permissive-2-0/" >Community Data License Agreement – Permissive, Version 2.0 (CDLA-Permissive-2.0)</a>. Isso significa que um Destinatário de Dados pode compartilhar os Dados, com ou sem modificações, desde que o Destinatário de Dados disponibilize o texto deste acordo com os Dados compartilhados. Por favor, dê crédito a %{user} e aos contribuidores do selo de melhores práticas OpenSSF.<br><br>
       cc_by_3plus_html: Estes dados estão disponíveis sob a <a href="https://creativecommons.org/licenses/by/3.0/us" target="_blank" rel="noopener">licença Creative Commons Attribution versão 3.0 ou posterior (CC-BY-3.0+)</a>. Todos são livres para compartilhar e adaptar os dados, mas devem dar o crédito apropriado. Por favor, dê crédito a %{user} e aos contribuidores do selo de melhores práticas OpenSSF.<br><br>
       cc_by_3only_html: Estes dados estão disponíveis sob a <a href="https://creativecommons.org/licenses/by/3.0/us" target="_blank" rel="noopener">licença Creative Commons Attribution versão 3.0 (CC-BY-3.0)</a> conforme os <a href="https://www.linuxfoundation.org/terms" target="_blank" rel="noopener">termos de uso</a>. Todos são livres para compartilhar e adaptar os dados, mas devem dar o crédito apropriado. Por favor, dê crédito a %{user} e aos contribuidores do selo de melhores práticas OpenSSF.<br><br>
+      markdown_justification_note: Cada critério deve ter uma justificativa específica para este projeto e com hiperlink(s) para evidências publicamente visíveis e específicas do projeto (por exemplo, o arquivo, documento ou página que fundamenta a resposta), e não apenas uma conclusão declarada. Para propor respostas, consulte %{automation_proposals_url}
     form_early:
       badge_intro:
         description: Projetos que seguem as melhores práticas abaixo podem se autocertificar voluntariamente e mostrar que alcançaram um selo de melhores práticas da Open Source Security Foundation (OpenSSF).
@@ -418,6 +431,7 @@ pt-BR:
       entry_locale:
         description: Qual idioma é usado para a descrição e justificativas desta entrada de badge?
         details: Selecione o idioma usado para a descrição do projeto e o texto de justificativa dos critérios. Isso ajuda as ferramentas de tradução do navegador a identificarem corretamente o idioma deste conteúdo. A maioria dos projetos usa inglês.
+      broken_link: Link quebrado (com falha desde %{date})
     misc:
       in_javascript:
         collapse_all_title: Recolher todos os painéis
@@ -457,8 +471,8 @@ pt-BR:
       details: Detalhes
       url_required: URL obrigatória
       future_criterion: Critério futuro
-      url_required_warning: 'Aviso: URL obrigatória, mas nenhuma URL encontrada.'
-      justification_required_warning: 'Aviso: Requer justificativa mais extensa.'
+      url_required_warning: 'Aviso: é necessária uma URL, mas nenhuma URL foi encontrada. Se uma justificativa começar com "// ", todas as suas linhas serão ignoradas.'
+      justification_required_warning: 'Aviso: é necessária uma justificativa mais longa. Se uma justificativa começar com "// ", todas as suas linhas serão ignoradas.'
       in_development_warning_html: "<strong>Aviso!</strong> Este não é o sistema de produção; esta é uma camada de teste."
       close: Fechar
       obsolete_header_html: Estes são critérios que eram anteriormente exigidos, mas foram retirados da linha de base upstream. Eles são exibidos para referência e <em>não</em> são necessários para um badge.
@@ -671,6 +685,37 @@ pt-BR:
       Este é um aviso prévio de que o selo "%{old_level}" do seu projeto pode ser
       perdido quando os critérios atualizados entrarem em vigor.
       Por favor, revise a entrada do seu selo na seguinte URL:
+    subject_broken_links: Links quebrados detectados no registro do selo do projeto %{project_name}
+    broken_links_body_html: |-
+      <h1>Links quebrados em %{project_name}</h1>
+      <p>
+      Nossas verificações automáticas constataram que estes links no registro
+      do seu selo de Melhores Práticas OpenSSF para "%{project_name}", em
+      <a href="%{project_info_url}">%{project_info_url}</a>,
+      falharam repetidamente ao longo de vários dias. Ainda não
+      alteramos nada.
+      </p>
+    broken_links_body_text: |-
+      Nossas verificações automatizadas constataram que estes links na entrada do selo
+      de Melhores Práticas OpenSSF para "%{project_name}" em
+      %{project_info_url}
+      falharam repetidamente ao longo de vários dias. Ainda não alteramos
+      nada.
+    broken_link_item: "%{url} (usado em %{places}; falhando desde %{first_failed_on}; vamos marcá-lo como quebrado em %{deadline} ou depois)"
+    broken_links_after_html: |-
+      <p>
+      Se um link voltar a funcionar, ou se você substituí-lo, nada mais acontece.
+      Caso contrário, se o link estiver em uma justificativa, vamos marcá-lo como quebrado nela.
+      Se nenhum dos links dessa justificativa funcionar, também poderemos mudar esse
+      critério de Atendido para "?". No caso da URL da sua página inicial ou do repositório, vamos
+      mostrar um aviso de link quebrado ao lado dela; nunca alteramos essas URLs por conta própria.
+      </p>
+    broken_links_after_text: |-
+      Se um link voltar a funcionar, ou se você substituí-lo, nada mais acontece.
+      Caso contrário, se o link estiver em uma justificativa, vamos marcá-lo como quebrado nela.
+      Se nenhum dos links dessa justificativa funcionar, também poderemos mudar esse
+      critério de Atendido para "?". No caso da URL da sua página inicial ou do repositório, vamos
+      mostrar um aviso de link quebrado ao lado dela; nunca alteramos essas URLs por conta própria.
   user_mailer:
     account_activation:
       activate: Ativar
@@ -1469,6 +1514,7 @@ pt-BR:
       osi_approved: A licença %{license} é aprovada pela Open Source Initiative (OSI).
       osi_approved_repository: A licença %{license} para o conteúdo do repositório é aprovada pela Open Source Initiative (OSI).
       not_in_osi_list: Não foi encontrada a licença na lista da OSI.
+      not_oss: "%{license} não é uma licença de software de código aberto. Se essa não for a licença deste projeto, corrija o campo de licença."
     hardened_sites:
       all_headers_found: Encontrados todos os cabeçalhos de proteção de segurança necessários.
       headers_missing: 'Faltam cabeçalhos de proteção de segurança necessários: '
@@ -1504,3 +1550,4 @@ pt-BR:
   pagination:
     first: Primeira
     last: Última
+  rate_limited: Muitas tentativas recentes. Aguarde um pouco e tente novamente.

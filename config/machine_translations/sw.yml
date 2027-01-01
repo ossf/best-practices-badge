@@ -147,7 +147,7 @@ sw:
       more_non_whitespace: Lazima iwe na angalau herufi 15 zisizo za nafasi.
     edit:
       edit_status: Hariri Hali ya Nishani ya Mradi
-      repo_url_limits: Unaweza kubadilisha repo_url yako tu ikiwa ni (1) zaidi ya siku 180 tangu ilibadilishwa mwisho, au (2) ni kubadilisha tu kati ya http na https. Tafadhali wasilisha suala (na sababu) ikiwa unahitaji kuibadilisha mapema.
+      repo_url_limits: Unaweza kubadilisha repo_url yako tu ikiwa (1) zimepita zaidi ya siku 180 tangu ilipobadilishwa mara ya mwisho, au (2) ni kubadilisha tu kati ya http na https, au (3) GitHub inathibitisha kuwa hazina ilihamia huko (k.m., ilipewa jina jipya au ilihamishiwa kwa mwingine). Tafadhali wasilisha suala (pamoja na sababu) ikiwa unahitaji kuibadilisha mapema zaidi.
       changed_since_html: Mtumiaji mwingine amefanya mabadiliko kwa rekodi hiyo tangu ulifikiria fomu ya kuhariri. <br>Tafadhali fungua <a href="%{edit_url}" target="_blank" rel="noopener">fomu mpya ya kuhariri</a> ili kuhamisha mabadiliko yako.
       successfully_updated: Mradi umesasishwa kwa mafanikio.
       congrats_new: HONGERA kwa kupata nishani ya %{new_badge_level}! Ikiwa bado hujafanya hivyo, tafadhali onyesha hali ya nishani yako kwenye ukurasa wa mradi wako (angalia maandishi ya "jinsi ya kuipachika" hapa chini ikiwa hujui jinsi ya kufanya hivyo).
@@ -181,8 +181,14 @@ sw:
         divergent_detail: Otomatiki badala yake iliamua %{status}.%{justification_part}
         divergent_justification_part: " %{justification}"
         divergent_proposed_value: 'Otomatiki ilipendekeza: %{proposed_value}'
+        proposals_ignored: 'Tumepuuza baadhi ya mapendekezo katika URL hii: %{fields}. Tunapuuza pendekezo ikiwa hali yake si halali, ikiwa halimo katika sehemu hii, au ikiwa tayari kuna sababu tofauti na URL haiibatilishi.'
+        long_url: URL hii ina urefu wa zaidi ya herufi 2,000. Tunaikubali, lakini baadhi ya programu nyingine hukata URL ndefu kabla hazijatufikia, kwa hivyo hakikisha kuwa mapendekezo yake yote yapo hapa. Ikiwa hayapo, tumia URL kadhaa fupi zaidi.
       save_and_continue_tooltip: Inaendesha automation kujaza thamani zisizojulikana
-      automation_hint_html: Unaweza kutumia zana na mifumo ya AI kupendekeza mabadiliko kupitia URL rahisi, kama vile <tt>https://%{badge_hostname}/%{app_locale}/projects/%{project_id}/choose/edit?osps_ac_01_01_status=Met&amp;osps_ac_01_01_justification=GitHub+enforced</tt>. Angalia <a href="%{automation_proposals_url}">mfumo wetu wa mapendekezo ya otomatiki</a> kwa jinsi ya kufanya hivyo.
+      automation_hint_html: Unaweza kutumia zana na mifumo ya AI kupendekeza mabadiliko kupitia URL rahisi, kama vile <tt>https://%{badge_hostname}/%{app_locale}/projects/%{project_id}/choose/edit?contribution_status=Met&amp;contribution_justification=See+https%3A%2F%2Fexample.org%2FCONTRIBUTING.md</tt>. Tazama <a href="%{automation_proposals_url}">mfumo wetu wa mapendekezo ya kiotomatiki</a> ili ujue jinsi ya kufanya hivyo. Kila kigezo kinapaswa kuwa na sababu inayohusu mradi huu mahususi na iliyo na viungo vya ushahidi wa mradi unaoonekana hadharani (k.m., faili, hati, au ukurasa unaounga mkono jibu), si hitimisho lililotajwa tu.
+      link_problems:
+        fail: 'Hatukuweza kufikia viungo vyako %{total} sasa hivi; tafadhali vikague: %{urls}'
+        timeout: 'Viungo vyako %{total} vilichukua muda mrefu mno kujibu sasa hivi, kwa hivyo hatukuweza kubaini kama vinafanya kazi; tafadhali vikague: %{urls}'
+      submit_and_exit_tooltip: Huhifadhi, kisha hukagua viungo vilivyo kwenye fomu hii (au viungo VYOTE vya mradi ikiwa hujabadilisha chochote)
     show:
       section_selector: Sehemu
       edit: Hariri
@@ -197,6 +203,7 @@ sw:
       cdla_permissive_20_html: Data hii inapatikana chini ya <a href="https://cdla.dev/permissive-2-0/" >Community Data License Agreement – Permissive, Version 2.0 (CDLA-Permissive-2.0)</a>. Hii inamaanisha kuwa Mpokeaji wa Data anaweza kushiriki Data, na au bila marekebisho, mradi Mpokeaji wa Data anapatanisha maandishi ya mkataba huu na Data iliyoshirikiwa. Tafadhali tambua %{user} na wachangiaji wa nishani ya Mazoea Bora ya OpenSSF.<br><br>
       cc_by_3plus_html: Data hii inapatikana chini ya <a href="https://creativecommons.org/licenses/by/3.0/us" target="_blank" rel="noopener">Creative Commons Attribution version 3.0 au leseni ya baadaye (CC-BY-3.0+)</a>. Wote wanaweza kushiriki na kubadilisha data, lakini lazima watoe sifa sahihi. Tafadhali tambua %{user} na wachangiaji wa nishani ya Mazoea Bora ya OpenSSF.<br><br>
       cc_by_3only_html: Data hii inapatikana chini ya <a href="https://creativecommons.org/licenses/by/3.0/us" target="_blank" rel="noopener">Creative Commons Attribution version 3.0 license (CC-BY-3.0)</a> kwa mujibu wa <a href="https://www.linuxfoundation.org/terms" target="_blank" rel="noopener">masharti ya utumiaji</a>. Wote wanaweza kushiriki na kubadilisha data, lakini lazima watoe sifa sahihi. Tafadhali tambua %{user} na wachangiaji wa nishani ya Mazoea Bora ya OpenSSF.<br><br>
+      markdown_justification_note: Kila kigezo kinapaswa kuwa na sababu inayohusu mradi huu mahususi na iliyo na viungo vya ushahidi wa mradi unaoonekana hadharani (k.m., faili, hati, au ukurasa unaounga mkono jibu), si hitimisho lililotajwa tu. Ili kupendekeza majibu, tazama %{automation_proposals_url}
     form_early:
       badge_intro:
         description: Miradi inayofuata mazoea bora hapa chini inaweza kujihakikisha kwa hiari na kuonyesha kuwa wamepata nishani ya mazoea bora ya Open Source Security Foundation (OpenSSF).
@@ -260,6 +267,7 @@ sw:
       entry_locale:
         description: Ni lugha gani inayotumiwa kwa maelezo ya ingizo hili la nishani na sababu zake?
         details: Chagua lugha inayotumiwa kwa maelezo ya mradi na maandishi ya sababu za kigezo. Hii husaidia zana za tafsiri ya kivinjari kutambua lugha ya maudhui haya kwa usahihi. Miradi mingi hutumia Kiingereza.
+      broken_link: Kiungo kilichovunjika (kinashindwa tangu %{date})
     misc:
       in_javascript:
         collapse_all_title: Kunja paneli zote
@@ -299,8 +307,8 @@ sw:
       details: Maelezo
       url_required: URL inahitajika
       future_criterion: Kigezo cha baadaye
-      url_required_warning: 'Onyo: URL inahitajika, lakini hakuna URL iliyopatikana.'
-      justification_required_warning: 'Onyo: Inahitaji sababu ndefu zaidi.'
+      url_required_warning: 'Onyo: URL inahitajika, lakini hakuna URL iliyopatikana. Ikiwa sababu inaanza na "// ", mistari yake yote inapuuzwa.'
+      justification_required_warning: 'Onyo: Inahitaji sababu ndefu zaidi. Ikiwa sababu inaanza na "// ", mistari yake yote inapuuzwa.'
       in_development_warning_html: "<strong>Onyo!</strong> Hii si mfumo wa uzalishaji; hii ni kiwango cha majaribio."
       close: Funga
       obsolete_header_html: Hizi ni vigezo ambavyo vilikuwa vinahitajika hapo awali lakini vimeondolewa kutoka kwa msingi wa juu. Vinaonyeshwa kwa marejeleo na <em>havihitajiki</em> kwa beji.
@@ -508,6 +516,37 @@ sw:
       Hii ni taarifa ya awali kuwa nishani ya "%{old_level}" ya mradi wako inaweza
       kupotea wakati vigezo vilivyosasishwa vitakapoanza kutumika.
       Tafadhali kagua ingizo la nishani yako kwenye URL ifuatayo:
+    subject_broken_links: Viungo vilivyovunjika vimegunduliwa katika ingizo la nishani la %{project_name}
+    broken_links_body_html: |-
+      <h1>Viungo vilivyovunjika katika %{project_name}</h1>
+      <p>
+      Ukaguzi wetu wa kiotomatiki umegundua kuwa viungo hivi vilivyo katika
+      ingizo lako la nishani ya Mazoea Bora ya OpenSSF la "%{project_name}" kwenye
+      <a href="%{project_info_url}">%{project_info_url}</a>
+      vimeshindwa mara kwa mara kwa siku kadhaa. Bado hatujabadilisha
+      chochote.
+      </p>
+    broken_links_body_text: |-
+      Ukaguzi wetu wa kiotomatiki umegundua kuwa viungo hivi kwenye ingizo la
+      nishani yako ya Mazoea Bora ya OpenSSF la "%{project_name}" kwenye
+      %{project_info_url}
+      vimeshindwa mara kadhaa kwa siku kadhaa. Bado hatujabadilisha
+      chochote.
+    broken_link_item: "%{url} (kinatumika katika %{places}; kimekuwa kikishindwa tangu %{first_failed_on}; tutakiwekea alama kuwa kimeharibika tarehe %{deadline} au baadaye)"
+    broken_links_after_html: |-
+      <p>
+      Ikiwa kiungo kitafanya kazi tena, au ukikibadilisha, hakuna kitu kingine kitakachotokea.
+      Vinginevyo, kwa kiungo kilicho katika maelezo ya sababu, tutakiwekea alama hapo kuwa kimeharibika.
+      Ikiwa hakuna kiungo chochote cha maelezo hayo kinachofanya kazi, tunaweza pia kubadilisha
+      kigezo hicho kutoka Umetimizwa (Met) kuwa "?". Kwa URL ya ukurasa wako wa mwanzo au ya hazina yako, tutaonyesha
+      dokezo la kiungo kilichoharibika kando yake; kamwe hatuzibadilishi hizo sisi wenyewe.
+      </p>
+    broken_links_after_text: |-
+      Ikiwa kiungo kitafanya kazi tena, au ukikibadilisha, hakuna kitu kingine kitakachotokea.
+      Vinginevyo, kwa kiungo kilicho katika maelezo ya sababu, tutakiwekea alama hapo kuwa kimeharibika.
+      Ikiwa hakuna kiungo chochote cha maelezo hayo kinachofanya kazi, tunaweza pia kubadilisha
+      kigezo hicho kutoka Umetimizwa (Met) kuwa "?". Kwa URL ya ukurasa wako wa mwanzo au ya hazina yako, tutaonyesha
+      dokezo la kiungo kilichoharibika kando yake; kamwe hatuzibadilishi hizo sisi wenyewe.
   criteria:
     '0':
       description_good:
@@ -1265,6 +1304,7 @@ sw:
       osi_approved: Leseni ya %{license} imeidhinishwa na Open Source Initiative (OSI).
       osi_approved_repository: Leseni ya %{license} kwa maudhui ya hifadhi imeidhinishwa na Open Source Initiative (OSI).
       not_in_osi_list: Haikupata leseni katika orodha ya OSI.
+      not_oss: "%{license} si leseni ya programu huria. Ikiwa hii si leseni ya mradi huu, tafadhali sahihisha sehemu ya leseni."
     hardened_sites:
       all_headers_found: Kupata vichwa vyote vinavyohitajika vya kuimarisha usalama.
       headers_missing: 'Vichwa vinavyohitajika vya kuimarisha usalama havijumuishwa: '
@@ -1302,3 +1342,10 @@ sw:
     last: Mwisho
   sessions:
     login_failed: Samahani, jaribio hilo la kuingia halikuweza kukamilika. Tafadhali jaribu tena.
+    auto_logged_out: Uliondolewa kiotomatiki, tafadhali ingia tena ili uendelee.
+    csrf_failed_retry: Hilo halikufanikiwa kwa sababu kikao chako kilibadilika. Tafadhali jaribu tena.
+    resubmission_restored: Uliondolewa kabla hili halijahifadhiwa. Tumejaza uliyoandika hapa chini; yakague kisha uhifadhi tena.
+    resubmission_sensitive_dropped: Mabadiliko ya barua pepe na/au nywila yako hayakuweza kurejeshwa hapa; tafadhali yaingize tena kando ikihitajika.
+    login_rate_limited: Akaunti hii imeingiwa mara nyingi mno hivi karibuni. Tafadhali subiri dakika moja kisha ujaribu tena.
+    github_nickname_changed: Jina lako la mtumiaji la GitHub limebadilika kutoka %{old_nickname} hadi %{new_nickname}.
+  rate_limited: Majaribio mengi mno yamefanywa hivi karibuni. Tafadhali subiri kwa muda kisha ujaribu tena.

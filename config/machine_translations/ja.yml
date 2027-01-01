@@ -48,11 +48,18 @@ ja:
         divergent_detail: 自動化はその代わりに %{status} と判断しました。%{justification_part}
         divergent_justification_part: " %{justification}"
         divergent_proposed_value: '自動化の提案: %{proposed_value}'
+        proposals_ignored: このURL内の一部の提案を無視しました： %{fields}。ステータスが有効でない場合、このセクションに含まれていない場合、または既に別の正当な理由があってURLがそれを上書きしない場合、その提案は無視されます。
+        long_url: このURLは2,000文字を超えています。当サイトではこの長さのURLを受け付けますが、他のプログラムの中には、長いURLを当サイトに届く前に切り詰めてしまうものがあります。そのため、すべての提案がここに反映されているか確認してください。反映されていない場合は、より短い複数のURLに分けて使用してください。
       save_and_continue_tooltip: 自動化を実行して不明な値を入力します
-      automation_hint_html: ツールやAIシステムを使って、<tt>https://%{badge_hostname}/%{app_locale}/projects/%{project_id}/choose/edit?osps_ac_01_01_status=Met&amp;osps_ac_01_01_justification=GitHub+enforced</tt>のような簡単なURLで変更を提案できます。その方法については、<a href="%{automation_proposals_url}">自動化提案システム</a>をご覧ください。
+      automation_hint_html: ツールやAIシステムを使用して、<tt>https://%{badge_hostname}/%{app_locale}/projects/%{project_id}/choose/edit?contribution_status=Met&amp;contribution_justification=See+https%3A%2F%2Fexample.org%2FCONTRIBUTING.md</tt> のような単純なURLで変更を提案できます。その方法については、<a href="%{automation_proposals_url}">自動化提案システム</a>を参照してください。各基準には、そのプロジェクトに固有の正当な理由を記載する必要があります。結論を述べるだけではなく、一般に公開されているプロジェクト固有の根拠（回答を裏付けるファイル、文書、ページなど）へのハイパーリンクを含めてください。
+      link_problems:
+        fail: ただいま、%{total}件のリンクにアクセスできませんでした。ご確認ください： %{urls}
+        timeout: ただいま、%{total}件のリンクは応答に時間がかかりすぎたため、正常に機能するかどうか判断できませんでした。ご確認ください： %{urls}
+      submit_and_exit_tooltip: 保存した後、このフォーム上のリンクをチェックします（何も変更していない場合は、プロジェクトのすべてのリンクをチェックします）
     show:
       section_selector: セクション
       cdla_permissive_20_html: このデータは、<a href="https://cdla.dev/permissive-2-0/" >Community Data License Agreement – Permissive, Version 2.0 (CDLA-Permissive-2.0)</a>のもとで利用可能です。これは、データ受領者が、データ受領者がこの契約のテキストを共有データとともに利用可能にする限り、変更の有無にかかわらずデータを共有できることを意味します。%{user}およびOpenSSFベストプラクティスバッジのコントリビューターにクレジットを表示してください。<br><br>
+      markdown_justification_note: 各基準には、そのプロジェクトに固有の正当な理由を記載する必要があります。結論を述べるだけではなく、一般に公開されているプロジェクト固有の根拠（回答を裏付けるファイル、文書、ページなど）へのハイパーリンクを含めてください。回答を提案する方法については、%{automation_proposals_url} を参照してください。
     form_early:
       level:
         baseline-1: ベースラインレベル1
@@ -76,6 +83,7 @@ ja:
       entry_locale:
         description: このバッジエントリの説明と正当な理由にはどの言語を使用しますか？
         details: プロジェクトの概要と基準の正当な理由のテキストに使用されている言語を選択してください。これによりブラウザの翻訳ツールがこのコンテンツの言語を正しく識別できるようになります。ほとんどのプロジェクトは英語を使用します。
+      broken_link: リンク切れ（%{date}からアクセス失敗が継続）
     new:
       reminder_email_html: プロジェクトがバッジを取得しておらず、30日以上編集がない場合、リマインダーメールを送信します（いつでもリマインダーを無効にすることができます）。
       github_repo_label: GitHubリポジトリを選択してください（任意）
@@ -108,6 +116,36 @@ ja:
       これは、更新された基準が適用されると、プロジェクトの「%{old_level}」バッジが
       失われる可能性があることを事前にお知らせするものです。
       以下のURLでバッジのエントリーをご確認ください：
+    subject_broken_links: "%{project_name} のバッジエントリーでリンク切れが検出されました"
+    broken_links_body_html: |-
+      <h1>%{project_name} のリンク切れ</h1>
+      <p>
+      当サイトの自動チェックにより、
+      "%{project_name}" のOpenSSFベストプラクティス バッジエントリー
+      （<a href="%{project_info_url}">%{project_info_url}</a>）
+      にある以下のリンクが、数日間にわたり繰り返しアクセスに失敗していることが
+      判明しました。現時点では、まだ何も変更していません。
+      </p>
+    broken_links_body_text: |-
+      当サイトの自動チェックにより、
+      "%{project_name}" のOpenSSFベストプラクティス バッジエントリー
+      %{project_info_url}
+      にある以下のリンクが、数日間にわたり繰り返しアクセスに失敗していることが
+      判明しました。現時点では、まだ何も変更していません。
+    broken_link_item: "%{url}（使用箇所： %{places}、%{first_failed_on}からアクセス失敗が継続、%{deadline}以降にリンク切れとしてマークします）"
+    broken_links_after_html: |-
+      <p>
+      リンクが再び機能するようになるか、リンクを差し替えていただければ、それ以上の処理は行われません。
+      そうでない場合、正当な理由の中のリンクについては、その箇所でリンク切れとしてマークします。
+      その正当な理由に含まれるリンクがどれも機能しない場合は、該当する基準を
+      「適合」から「?」に変更することもあります。ホームページやリポジトリのURLについては、
+      その横にリンク切れの注記を表示します。これらのURL自体を当サイトが変更することはありません。
+      </p>
+    broken_links_after_text: |-
+      リンクが再び機能するようになった場合や、リンクを差し替えた場合は、それ以上何も起こりません。
+      そうでない場合、正当な理由の記述内にあるリンクについては、その箇所にリンク切れの印を付けます。
+      その記述内のリンクがどれも機能しない場合は、該当する基準を「適合」から「?」に変更することもあります。
+      ホームページやリポジトリのURLについては、その横にリンク切れの注記を表示します。これらのURLを当方で変更することはありません。
   criteria:
     baseline-1:
       osps_ac_01_01:
@@ -344,6 +382,7 @@ ja:
       osi_approved: "%{license} ライセンスは、オープンソース・イニシアチブ（OSI）によって承認されています。"
       osi_approved_repository: リポジトリの内容に対する %{license} ライセンスは、オープンソース・イニシアチブ（OSI）によって承認されています。
       not_in_osi_list: OSI リストにライセンスが見つかりませんでした。
+      not_oss: "%{license}はオープンソースソフトウェアライセンスではありません。これがこのプロジェクトのライセンスでない場合は、ライセンスのフィールドを修正してください。"
     hardened_sites:
       all_headers_found: 必要なセキュリティ強化ヘッダーがすべて見つかりました。
       headers_missing: 必要なセキュリティ強化ヘッダーがありません：
@@ -386,3 +425,10 @@ ja:
     last: 最後
   sessions:
     login_failed: 申し訳ございませんが、ログインを完了できませんでした。もう一度お試しください。
+    auto_logged_out: 自動的にログアウトされました。続行するにはログインしてください。
+    csrf_failed_retry: セッションが変わったため、送信できませんでした。もう一度お試しください。
+    resubmission_restored: 保存する前にログアウトされました。入力された内容を下に反映しましたので、確認してからもう一度保存してください。
+    resubmission_sensitive_dropped: メールアドレスやパスワードの変更は、ここでは復元できませんでした。必要に応じて、別途入力し直してください。
+    login_rate_limited: このアカウントへの最近のログイン回数が多すぎます。1分ほど待ってから、もう一度お試しください。
+    github_nickname_changed: GitHubのユーザー名が %{old_nickname} から %{new_nickname} に変更されました。
+  rate_limited: 最近の試行回数が多すぎます。しばらく待ってから、もう一度お試しください。

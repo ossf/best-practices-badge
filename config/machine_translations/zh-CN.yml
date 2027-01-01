@@ -48,11 +48,18 @@ zh-CN:
         divergent_detail: 自动化判断结果为 %{status}。%{justification_part}
         divergent_justification_part: " %{justification}"
         divergent_proposed_value: 自动化建议：%{proposed_value}
+        proposals_ignored: 我们忽略了此 URL 中的部分提议：%{fields}。在以下情况下，我们会忽略提议：其状态无效；它不属于本部分；或者已存在不同的理由，而该 URL 未指定覆盖它。
+        long_url: 此 URL 长度超过 2,000 个字符。我们可以接受，但其他一些程序会在长 URL 到达我们这里之前将其截断，因此请检查其中的所有提议是否都在这里。如果不是，请改用多个较短的 URL。
       save_and_continue_tooltip: 运行自动化以填充未知值
-      automation_hint_html: 您可以使用工具和AI系统通过简单的URL提交变更建议，例如 <tt>https://%{badge_hostname}/%{app_locale}/projects/%{project_id}/choose/edit?osps_ac_01_01_status=Met&amp;osps_ac_01_01_justification=GitHub+enforced</tt>。请参阅我们的<a href="%{automation_proposals_url}">自动化提案系统</a>，了解具体操作方法。
+      automation_hint_html: 您可以使用工具和人工智能系统，通过一个简单的 URL 来提议更改，例如 <tt>https://%{badge_hostname}/%{app_locale}/projects/%{project_id}/choose/edit?contribution_status=Met&amp;contribution_justification=See+https%3A%2F%2Fexample.org%2FCONTRIBUTING.md</tt>。具体操作方法请参阅我们的<a href="%{automation_proposals_url}">自动化提议系统</a>。每项条款都应有针对本项目的理由，并附上指向公开可见的、本项目特有证据（例如支持该回答的文件、文档或页面）的超链接，而不能只陈述结论。
+      link_problems:
+        fail: 我们刚才无法访问您的 %{total} 个链接；请检查这些链接：%{urls}
+        timeout: 您有 %{total} 个链接刚才响应时间过长，因此我们无法判断它们是否有效；请检查这些链接：%{urls}
+      submit_and_exit_tooltip: 保存，然后检查此表单中的链接（如果您未做任何更改，则检查该项目的所有链接）
     show:
       section_selector: 部分
       cdla_permissive_20_html: 该数据可在<a href="https://cdla.dev/permissive-2-0/" >社区数据许可协议 – 许可性，版本 2.0 (CDLA-Permissive-2.0)</a>下获取。这意味着数据接收方可以共享数据，无论是否经过修改，只要数据接收方在共享数据时提供本协议文本。请注明%{user}和OpenSSF最佳实践徽章贡献者。<br><br>
+      markdown_justification_note: 每项条款都应有针对本项目的理由，并附上指向公开可见的、本项目特有证据（例如支持该回答的文件、文档或页面）的超链接，而不能只陈述结论。要提议答案，请参阅 %{automation_proposals_url}
     form_early:
       level:
         baseline-1: 基准等级1
@@ -76,6 +83,7 @@ zh-CN:
       entry_locale:
         description: 此徽章条目的描述和理由使用什么语言？
         details: 选择项目描述和标准理由文本所使用的语言。这有助于浏览器翻译工具正确识别此内容的语言。大多数项目使用英语。
+      broken_link: 链接失效（自 %{date} 起访问失败）
     new:
       reminder_email_html: 如果您的项目尚未获得徽章且您已至少 30 天未进行任何编辑，我们将向您发送一封提醒邮件（如果您愿意，可以随时禁用提醒）。
       github_repo_label: 选择一个 GitHub 仓库（可选）
@@ -107,6 +115,36 @@ zh-CN:
     warned_level_message_no_date: |-
       这是一条提前通知：当更新的标准生效后，您项目的“%{old_level}”徽章可能会丢失。
       请访问以下URL查看您的徽章记录：
+    subject_broken_links: 在 %{project_name} 徽章条目中检测到失效链接
+    broken_links_body_html: |-
+      <h1>%{project_name} 中的失效链接</h1>
+      <p>
+      我们的自动检查发现，在您位于
+      <a href="%{project_info_url}">%{project_info_url}</a>
+      的“%{project_name}”OpenSSF 最佳实践徽章条目中，
+      以下链接在数天内多次访问失败。
+      我们尚未做任何更改。
+      </p>
+    broken_links_body_text: |-
+      我们的自动检查发现，在您位于
+      %{project_info_url}
+      的“%{project_name}”OpenSSF 最佳实践徽章条目中，
+      以下链接在数天内多次访问失败。
+      我们尚未做任何更改。
+    broken_link_item: "%{url}（用于 %{places}；自 %{first_failed_on} 起访问失败；我们将在 %{deadline} 当天或之后将其标记为失效）"
+    broken_links_after_html: |-
+      <p>
+      如果某个链接恢复正常，或者您将其替换，则不会有后续操作。
+      否则，对于理由中的链接，我们会在该理由中将其标记为失效。
+      如果某条理由中的链接全部无效，我们还可能将该条款从
+      “完成”改为“?”。对于您的项目主页或代码仓库 URL，
+      我们会在其旁边显示链接失效提示；我们绝不会自行更改这些 URL。
+      </p>
+    broken_links_after_text: |-
+      如果某个链接恢复正常，或者您替换了它，则不会有任何后续操作。
+      否则，对于理由说明中的链接，我们会在该处将其标记为失效。
+      如果该理由说明中的链接全部失效，我们还可能将对应条款从“完成”改为“?”。
+      对于您的主页或存储库 URL，我们会在其旁边显示链接失效的提示；我们绝不会自行更改这些 URL。
   criteria:
     baseline-1:
       osps_ac_01_01:
@@ -396,6 +434,7 @@ zh-CN:
       osi_approved: "%{license}许可证已获得开放源代码促进会（OSI）批准。"
       osi_approved_repository: 仓库内容的%{license}许可证已获得开放源代码促进会（OSI）批准。
       not_in_osi_list: 未在OSI列表中找到许可证。
+      not_oss: "%{license} 不是开源软件许可证。如果它不是本项目的许可证，请更正许可证字段。"
     hardened_sites:
       all_headers_found: 找到所有必需的安全强化标头。
       headers_missing: 缺少必需的安全强化标头：
@@ -436,3 +475,10 @@ zh-CN:
     last: 末页
   sessions:
     login_failed: 抱歉，此次登录尝试未能完成。请重试。
+    auto_logged_out: 您已被自动注销，请登录后继续。
+    csrf_failed_retry: 由于您的会话已发生变化，该操作未能成功。请重试。
+    resubmission_restored: 在此内容保存之前，您已被注销。我们已在下方填入您之前输入的内容；请检查后再次保存。
+    resubmission_sensitive_dropped: 您对电子邮件和/或密码的更改无法在此恢复；如有需要，请另行重新输入。
+    login_rate_limited: 此账户近期登录次数过多。请稍等一分钟后再试。
+    github_nickname_changed: 您的 GitHub 用户名已从 %{old_nickname} 更改为 %{new_nickname}。
+  rate_limited: 近期尝试次数过多。请稍候再试。

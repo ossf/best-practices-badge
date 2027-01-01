@@ -72,6 +72,12 @@ es:
     no_login_time: "(No hay registro de hora anterior.)"
     cannot_login_yet: "Lo sentimos, aún no puede iniciar sesión. Como medida contra el spam, hay una demora después de activar una cuenta local antes de que pueda iniciar sesión.\n\n"
     login_failed: Lo sentimos, no se pudo completar ese intento de inicio de sesión. Por favor, inténtelo de nuevo.
+    auto_logged_out: Su sesión se cerró automáticamente; por favor, inicie sesión para continuar.
+    csrf_failed_retry: La operación no se completó porque su sesión cambió. Por favor, inténtelo de nuevo.
+    resubmission_restored: Su sesión se cerró antes de que esto pudiera guardarse. Abajo hemos rellenado lo que usted escribió; revíselo y guárdelo de nuevo.
+    resubmission_sensitive_dropped: No se pudo restaurar aquí el cambio de su correo electrónico y/o contraseña; por favor, vuelva a introducirlo por separado si es necesario.
+    login_rate_limited: Demasiados inicios de sesión recientes en esta cuenta. Por favor, espere un minuto e inténtelo de nuevo.
+    github_nickname_changed: Su nombre de usuario de GitHub cambió de %{old_nickname} a %{new_nickname}.
   unsubscribe:
     header: Darse de baja
     description: Lamentamos que ya no desee recibir notificaciones. Si está seguro, por favor confirme su solicitud de cancelación de suscripción a las notificaciones.
@@ -271,7 +277,7 @@ es:
       more_non_whitespace: Debe tener al menos 15 caracteres sin espacios.
     edit:
       edit_status: Editar Estado de Insignia del Proyecto
-      repo_url_limits: Solo puede cambiar su repo_url si (1) han pasado más de 180 días desde que se cambió por última vez, o (2) es solo un cambio entre http y https. Por favor presente un issue (con justificación) si necesita cambiarlo antes.
+      repo_url_limits: Solo puede cambiar su repo_url si (1) han pasado más de 180 días desde el último cambio, o (2) se trata únicamente de un cambio entre http y https, o (3) GitHub confirma que el repositorio se trasladó allí (por ejemplo, se le cambió el nombre o se transfirió). Por favor, registre una incidencia (con su justificación) si necesita cambiarlo antes.
       changed_since_html: Otro usuario ha realizado un cambio en ese registro desde que accedió al formulario de edición. <br>Por favor abra un nuevo <a href="%{edit_url}" target="_blank" rel="noopener">formulario de edición</a> para transferir sus cambios.
       successfully_updated: El proyecto se actualizó exitosamente.
       congrats_new: ¡FELICITACIONES por obtener una insignia de nivel %{new_badge_level}! Si aún no lo ha hecho, por favor muestre el estado de su insignia en la página de su proyecto (consulte el texto "cómo incorporarla" justo debajo si no sabe cómo hacerlo).
@@ -305,8 +311,14 @@ es:
         divergent_detail: La automatización determinó en cambio %{status}.%{justification_part}
         divergent_justification_part: " %{justification}"
         divergent_proposed_value: 'Automatización sugerida: %{proposed_value}'
+        proposals_ignored: 'Hemos ignorado algunas propuestas de esta URL: %{fields}. Ignoramos una propuesta si su estado no es válido, si no pertenece a esta sección, o si ya existe una justificación diferente y la URL no indica que deba sustituirla.'
+        long_url: Esta URL tiene más de 2000 caracteres. La aceptamos, pero algunos otros programas cortan las URL largas antes de que nos lleguen, así que compruebe que todas sus propuestas estén aquí. Si no es así, use varias URL más cortas.
       save_and_continue_tooltip: Ejecuta la automatización para llenar valores desconocidos
-      automation_hint_html: Puede utilizar herramientas y sistemas de IA para proponer cambios a través de una URL simple, como <tt>https://%{badge_hostname}/%{app_locale}/projects/%{project_id}/choose/edit?osps_ac_01_01_status=Met&amp;osps_ac_01_01_justification=GitHub+enforced</tt>. Consulte nuestro <a href="%{automation_proposals_url}">sistema de propuestas de automatización</a> para saber cómo hacerlo.
+      automation_hint_html: Puede usar herramientas y sistemas de IA para proponer cambios mediante una URL sencilla, como <tt>https://%{badge_hostname}/%{app_locale}/projects/%{project_id}/choose/edit?contribution_status=Met&amp;contribution_justification=See+https%3A%2F%2Fexample.org%2FCONTRIBUTING.md</tt>. Consulte nuestro <a href="%{automation_proposals_url}">sistema de propuestas automatizadas</a> para saber cómo hacerlo. Cada criterio debería tener una justificación específica de este proyecto que incluya uno o más hipervínculos a evidencias públicamente visibles y propias del proyecto (por ejemplo, el archivo, documento o página que respalda la respuesta), no solo una conclusión afirmada.
+      link_problems:
+        fail: 'No pudimos acceder a %{total} de sus enlaces en este momento; por favor, revíselos: %{urls}'
+        timeout: "%{total} de sus enlaces tardaron demasiado en responder en este momento, por lo que no pudimos determinar si funcionan; por favor, revíselos: %{urls}"
+      submit_and_exit_tooltip: Guarda y luego comprueba los enlaces de este formulario (o TODOS los enlaces del proyecto si no ha cambiado nada)
     show:
       section_selector: Sección
       edit: Editar
@@ -321,6 +333,7 @@ es:
       cdla_permissive_20_html: Estos datos están disponibles bajo el <a href="https://cdla.dev/permissive-2-0/" >Acuerdo de Licencia de Datos de la Comunidad – Permisivo, Versión 2.0 (CDLA-Permissive-2.0)</a>. Esto significa que un Destinatario de Datos puede compartir los Datos, con o sin modificaciones, siempre que el Destinatario de Datos ponga a disposición el texto de este acuerdo con los Datos compartidos. Por favor, acredite a %{user} y a los colaboradores de la insignia de Mejores Prácticas de OpenSSF.<br><br>
       cc_by_3plus_html: Estos datos están disponibles bajo la <a href="https://creativecommons.org/licenses/by/3.0/us" target="_blank" rel="noopener">licencia Creative Commons Atribución versión 3.0 o posterior (CC-BY-3.0+)</a>. Todos pueden compartir y adaptar los datos, pero deben otorgar el crédito apropiado. Por favor, acredite a %{user} y a los colaboradores de la insignia de Mejores Prácticas de OpenSSF.<br><br>
       cc_by_3only_html: Estos datos están disponibles bajo la <a href="https://creativecommons.org/licenses/by/3.0/us" target="_blank" rel="noopener">licencia Creative Commons Atribución versión 3.0 (CC-BY-3.0)</a> según los <a href="https://www.linuxfoundation.org/terms" target="_blank" rel="noopener">términos de uso</a>. Todos pueden compartir y adaptar los datos, pero deben otorgar el crédito apropiado. Por favor, acredite a %{user} y a los colaboradores de la insignia de Mejores Prácticas de OpenSSF.<br><br>
+      markdown_justification_note: Cada criterio debería tener una justificación específica de este proyecto que incluya uno o más hipervínculos a evidencias públicamente visibles y propias del proyecto (por ejemplo, el archivo, documento o página que respalda la respuesta), no solo una conclusión afirmada. Para proponer respuestas, consulte %{automation_proposals_url}
     form_early:
       badge_intro:
         description: Los proyectos que siguen las mejores prácticas a continuación pueden autocertificarse voluntariamente y demostrar que han obtenido una insignia de mejores prácticas de Open Source Security Foundation (OpenSSF).
@@ -383,6 +396,7 @@ es:
       entry_locale:
         description: "¿Qué idioma se utiliza para la descripción y justificaciones de esta entrada de insignia?"
         details: Seleccione el idioma utilizado para la descripción del proyecto y el texto de justificación de criterios. Esto ayuda a las herramientas de traducción del navegador a identificar correctamente el idioma de este contenido. La mayoría de los proyectos utilizan inglés.
+      broken_link: Enlace roto (falla desde el %{date})
     misc:
       in_javascript:
         collapse_all_title: Contraer todos los paneles
@@ -422,8 +436,8 @@ es:
       details: Detalles
       url_required: URL requerida
       future_criterion: Criterio futuro
-      url_required_warning: 'Advertencia: Se requiere URL, pero no se encontró ninguna URL.'
-      justification_required_warning: 'Advertencia: Requiere justificación más extensa.'
+      url_required_warning: 'Advertencia: se requiere una URL, pero no se encontró ninguna. Si una justificación comienza con "// ", se ignoran todas sus líneas.'
+      justification_required_warning: 'Advertencia: se requiere una justificación más extensa. Si una justificación comienza con "// ", se ignoran todas sus líneas.'
       in_development_warning_html: "<strong>¡Advertencia!</strong> Este no es el sistema de producción; este es un nivel de prueba."
       close: Cerrar
       obsolete_header_html: Estos son criterios que antes eran obligatorios pero han sido retirados de la línea base original. Se muestran como referencia y <em>no</em> son obligatorios para obtener una insignia.
@@ -636,6 +650,37 @@ es:
       Este es un aviso previo de que la insignia "%{old_level}" de su proyecto
       podría perderse cuando entren en vigor los criterios actualizados.
       Por favor, revise la entrada de su insignia en la siguiente URL:
+    subject_broken_links: Se detectaron enlaces rotos en la entrada de la insignia de %{project_name}
+    broken_links_body_html: |-
+      <h1>Enlaces rotos en %{project_name}</h1>
+      <p>
+      Nuestras comprobaciones automáticas han detectado que estos enlaces de la
+      entrada de su insignia OpenSSF Best Practices para "%{project_name}" en
+      <a href="%{project_info_url}">%{project_info_url}</a>
+      han fallado repetidamente durante varios días. Todavía no hemos
+      cambiado nada.
+      </p>
+    broken_links_body_text: |-
+      Nuestras comprobaciones automáticas han detectado que estos enlaces de la
+      entrada de la insignia OpenSSF Best Practices correspondiente a "%{project_name}", en
+      %{project_info_url}
+      han fallado repetidamente durante varios días. Todavía no hemos
+      cambiado nada.
+    broken_link_item: "%{url} (usado en %{places}; falla desde %{first_failed_on}; lo marcaremos como roto a partir del %{deadline})"
+    broken_links_after_html: |-
+      <p>
+      Si un enlace vuelve a funcionar, o usted lo reemplaza, no ocurrirá nada más.
+      De lo contrario, si se trata de un enlace en una justificación, lo marcaremos allí como roto.
+      Si ninguno de los enlaces de esa justificación funciona, es posible que también cambiemos ese
+      criterio de Cumplido a "?". En el caso de la página principal o la URL del repositorio, mostraremos
+      una nota de enlace roto junto a ella; nunca las cambiamos nosotros mismos.
+      </p>
+    broken_links_after_text: |-
+      Si un enlace vuelve a funcionar, o usted lo reemplaza, no ocurrirá nada más.
+      De lo contrario, si se trata de un enlace en una justificación, lo marcaremos allí como roto.
+      Si ninguno de los enlaces de esa justificación funciona, es posible que también cambiemos ese
+      criterio de Cumplido a "?". En el caso de la página principal o la URL del repositorio, mostraremos
+      una nota de enlace roto junto a ella; nunca las cambiamos nosotros mismos.
   user_mailer:
     account_activation:
       before_html: |
@@ -1409,6 +1454,7 @@ es:
       osi_approved: La licencia %{license} está aprobada por la Open Source Initiative (OSI).
       osi_approved_repository: La licencia %{license} para el contenido del repositorio está aprobada por la Open Source Initiative (OSI).
       not_in_osi_list: No se encontró la licencia en la lista de OSI.
+      not_oss: "%{license} no es una licencia de software de código abierto. Si no es la licencia de este proyecto, corrija el campo de la licencia."
     hardened_sites:
       all_headers_found: Se encontraron todos los encabezados de endurecimiento de seguridad requeridos.
       headers_missing: 'Faltan encabezados de endurecimiento de seguridad requeridos: '
@@ -1444,3 +1490,4 @@ es:
   pagination:
     first: Primera
     last: Última
+  rate_limited: Demasiados intentos recientes. Por favor, espere un momento e inténtelo de nuevo.
