@@ -1468,6 +1468,15 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert_equal num + 1, ActionMailer::Base.deliveries.size
   end
 
+  test 'the history of a destroyed project has all its values' do
+    @project.update_columns(contribution_justification: 'Keep this')
+    log_in_as(@project.user)
+    delete "/en/projects/#{@project.id}", params: { deletion_rationale: 'The front page is not purple enough.' }
+    version = PaperTrail::Version.where(item_type: 'Project', item_id: @project.id, event: 'destroy').sole
+    assert_equal 'Keep this', version.object['contribution_justification']
+    assert_empty Project.column_names - version.object.keys
+  end
+
   test 'a failing link after a save shows a warning, and nothing else' do
     stub_link_check_dns
     broken_url = 'https://www.example.org/broken'

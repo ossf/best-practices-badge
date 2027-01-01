@@ -80,11 +80,13 @@ class ProjectsController < ApplicationController
   # NOTE: Rails 8+ automatically raises ActiveModel::MissingAttributeError when
   # code tries to access attributes that weren't included in SELECT queries.
   # Update needs all values: saving recalculates every level's percentage.
-  before_action :set_project_all_values, only: %i[update show_json]
+  # Destroy does too: PaperTrail saves only loaded values in the history, and
+  # that history is how we'd restore a project deleted by mistake.
+  before_action :set_project_all_values, only: %i[update show_json destroy]
   before_action :set_criteria_level, only: %i[show edit update]
   before_action :set_project_for_section, only: %i[show edit]
   before_action :set_project_for_limited_fields,
-                only: %i[delete_form destroy choose_edit choose_show]
+                only: %i[delete_form choose_edit choose_show]
   before_action :require_logged_in, only: :create
   # Runs BEFORE can_edit_else_redirect: that before_action's logged-out
   # PATCH branch reads project_params to diff against the current record
