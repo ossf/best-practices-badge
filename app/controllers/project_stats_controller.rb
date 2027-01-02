@@ -213,17 +213,6 @@ class ProjectStatsController < ApplicationController
     ACTIONS_CREATED_UPDATED.map { |action| "#{action}_since_yesterday".freeze }
                            .freeze
 
-  # Pre-computed field names for percent_earning (levels 0-2, always 100%)
-  # Level 0 uses "percent_ge_100", levels 1-2 use "percent_N_ge_100"
-  PERCENT_EARNING_FIELDS =
-    ProjectStat::BADGE_LEVELS.map do |level|
-      if level.zero?
-        'percent_ge_100'
-      else
-        "percent_#{level}_ge_100".freeze
-      end
-    end.freeze
-
   # Map each silver_and_gold field (levels 1-2, always 100%) to the
   # I18n key of its series name
   SILVER_GOLD_SERIES = {
@@ -255,6 +244,13 @@ class ProjectStatsController < ApplicationController
   )
 
   BASELINE_3_SERIES = baseline_series([[3, 50], [3, 75], [3, 90], [3, 100]])
+
+  # Every badge level (metal and baseline), always 100%
+  PERCENT_EARNING_SERIES = {
+    'percent_ge_100' => 'projects.form_early.level.0',
+    **SILVER_GOLD_SERIES,
+    **baseline_series([[1, 100], [2, 100], [3, 100]])
+  }.freeze
 
   # GET /project_stats/nontrivial_projects.json
   # Dataset of nontrivial project entries
@@ -533,30 +529,17 @@ class ProjectStatsController < ApplicationController
   end
 
   # GET /:locale/project_stats/percent_earning.json
-  # rubocop:disable Metrics/MethodLength, Metrics/AbcSize
+  # Percentage of all projects that have earned each badge level.
+  # Older records have null for levels we didn't record yet; we report
+  # those as 0 (via to_i), so every line covers all time.
+  # Note: The names of the datasets are translated
   def percent_earning
     cache_until_next_stat
-
-    # Retrieve just the data we need
-    stat_data = ProjectStat.select(
-      :created_at, :percent_ge_0,
-      :percent_ge_100, :percent_1_ge_100, :percent_2_ge_100
-    )
-    stat_data_len = stat_data.length
-
+    stats = ProjectStat.select(:percent_ge_0)
     dataset =
-      ProjectStat::BADGE_LEVELS.zip(PERCENT_EARNING_FIELDS).map do |level, field_name|
-        series_dataset =
-          stat_data.each_with_object(Hash.new(capacity: stat_data_len)) do |e, h|
-            h[e.created_at] =
-              e[field_name].to_i * 100.0 / e['percent_ge_0'].to_i
-          end.freeze
-        {
-          name: I18n.t("projects.form_early.level.#{level}"),
-           data: series_dataset
-        }
-      end.freeze
-
+      create_line_chart(PERCENT_EARNING_SERIES, stats) do |stat, field|
+        (stat[field].to_i * 100.0 / stat.percent_ge_0).round(2)
+      end
     render_json_fast dataset
   end
 
@@ -564,6 +547,8 @@ class ProjectStatsController < ApplicationController
   # @param series [Hash] Maps each field name to the I18n key of its series
   #   name, or to an array of that key and a suffix to append (may be nil)
   # @param stats [ActiveRecord::Relation, Class] The ProjectStat records to use
+  # @yield [stat, field] Optional; computes the value to chart from a record
+  #   and field name. By default we chart the field's value.
   # @return [Array<Hash>] The name and data of each series
   # rubocop: disable-next Metrics/MethodLength
   def create_line_chart(series, stats = ProjectStat)
@@ -576,7 +561,7 @@ class ProjectStatsController < ApplicationController
       # Add "field" to dataset
       active_dataset =
         stat_data.each_with_object(Hash.new(capacity: stat_data_len)) do |e, h|
-          h[e.created_at] = e[field]
+          h[e.created_at] = block_given? ? yield(e, field) : e[field]
         end.freeze
       dataset << {
         name: "#{I18n.t(name_key)}#{suffix}",
@@ -586,9 +571,7 @@ class ProjectStatsController < ApplicationController
     dataset.freeze
   end
 
-  # rubocop:enable Metrics/MethodLength, Metrics/AbcSize
   # GET /:locale/project_stats/user_statistics.json
-  # rubocop:disable Metrics/MethodLength, Metrics/AbcSize
   def user_statistics
     cache_until_next_stat
 

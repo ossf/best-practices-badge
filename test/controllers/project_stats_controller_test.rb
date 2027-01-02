@@ -291,9 +291,20 @@ class ProjectStatsControllerTest < ActionDispatch::IntegrationTest
 
   test 'Test /en/project_stats/percent_earning.json' do
     get percent_earning_project_stats_path
-    # Verify that we can parse the result as JSON
     contents = JSON.parse(@response.body)
-    assert_not contents.empty?
+    # Map each series name to its first and last percentages.
+    # The first record has no baseline data, so we must report that as 0.
+    times = ['2013-05-19 17:44:18 UTC', '2014-05-25 23:30:19 UTC']
+    actual = contents.to_h { |e| [e['name'], e['data'].values_at(*times)] }
+    expected = {
+      'Passing' => [10.0, 10.53],
+      'Silver' => [10.0, 10.53],
+      'Gold' => [5.0, 5.26],
+      'Baseline Level 1' => [0.0, 31.58],
+      'Baseline Level 2' => [0.0, 15.79],
+      'Baseline Level 3' => [0.0, 5.26]
+    }
+    assert_equal expected, actual
   end
 
   test 'Test /en/project_stats/user_statistics.json' do
