@@ -619,8 +619,11 @@ It works this way:
   field it's in (changed fields first), so the owner can fix a typo or a
   moved page. It's limited because the flash is stored in the session
   cookie, which can't exceed 4 KB.
-* The form also highlights every field with such a link, and says which of
+* The page also highlights every field with such a link, and says which of
   its links to check (e.g., "#2, #3"), counting every link that readers see.
+  "Submit (and exit)" redirects to that page, so it passes them in the URL:
+  `?link_problems=contribution_justification:2,3~homepage_url:1`. We don't use
+  the in-memory cache, because another dyno might answer the next request.
 
 The cost is up to 10 seconds added to a "Submit (and exit)" on a
 form with many URLs. The pre-check makes that less likely.

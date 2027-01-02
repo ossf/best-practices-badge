@@ -1570,7 +1570,7 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
         project: { contribution_justification: "See #{broken_url}" }
       }
     end
-    assert_redirected_to project_section_path(assigns(:project), 'passing')
+    assert_redirected_to project_section_path(assigns(:project), 'passing') + '?link_problems=contribution_justification:1'
     assert_includes flash[:warning], broken_url
     @project.reload
     assert_equal "See #{broken_url}", @project.contribution_justification
@@ -1714,6 +1714,56 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert_select '.alert-warning', /bad.example \(homepage_url\).*slow.example \(contribution\)/
     get "/en/projects/#{@project.id}/passing/edit"
     assert_select '.link-problem', 0
+  end
+
+  test 'Submit (and exit) highlights each field with a link that does not work, once' do
+    log_in_as(@project.user)
+    links = 'https://good.example https://slow.example https://bad.example'
+    save_with_bad_links({ homepage_url: 'https://bad.example', contribution_justification: links })
+    shown = response.location
+    assert shown.end_with?('/passing?link_problems=homepage_url:1~contribution_justification:2,3'), shown
+    Rails.cache.clear # Another dyno might answer
+    get shown
+    assert_select '.link-problem', 2
+    assert_select '.link-problem + #project_homepage_url'
+    assert_select '#contribution .link-problem + .justification-markdown'
+    assert_select '#contribution .link-problem', /Links to check: #2, #3\z/
+    assert_select '.alert-warning', /bad.example \(homepage_url\).*slow.example \(contribution\)/
+    get shown # Reloading doesn't show old problems
+    assert_response :success
+    assert_select '.link-problem, .alert-warning', 0
+  end
+
+  test 'link_problems in a URL can only highlight links' do
+    log_in_as(@project.user)
+    queries = %w([]=homepage_url:1 [a][b]=1 =~:~, =homepage_url =homepage_url:%3Cb%3E,-1,x,%0A1,12345 =%3Cb%3E:1)
+    queries.each do |query|
+      save_with_bad_links({ contribution_justification: 'https://bad.example/' })
+      get "/en/projects/#{@project.id}/passing?link_problems#{query}"
+      assert_response :success
+      assert_select '.alert-warning', 1
+      assert_select '.link-problem', 0
+    end
+  end
+
+  test 'a very long list of link problems is shortened' do
+    log_in_as(@project.user)
+    many = 'https://bad.example ' * 400
+    save_with_bad_links({ contribution_justification: many, test_justification: many, interact_justification: many })
+    assert_operator response.location.size, :<, 3100
+    follow_redirect!
+    assert_select '.link-problem', /#1, .*, #400\z/
+  end
+
+  test 'every language shows link problems after either button' do
+    log_in_as(@project.user)
+    I18n.available_locales.product([{}, { continue: 'Save' }]) do |locale, button|
+      save_with_bad_links({ contribution_justification: "https://bad.example/#{locale}#{button}" }, locale: locale, **button)
+      follow_redirect! if button.empty?
+      assert_response :success
+      assert_select '.alert-warning', /bad.example/
+      assert_select '#contribution .link-problem', /#1/
+    end
   end
 
   # Save with 20 links that don't work, and return the warning shown.
