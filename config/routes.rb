@@ -239,6 +239,12 @@ Rails.application.routes.draw do
     get 'project_stats/silver_and_gold.json', to: 'project_stats#silver_and_gold',
         as: 'silver_and_gold_project_stats',
         defaults: FORMAT_JSON
+    get 'project_stats/baseline.json', to: 'project_stats#baseline',
+        as: 'baseline_project_stats',
+        defaults: FORMAT_JSON
+    get 'project_stats/baseline_3.json', to: 'project_stats#baseline_3',
+        as: 'baseline_3_project_stats',
+        defaults: FORMAT_JSON
     get 'project_stats/percent_earning.json', to: 'project_stats#percent_earning',
         as: 'percent_earning_project_stats',
         defaults: FORMAT_JSON

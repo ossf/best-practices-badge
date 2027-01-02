@@ -48,7 +48,8 @@ class ProjectStatsController < ApplicationController
 
   ACTIONS_CREATED_UPDATED = %w[created updated].freeze
 
-  USER_STATS_LINE_CHART_FIELDS = %w[
+  # Map each user statistics field to the I18n key of its series name
+  USER_STATS_SERIES = %w[
     users
     github_users
     local_users
@@ -60,7 +61,7 @@ class ProjectStatsController < ApplicationController
     users_with_passing_projects
     users_with_silver_projects
     users_with_gold_projects
-  ].freeze
+  ].index_with { |field| "project_stats.index.#{field}".freeze }.freeze
 
   # Report the time we should cache, given seconds since midnight and
   # the fact that a log event will occur at "log_time". If the current
@@ -223,11 +224,37 @@ class ProjectStatsController < ApplicationController
       end
     end.freeze
 
-  # Pre-computed field names for silver_and_gold (levels 1-2, always 100%)
-  SILVER_GOLD_FIELDS = %w[percent_1_ge_100 percent_2_ge_100].freeze
+  # Map each silver_and_gold field (levels 1-2, always 100%) to the
+  # I18n key of its series name
+  SILVER_GOLD_SERIES = {
+    'percent_1_ge_100' => 'projects.form_early.level.1',
+    'percent_2_ge_100' => 'projects.form_early.level.2'
+  }.freeze
 
-  # Badge level identifiers for silver and gold as strings (for I18n lookups)
-  SILVER_GOLD_LEVELS = %w[1 2].freeze
+  # Map each baseline field to the I18n key of its series name, and a
+  # language-neutral suffix if it's for partial progress
+  # @param values [Array] The [level, percentage] pairs, in legend order
+  # @return [Hash] Series for create_line_chart
+  def self.baseline_series(values)
+    values.to_h do |level, percentage|
+      [
+        ProjectStat.baseline_percent_field_name(level, percentage).freeze,
+        [
+          "projects.form_early.level.baseline-#{level}".freeze,
+          (" >=#{percentage}%".freeze if percentage < 100)
+        ].freeze
+      ]
+    end.freeze
+  end
+  private_class_method :baseline_series
+
+  # We include partial progress to baseline-1 to show the extent of
+  # baseline use; viewers can click on a legend entry to hide its line.
+  BASELINE_SERIES = baseline_series(
+    [[1, 50], [1, 75], [1, 90], [1, 100], [2, 100], [3, 100]]
+  )
+
+  BASELINE_3_SERIES = baseline_series([[3, 50], [3, 75], [3, 90], [3, 100]])
 
   # GET /project_stats/nontrivial_projects.json
   # Dataset of nontrivial project entries
@@ -472,32 +499,39 @@ class ProjectStatsController < ApplicationController
   end
 
   # GET /:locale/project_stats/silver_and_gold.json
-  # rubocop:disable Metrics/MethodLength, Metrics/AbcSize
+  # Note: The names of the datasets are translated
   def silver_and_gold
     cache_until_next_stat
-
-    # Retrieve just the data we need
-    stat_data = ProjectStat.select(
-      :created_at, :percent_1_ge_100, :percent_2_ge_100
-    )
-    stat_data_len = stat_data.length
-
-    dataset =
-      SILVER_GOLD_LEVELS.zip(SILVER_GOLD_FIELDS).map do |level, field_name|
-        series_dataset =
-          stat_data.each_with_object(Hash.new(capacity: stat_data_len)) do |e, h|
-            h[e.created_at] = e[field_name]
-          end.freeze
-        {
-          name: I18n.t("projects.form_early.level.#{level}"),
-          data: series_dataset
-        }
-      end.freeze
-
-    render_json_fast dataset
+    render_json_fast create_line_chart(SILVER_GOLD_SERIES)
   end
 
-  # rubocop:enable Metrics/MethodLength, Metrics/AbcSize
+  # GET /:locale/project_stats/baseline.json
+  # Number of projects that have earned each baseline level, or have made
+  # significant progress towards baseline-1.
+  # Note: The names of the datasets are translated
+  def baseline
+    render_baseline_chart(BASELINE_SERIES)
+  end
+
+  # GET /:locale/project_stats/baseline_3.json
+  # Number of projects that have earned, or made significant progress
+  # towards, baseline-3.
+  # Note: The names of the datasets are translated
+  def baseline_3
+    render_baseline_chart(BASELINE_3_SERIES)
+  end
+
+  # Render the JSON for a chart of baseline fields.
+  # We added baseline long after we started recording statistics, so skip
+  # the older records (where these fields are null). That way the chart
+  # starts when baseline data first became available.
+  # @param series [Hash] The series, as created by baseline_series
+  def render_baseline_chart(series)
+    cache_until_next_stat
+    stats = ProjectStat.where.not(series.keys.first => nil)
+    render_json_fast create_line_chart(series, stats)
+  end
+
   # GET /:locale/project_stats/percent_earning.json
   # rubocop:disable Metrics/MethodLength, Metrics/AbcSize
   def percent_earning
@@ -525,25 +559,27 @@ class ProjectStatsController < ApplicationController
 
     render_json_fast dataset
   end
-  # @param fields [Array] Array of field names for chart creation
 
-  # Return JSON-formatted chart data with the given fields
+  # Return chart data, ready to convert to JSON, with one series per field
+  # @param series [Hash] Maps each field name to the I18n key of its series
+  #   name, or to an array of that key and a suffix to append (may be nil)
+  # @param stats [ActiveRecord::Relation, Class] The ProjectStat records to use
+  # @return [Array<Hash>] The name and data of each series
   # rubocop: disable-next Metrics/MethodLength
-  def create_line_chart(fields)
+  def create_line_chart(series, stats = ProjectStat)
     # Retrieve just the data we need
-    database_fields = [:created_at] + fields.map(&:to_sym)
-    stat_data = ProjectStat.select(*database_fields)
+    stat_data = stats.select(:created_at, *series.keys)
     stat_data_len = stat_data.length
 
     dataset = []
-    fields.each do |field|
+    series.each do |field, (name_key, suffix)|
       # Add "field" to dataset
       active_dataset =
         stat_data.each_with_object(Hash.new(capacity: stat_data_len)) do |e, h|
           h[e.created_at] = e[field]
         end.freeze
       dataset << {
-        name: I18n.t("project_stats.index.#{field}"),
+        name: "#{I18n.t(name_key)}#{suffix}",
         data: active_dataset
       }
     end
@@ -556,7 +592,7 @@ class ProjectStatsController < ApplicationController
   def user_statistics
     cache_until_next_stat
 
-    dataset = create_line_chart(USER_STATS_LINE_CHART_FIELDS)
+    dataset = create_line_chart(USER_STATS_SERIES)
 
     render_json_fast dataset
   end

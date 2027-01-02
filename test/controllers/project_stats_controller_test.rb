@@ -41,6 +41,10 @@ class ProjectStatsControllerTest < ActionDispatch::IntegrationTest
     get '/en/project_stats?type=uncommon'
     assert @response.body.include?('Daily badge entry activity')
     assert @response.body.include?('Percentage of projects earning badges')
+    assert @response.body.include?('Project progress towards baseline</h2>')
+    assert @response.body.include?('/en/project_stats/baseline.json')
+    assert @response.body.include?('Project progress towards baseline-3</h2>')
+    assert @response.body.include?('/en/project_stats/baseline_3.json')
   end
 
   # rubocop:disable-next Metrics/BlockLength
@@ -241,9 +245,48 @@ class ProjectStatsControllerTest < ActionDispatch::IntegrationTest
 
   test 'Test /en/project_stats/silver_and_gold.json' do
     get silver_and_gold_project_stats_path
-    # Verify that we can parse the result as JSON
     contents = JSON.parse(@response.body)
-    assert_not contents.empty?
+    assert_equal %w[Silver Gold], contents.pluck('name')
+    earned = contents.map { |e| e['data']['2013-05-19 17:44:18 UTC'] }
+    assert_equal [2, 1], earned
+  end
+
+  # Check a baseline chart's JSON, given each series name and its counts.
+  # Older records have no baseline data, so they must be omitted.
+  # A 0 is real data, so it must be kept.
+  def assert_baseline_chart(path, expected)
+    get path
+    assert_response :success
+    cache_control = @response.headers['Cache-Control']
+    assert_includes cache_control, 'max-age='
+    assert_includes cache_control, 'public'
+    times = ['2014-05-24 23:30:19 UTC', '2014-05-25 23:30:19 UTC']
+    contents = JSON.parse(@response.body)
+    assert_equal expected.keys, contents.pluck('name')
+    assert_equal expected.values.map { |e| times.zip(e).to_h },
+                 contents.pluck('data')
+  end
+
+  test 'Test /en/project_stats/baseline.json' do
+    assert_baseline_chart(
+      '/en/project_stats/baseline.json',
+      'Baseline Level 1 >=50%' => [9, 12],
+      'Baseline Level 1 >=75%' => [8, 10],
+      'Baseline Level 1 >=90%' => [7, 8],
+      'Baseline Level 1' => [5, 6],
+      'Baseline Level 2' => [3, 3],
+      'Baseline Level 3' => [0, 1]
+    )
+  end
+
+  test 'Test /en/project_stats/baseline_3.json' do
+    assert_baseline_chart(
+      '/en/project_stats/baseline_3.json',
+      'Baseline Level 3 >=50%' => [4, 7],
+      'Baseline Level 3 >=75%' => [3, 5],
+      'Baseline Level 3 >=90%' => [2, 4],
+      'Baseline Level 3' => [0, 1]
+    )
   end
 
   test 'Test /en/project_stats/percent_earning.json' do

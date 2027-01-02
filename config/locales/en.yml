@@ -408,6 +408,8 @@ en:
       projects_gold: Project progress towards gold
       projects_completed_silver_and_gold: Projects completing
         silver and gold
+      projects_baseline: Project progress towards baseline
+      projects_baseline_3: Project progress towards baseline-3
       percent_projects_earning_badges: Percentage of projects
         earning badges
       daily_activity: Daily badge entry activity
