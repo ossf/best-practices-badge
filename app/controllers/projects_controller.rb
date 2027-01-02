@@ -2411,8 +2411,9 @@ class ProjectsController < ApplicationController
       render :edit
     else
       # Clean save-and-exit: the only remaining redirect.
-      redirect_to project_section_path(@project, section, locale: params[:locale]),
-                  success: t('projects.edit.successfully_updated')
+      # Anything else we have to say matters more than this.
+      flash[:success] = t('projects.edit.successfully_updated') if flash.empty?
+      redirect_to project_section_path(@project, section, locale: params[:locale])
     end
   end
   # rubocop:enable Metrics/MethodLength, Metrics/AbcSize

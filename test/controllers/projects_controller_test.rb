@@ -1636,6 +1636,27 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert_equal ["#{@project.id}/0", "#{@project.id}/baseline-1"], forms.keys
   end
 
+  test 'Submit (and exit) says it saved only if there is nothing else to say' do
+    saved = 'Project was successfully updated.'
+    log_in_as(@perfect_passing_project.user)
+    save =
+      lambda do |**changes|
+        LinkChecker.stub(:new, ->(*) { raise StandardError, 'not checking links' }) do
+          patch "/en/projects/#{@perfect_passing_project.id}", params: { project: changes }
+        end
+        follow_redirect!
+      end
+    get "/en/projects/#{@perfect_passing_project.id}/passing/edit" # Shows "Logged in!"
+    save.call(name: 'New name')
+    assert_select '.alert-success', saved
+    save.call(interact_status: 'Unmet') # Loses the badge
+    assert_select '.alert-danger', /lost a badge/
+    assert_select '.alert-success', 0
+    save.call(interact_status: 'Met') # Regains it
+    assert_select '.alert-success', 1
+    assert_select '.alert-success', { text: saved, count: 0 }
+  end
+
   test 'a failing post-save link check does not fail the save' do
     log_in_as(@project.user)
     new_name = @project.name + '_linkcheck-failed'
