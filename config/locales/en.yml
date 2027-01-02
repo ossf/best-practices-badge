@@ -616,7 +616,7 @@ en:
         on your project page (see the "how to embed it" text just
         below if you don't know how to do that).
       lost_badge: Project has lost a badge.
-      link_problems:
+      problem_links:
         fail: "Links we couldn't reach just now: %{links}."
         timeout: "Links that took too long to answer just now: %{links}."
       new_owner: Owner id (a positive integer), change to change ownership

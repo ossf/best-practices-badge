@@ -64,7 +64,7 @@ module ProjectsHelper
   #   because languages' rules for plurals and ordinals differ.
   # @return [String]
   def link_problem_text(kind, links)
-    t(kind, scope: 'projects.edit.link_problems', links: links)
+    t(kind, scope: 'projects.edit.problem_links', links: links)
   end
 
   # @param links [Hash{Integer, String=>String}] number => URL
