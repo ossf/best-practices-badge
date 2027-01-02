@@ -86,6 +86,23 @@ class LoginTest < ApplicationSystemTestCase
     assert_equal login_path(locale: :en), current_path
   end
 
+  def log_in_with_password
+    visit login_path(locale: :en)
+    fill_in 'Email', with: @user.email
+    fill_in 'Password', with: 'password'
+    click_button 'Log in using custom account'
+    assert_text 'Logged in!'
+  end
+
+  test 'The edit form opens only panels with highlighted fields' do
+    log_in_with_password
+    # Propose an answer in a panel that normally starts closed
+    visit "/en/projects/#{@project.id}/passing/edit?repo_public_status=Met"
+    assert_selector '.can-collapse.collapsed' # Startup closed the other panels
+    assert_selector '#repo_public.highlight-automated'
+    assert_no_selector '.panel:has(#repo_public) .can-collapse.collapsed'
+  end
+
   # rubocop:disable-next Metrics/BlockLength
   test 'Can login and edit using custom account' do
     visit projects_path(locale: :en)
