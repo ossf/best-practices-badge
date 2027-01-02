@@ -222,6 +222,21 @@ module ProjectLinkChecking
     results.slice(:fail, :timeout).transform_values { |urls| urls.map { |url| locations[url].first } }
   end
 
+  # Find these URLs, so that we can show people where they are.
+  # @param fields [Array<Symbol>] look in these members of LINK_FIELDS
+  # @param urls [Array<String>]
+  # @return [Hash{String=>Array<Integer>}] field => which of the links that
+  #   readers see in it have those URLs, counting from 1
+  def link_numbers(fields, urls)
+    urls = urls.to_set { |url| LinkChecker.normalize_url(url) }
+    numbers =
+      fields.to_h do |field|
+        links = BASE_URL_FIELDS.include?(field) ? [self[field]] : LinkChecker.rendered_links(self[field])
+        [field.name, links.filter_map.with_index(1) { |link, i| i if urls.include?(LinkChecker.normalize_url(link)) }]
+      end
+    numbers.compact_blank
+  end
+
   # Edit justifications, usually to replace broken links, or homepage_url (if
   # field is "homepage_url", old must be its whole value). We make every edit
   # that we can, and save once, so the project gets at most one new version.

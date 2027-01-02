@@ -621,6 +621,7 @@ en:
           please check them: %{urls}"
         timeout: "%{total} of your links took too long to answer just now,
           so we couldn't tell if they work; please check them: %{urls}"
+      links_to_check: "Links to check: %{links}"
       new_owner: Owner id (a positive integer), change to change ownership
       new_owner_repeat: Repeated new owner id (to confirm an ownership change)
       current_owner: "Current owner ID:"

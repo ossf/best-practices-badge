@@ -316,6 +316,26 @@ class ProjectLinkCheckingTest < ActiveSupport::TestCase
     assert_nil @project.reload.pending_findings
   end
 
+  test 'link_numbers counts every link that readers see' do
+    bad = 'https://bad.example'
+    numbers =
+      lambda do |text|
+        @project.contribution_justification = text
+        @project.link_numbers([:contribution_justification], ["#{bad}/"])['contribution_justification']
+      end
+    assert_equal [2, 4], numbers.call("https://a.example #{bad} https://a.example [x](#{bad}#part)")
+    assert_equal [1], numbers.call("`https://code.example` ![x](https://a.example/x.png) #{bad}") # Those aren't links
+    # A broken-link marker is at the start or end, and has a link
+    marked = ['https://a.example', '2026-12-01']
+    assert_equal [2], numbers.call(LinkChecker.format_broken_suffix("https://a.example #{bad}", *marked))
+    assert_equal [3], numbers.call(LinkChecker.format_broken_prefix("https://a.example #{bad}", *marked))
+    assert_nil numbers.call('https://a.example')
+    assert_nil numbers.call(nil)
+
+    @project.homepage_url = bad
+    assert_equal({ 'homepage_url' => [1] }, @project.link_numbers(%i[repo_url homepage_url], [bad]))
+  end
+
   test 'which fields to check after a save' do
     all = ProjectLinkChecking::LINK_FIELDS
     # Browsers send '' for blank fields, so that isn't a change.

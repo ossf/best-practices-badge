@@ -560,7 +560,7 @@ function showHash() {
 
 // Open the panels with fields that the user should look at.
 function openHighlightedPanels() {
-  var $panels = $('.highlight-automated, .highlight-overridden')
+  var $panels = $('.highlight-automated, .highlight-overridden, .link-problem')
     .parents('.panel');
   $panels.find('.panel-collapse').addClass('in');
   $panels.find('.can-collapse').removeClass('collapsed')

@@ -197,6 +197,15 @@ tt, .alert, .justification-markdown, .discussion-markdown {
   }
 }
 
+// Red: after a save, a link in the field that follows this note didn't work
+.link-problem {
+  color: #a94442; // Bootstrap's "danger" text
+  font-weight: bold;
+  + * {
+    border: 2px solid #a94442;
+  }
+}
+
 // Icons for automation indicators
 .automation-icon, .override-icon {
   display: inline-block;

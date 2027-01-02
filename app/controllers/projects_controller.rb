@@ -2224,15 +2224,22 @@ class ProjectsController < ApplicationController
       criteria_level_to_internal(@criteria_level), continue: params[:continue].present?
     )
     problems = @project.check_links_after_save!(fields)
-    return if problems.empty?
-
-    update_flash[:warning] =
-      problems.map { |kind, links| broken_links_warning(kind, links, problems.size) }.join(' ')
+    report_link_problems(fields, problems) if problems.any?
   rescue StandardError => e
     Rails.logger.error("Post-save link check failed: #{e.class} #{e.message}")
     # The check mutates in-memory attributes; drop anything it did not
     # persist so later steps see only what is actually in the database.
     @project.reload
+  end
+
+  # Warn about these links, and highlight them; see link_problem_note.
+  # @param fields [Array<Symbol>] the fields we checked
+  # @param problems [Hash] from Project#check_links_after_save!
+  # @return [void]
+  def report_link_problems(fields, problems)
+    update_flash[:warning] =
+      problems.map { |kind, links| broken_links_warning(kind, links, problems.size) }.join(' ')
+    @link_problems = @project.link_numbers(fields, problems.values.flatten(1).map(&:last))
   end
 
   # Name only the first few links, shortened, and where each is. The flash

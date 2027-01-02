@@ -1689,6 +1689,33 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert_match(/We couldn't reach \d+ of your links.*broken/, warnings.last)
   end
 
+  # Save a form while links with "slow" or "bad" in them don't work.
+  def save_with_bad_links(changes, locale: 'en', **params)
+    checker = Object.new
+    checker.define_singleton_method(:url_status) { |url| { 'slow' => :timeout, 'bad' => :fail }.fetch(url[/slow|bad/], :ok) }
+    LinkChecker.stub(:new, ->(*) { checker }) do
+      patch "/#{locale}/projects/#{@project.id}/passing/edit", params: params.merge(project: changes)
+    end
+  end
+
+  test 'Save (and continue) highlights each field with a link that does not work' do
+    log_in_as(@project.user)
+    save_with_bad_links(
+      {
+        homepage_url: 'https://bad.example', test_justification: 'https://good.example',
+        contribution_justification: 'https://good.example https://slow.example https://bad.example'
+      }, continue: 'Save'
+    )
+    assert_response :success
+    assert_select '.link-problem', 2
+    assert_select '.link-problem + .form-group #project_homepage_url'
+    assert_select '#contribution .link-problem + .form-group textarea'
+    assert_select '#contribution .link-problem', /Links to check: #2, #3\z/
+    assert_select '.alert-warning', /bad.example \(homepage_url\).*slow.example \(contribution\)/
+    get "/en/projects/#{@project.id}/passing/edit"
+    assert_select '.link-problem', 0
+  end
+
   # Save with 20 links that don't work, and return the warning shown.
   # @param query [String] the end of every link
   # @param results [Array<Symbol>] the links' results, repeated as needed
