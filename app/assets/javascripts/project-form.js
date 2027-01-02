@@ -558,7 +558,9 @@ function showHash() {
   }
 }
 
-// Open the panels with fields that the user should look at.
+// Open the panels with fields that the user should look at. We intentionally
+// omit .highlight-divergent: automation only suggested something there and
+// changed nothing, so we don't ask the user to review it.
 function openHighlightedPanels() {
   var $panels = $('.highlight-automated, .highlight-overridden, .link-problem')
     .parents('.panel');
