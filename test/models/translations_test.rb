@@ -126,4 +126,45 @@ class TranslationsTest < ActiveSupport::TestCase
       assert_includes en_locale_names, loc
     end
   end
+
+  # Mismatches that are fine, because the code still supplies the variable
+  ALLOWED_EXTRA_VARIABLES =
+    %w[report_mailer.new_project_part3_html report_mailer.new_project_part3_text].freeze
+
+  # @param text [String]
+  # @return [Array<String>] names of the variables it uses, other than "count",
+  #   which I18n always has when it chooses a plural form
+  def variables(text)
+    text.scan(/%\{(\w+)\}/).flatten - ['count']
+  end
+
+  # Find translations using a variable that the English text doesn't.
+  # Showing one raises an exception unless the code supplies the variable.
+  # @param english [Hash{String=>Object}] key => text
+  # @param translations [Hash{String=>Object}] key => text
+  # @return [Hash{String=>Array<String>}] key => the extra variables
+  def extra_variables(english, translations)
+    both = english.keys.select { |key| english[key].is_a?(String) && translations[key].is_a?(String) }
+    (both - ALLOWED_EXTRA_VARIABLES)
+      .index_with { |key| variables(translations[key]) - variables(english[key]) }.compact_blank
+  end
+
+  # rubocop:disable-next Style/FormatStringToken
+  test 'extra_variables finds only variables the English text lacks' do
+    english = { 'a' => 'See %{links}', 'b' => '1 minute', 'c' => 'Hi %{name}' }
+    french = { 'a' => '%{total} : %{links}', 'b' => '%{count} minute', 'c' => 'Salut', 'old' => '%{x}' }
+    assert_equal({ 'a' => ['total'] }, extra_variables(english, french))
+  end
+
+  # This only warns, because we sometimes change English text intentionally,
+  # and it takes time to translate it again.
+  test 'Warn about translations with variables the English text lacks' do
+    all = I18n.backend.translations
+    I18n.available_locales.each do |locale|
+      assert all[locale].present?
+      extra_variables(all[:en], all[locale]).each do |key, names|
+        warn "\nWARNING: #{locale} #{key} uses #{names.join(', ')}, but English doesn't, so showing it may fail"
+      end
+    end
+  end
 end

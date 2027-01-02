@@ -1570,7 +1570,7 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
         project: { contribution_justification: "See #{broken_url}" }
       }
     end
-    assert_redirected_to project_section_path(assigns(:project), 'passing')
+    assert_redirected_to project_section_path(assigns(:project), 'passing') + '?link_problems=contribution_justification:1'
     assert_includes flash[:warning], broken_url
     @project.reload
     assert_equal "See #{broken_url}", @project.contribution_justification
@@ -1636,6 +1636,27 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert_equal ["#{@project.id}/0", "#{@project.id}/baseline-1"], forms.keys
   end
 
+  test 'Submit (and exit) says it saved only if there is nothing else to say' do
+    saved = 'Project was successfully updated.'
+    log_in_as(@perfect_passing_project.user)
+    save =
+      lambda do |**changes|
+        LinkChecker.stub(:new, ->(*) { raise StandardError, 'not checking links' }) do
+          patch "/en/projects/#{@perfect_passing_project.id}", params: { project: changes }
+        end
+        follow_redirect!
+      end
+    get "/en/projects/#{@perfect_passing_project.id}/passing/edit" # Shows "Logged in!"
+    save.call(name: 'New name')
+    assert_select '.alert-success', saved
+    save.call(interact_status: 'Unmet') # Loses the badge
+    assert_select '.alert-danger', /lost a badge/
+    assert_select '.alert-success', 0
+    save.call(interact_status: 'Met') # Regains it
+    assert_select '.alert-success', 1
+    assert_select '.alert-success', { text: saved, count: 0 }
+  end
+
   test 'a failing post-save link check does not fail the save' do
     log_in_as(@project.user)
     new_name = @project.name + '_linkcheck-failed'
@@ -1649,6 +1670,100 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert_redirected_to project_section_path(assigns(:project), 'passing')
     @project.reload
     assert_equal new_name, @project.name
+  end
+
+  test 'a save shows the warnings about both automation and links' do
+    log_in_as(@project.user)
+    checker = Object.new
+    checker.define_singleton_method(:url_status) { |_url| :fail }
+    LinkChecker.stub(:new, ->(*) { checker }) do
+      Chief.stub(:new, ->(*) { raise StandardError, 'boom' }) do
+        patch "/en/projects/#{@project.id}/passing/edit",
+              params: { project: { homepage_url: 'https://example.org/broken' } }
+      end
+    end
+    assert_response :success
+    warnings = css_select('.alert-warning').text.lines
+    assert_equal 2, warnings.size
+    assert_match(/analysis failed/, warnings.first)
+    assert_match(/We couldn't reach \d+ of your links.*broken/, warnings.last)
+  end
+
+  # Save a form while links with "slow" or "bad" in them don't work.
+  def save_with_bad_links(changes, locale: 'en', **params)
+    checker = Object.new
+    checker.define_singleton_method(:url_status) { |url| { 'slow' => :timeout, 'bad' => :fail }.fetch(url[/slow|bad/], :ok) }
+    LinkChecker.stub(:new, ->(*) { checker }) do
+      patch "/#{locale}/projects/#{@project.id}/passing/edit", params: params.merge(project: changes)
+    end
+  end
+
+  test 'Save (and continue) highlights each field with a link that does not work' do
+    log_in_as(@project.user)
+    save_with_bad_links(
+      {
+        homepage_url: 'https://bad.example', test_justification: 'https://good.example',
+        contribution_justification: 'https://good.example https://slow.example https://bad.example'
+      }, continue: 'Save'
+    )
+    assert_response :success
+    assert_select '.link-problem', 2
+    assert_select '.link-problem + .form-group #project_homepage_url'
+    assert_select '#contribution .link-problem + .form-group textarea'
+    assert_select '#contribution .link-problem', /Links to check: #2, #3\z/
+    assert_select '.alert-warning', /bad.example \(homepage_url\).*slow.example \(contribution\)/
+    get "/en/projects/#{@project.id}/passing/edit"
+    assert_select '.link-problem', 0
+  end
+
+  test 'Submit (and exit) highlights each field with a link that does not work, once' do
+    log_in_as(@project.user)
+    links = 'https://good.example https://slow.example https://bad.example'
+    save_with_bad_links({ homepage_url: 'https://bad.example', contribution_justification: links })
+    shown = response.location
+    assert shown.end_with?('/passing?link_problems=homepage_url:1~contribution_justification:2,3'), shown
+    Rails.cache.clear # Another dyno might answer
+    get shown
+    assert_select '.link-problem', 2
+    assert_select '.link-problem + #project_homepage_url'
+    assert_select '#contribution .link-problem + .justification-markdown'
+    assert_select '#contribution .link-problem', /Links to check: #2, #3\z/
+    assert_select '.alert-warning', /bad.example \(homepage_url\).*slow.example \(contribution\)/
+    get shown # Reloading doesn't show old problems
+    assert_response :success
+    assert_select '.link-problem, .alert-warning', 0
+  end
+
+  test 'link_problems in a URL can only highlight links' do
+    log_in_as(@project.user)
+    queries = %w([]=homepage_url:1 [a][b]=1 =~:~, =homepage_url =homepage_url:%3Cb%3E,-1,x,%0A1,12345 =%3Cb%3E:1)
+    queries.each do |query|
+      save_with_bad_links({ contribution_justification: 'https://bad.example/' })
+      get "/en/projects/#{@project.id}/passing?link_problems#{query}"
+      assert_response :success
+      assert_select '.alert-warning', 1
+      assert_select '.link-problem', 0
+    end
+  end
+
+  test 'a very long list of link problems is shortened' do
+    log_in_as(@project.user)
+    many = 'https://bad.example ' * 400
+    save_with_bad_links({ contribution_justification: many, test_justification: many, interact_justification: many })
+    assert_operator response.location.size, :<, 3100
+    follow_redirect!
+    assert_select '.link-problem', /#1, .*, #400\z/
+  end
+
+  test 'every language shows link problems after either button' do
+    log_in_as(@project.user)
+    I18n.available_locales.product([{}, { continue: 'Save' }]) do |locale, button|
+      save_with_bad_links({ contribution_justification: "https://bad.example/#{locale}#{button}" }, locale: locale, **button)
+      follow_redirect! if button.empty?
+      assert_response :success
+      assert_select '.alert-warning', /bad.example/
+      assert_select '#contribution .link-problem', /#1/
+    end
   end
 
   # Save with 20 links that don't work, and return the warning shown.
@@ -1665,6 +1780,7 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
             params: { project: { contribution_justification: links.join(' ') } }
     end
     assert_response :redirect
+    assert_operator cookies['_BadgeApp_session'].bytesize, :<, 2000 # Its limit is 4096
     flash[:warning]
   end
 
@@ -1681,7 +1797,7 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     warning = broken_links_warning_for('a' * 370, %i[fail timeout])
     assert_match(/\AWe couldn't reach \d+ of your links/, warning)
     assert_match(/ \d+ of your links took too long to answer/, warning)
-    assert_equal 2, warning.scan(' (contribution)').size
+    assert_equal 4, warning.scan(' (contribution)').size
   end
 
   # JSON escapes "&" as 6 bytes, so these need more room; show fewer.

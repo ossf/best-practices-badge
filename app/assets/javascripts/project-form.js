@@ -558,6 +558,18 @@ function showHash() {
   }
 }
 
+// Open the panels with fields that the user should look at. We intentionally
+// omit .highlight-divergent: automation only suggested something there and
+// changed nothing, so we don't ask the user to review it.
+function openHighlightedPanels() {
+  var $panels = $('.highlight-automated, .highlight-overridden, .link-problem')
+    .parents('.panel');
+  $panels.find('.panel-collapse').addClass('in');
+  $panels.find('.can-collapse').removeClass('collapsed')
+    .find('em.glyphicon').removeClass('glyphicon-chevron-down')
+    .addClass('glyphicon-chevron-up');
+}
+
 function getAllPanelsReady() {
   $('.can-collapse').addClass('clickable');
   $('.can-collapse').find('em.glyphicon').addClass('glyphicon-chevron-up');
@@ -579,6 +591,7 @@ function getAllPanelsReady() {
         .removeClass('glyphicon-chevron-up');
     }
   }
+  openHighlightedPanels(); // After the code above, which closes panels
   // Note: satisfaction-bullet colors are now set by setPanelSatisfactionLevel()
   // which is called after fillCriteriaResultHash() completes
 }

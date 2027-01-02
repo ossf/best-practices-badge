@@ -447,7 +447,7 @@ class ProjectsController < ApplicationController
 
     # Respond to different formats
     respond_to do |format|
-      format.html # Renders projects/show.html.erb (single template for all sections)
+      format.html { load_link_problems } # Then renders projects/show.html.erb
       format.md { render_markdown_format }
     end
   end
@@ -921,8 +921,10 @@ class ProjectsController < ApplicationController
 
   # Limits on the broken links named in a warning; see broken_links_warning.
   BROKEN_LINKS_SHOWN = 3
-  BROKEN_LINK_MAX_BYTES = 400
-  BROKEN_LINKS_MAX_JSON_BYTES = 1350
+  BROKEN_LINK_MAX_BYTES = 100
+  BROKEN_LINKS_MAX_JSON_BYTES = 600
+  # Most characters of them to put in a URL; see add_link_problems.
+  LINK_PROBLEMS_MAX_LENGTH = 3000
 
   # Database fields for HTML index display (performance optimization)
   HTML_INDEX_FIELDS = 'projects.id, projects.name, description, entry_locale, ' \
@@ -1713,6 +1715,11 @@ class ProjectsController < ApplicationController
     @chief_failed || @overridden_fields&.any? || params[:continue] ? flash.now : flash
   end
 
+  # Warn in this response, along with any warning it already has.
+  def add_warning_now(text)
+    flash.now[:warning] = [text, flash[:warning]].compact.join("\n")
+  end
+
   # Determines the current working level based on criteria level or badge level.
   # For baseline levels, returns the project's actual achieved baseline badge level
   # so that gains/losses are detected correctly (e.g., 'in_progress' -> 'baseline-2').
@@ -2219,10 +2226,7 @@ class ProjectsController < ApplicationController
       criteria_level_to_internal(@criteria_level), continue: params[:continue].present?
     )
     problems = @project.check_links_after_save!(fields)
-    return if problems.empty?
-
-    update_flash[:warning] =
-      problems.map { |kind, links| broken_links_warning(kind, links, problems.size) }.join(' ')
+    report_link_problems(fields, problems) if problems.any?
   rescue StandardError => e
     Rails.logger.error("Post-save link check failed: #{e.class} #{e.message}")
     # The check mutates in-memory attributes; drop anything it did not
@@ -2230,11 +2234,45 @@ class ProjectsController < ApplicationController
     @project.reload
   end
 
+  # Warn about these links, and highlight them; see link_problem_note.
+  # @param fields [Array<Symbol>] the fields we checked
+  # @param problems [Hash] from Project#check_links_after_save!
+  # @return [void]
+  def report_link_problems(fields, problems)
+    update_flash[:warning] =
+      problems.map { |kind, links| broken_links_warning(kind, links, problems.size) }.join(' ')
+    @link_problems = @project.link_numbers(fields, problems.values.flatten(1).map(&:last))
+  end
+
+  # Tell the page we redirect to which links to highlight, e.g.,
+  # ?link_problems=contribution_justification:1,4~homepage_url:1
+  # This needs no encoding. If it's too long, omit the last ones.
+  # @param path [String] a path without a query
+  # @return [String]
+  def add_link_problems(path)
+    return path if @link_problems.blank?
+
+    list = @link_problems.map { |field, numbers| "#{field}:#{numbers.join(',')}" }.join('~')
+    "#{path}?link_problems=#{list.truncate(LINK_PROBLEMS_MAX_LENGTH, separator: /[~,]/, omission: '')}"
+  end
+
+  # Undo add_link_problems. Anyone can write such a URL, so accept only
+  # numbers from it. Ignore it unless we're showing a warning, so reloading
+  # or sharing it doesn't show old problems, and the CDN never has them.
+  # @return [void]
+  def load_link_problems
+    return if flash[:warning].blank?
+
+    fields = params[:link_problems].to_s.split('~').map { |item| item.split(':', 2) }
+    @link_problems = fields.to_h { |field, numbers| [field, numbers.to_s.split(',').grep(/\A\d{1,4}\z/)] }.compact_blank
+  end
+
   # Name only the first few links, shortened, and where each is. The flash
   # is stored in the session cookie, and a cookie over 4 KB makes the request
   # fail. Each byte of JSON takes about 1.9 bytes of cookie, and JSON escapes
   # some characters (e.g., "&" takes 6 bytes), so limit the total size as
-  # JSON too. That leaves about 900 bytes of the cookie for everything else.
+  # JSON too. That leaves most of the cookie for everything else, and there's
+  # always room for at least one link.
   # @param kind [Symbol] :fail or :timeout
   # @param links [Array<Array>] from Project#check_links_after_save!
   # @param warnings [Integer] how many of these warnings share the space
@@ -2391,16 +2429,19 @@ class ProjectsController < ApplicationController
   # rubocop:disable-next Metrics/PerceivedComplexity, Metrics/CyclomaticComplexity
   def perform_html_redirect_after_save(section)
     if @chief_failed
-      flash.now[:warning] = t(
-        'projects.edit.automation.analysis_failed',
-        count: @chief_failed_fields&.size || 0,
-        fields: @chief_failed_fields&.join(', ') || ''
+      add_warning_now(
+        t(
+          'projects.edit.automation.analysis_failed',
+          count: @chief_failed_fields&.size || 0,
+          fields: @chief_failed_fields&.join(', ') || ''
+        )
       )
       render :edit
     elsif @overridden_fields&.any?
-      flash.now[:warning] =
+      add_warning_now(
         t('projects.edit.automation.chief_overrode', count: @overridden_fields.size) +
         "\n" + format_override_details
+      )
       Rails.logger.info( # integer IDs and field names only — no PII
         "Chief override: project=#{@project.id} user=#{current_user&.id} " \
         "fields=#{@overridden_fields.keys.join(',')}"
@@ -2411,8 +2452,9 @@ class ProjectsController < ApplicationController
       render :edit
     else
       # Clean save-and-exit: the only remaining redirect.
-      redirect_to project_section_path(@project, section, locale: params[:locale]),
-                  success: t('projects.edit.successfully_updated')
+      # Anything else we have to say matters more than this.
+      flash[:success] = t('projects.edit.successfully_updated') if flash.empty?
+      redirect_to add_link_problems(project_section_path(@project, section, locale: params[:locale]))
     end
   end
   # rubocop:enable Metrics/MethodLength, Metrics/AbcSize

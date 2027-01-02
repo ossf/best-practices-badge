@@ -86,6 +86,42 @@ class LoginTest < ApplicationSystemTestCase
     assert_equal login_path(locale: :en), current_path
   end
 
+  def log_in_with_password
+    visit login_path(locale: :en)
+    fill_in 'Email', with: @user.email
+    fill_in 'Password', with: 'password'
+    click_button 'Log in using custom account'
+    assert_text 'Logged in!'
+  end
+
+  test 'The edit form opens only panels with highlighted fields' do
+    log_in_with_password
+    # Propose an answer in a panel that normally starts closed
+    visit "/en/projects/#{@project.id}/passing/edit?repo_public_status=Met"
+    assert_selector '.can-collapse.collapsed' # Startup closed the other panels
+    assert_selector '#repo_public.highlight-automated'
+    assert_no_selector '.panel:has(#repo_public) .can-collapse.collapsed'
+  end
+
+  test 'Saving opens the panels with links that do not work' do
+    @project.update_columns(repo_public_justification: 'https://bad.example', repo_public_status: CriterionStatus::MET)
+    checker = Object.new
+    checker.define_singleton_method(:url_status) { |_url| :fail }
+    log_in_with_password
+    visit "/en/projects/#{@project.id}/passing/edit"
+    assert_selector '.panel:has(#repo_public) .can-collapse.collapsed'
+    find_by_id('toggle-expand-all-panels').click
+    LinkChecker.stub(:new, ->(*) { checker }) do
+      fill_in 'project_repo_public_justification', with: 'https://bad.example/1'
+      click_button('Save (and continue)', match: :first)
+      assert_selector '.can-collapse.collapsed' # Startup closed the other panels
+      assert_selector '#repo_public .link-problem', text: 'Links to check: #1'
+      fill_in 'project_repo_public_justification', with: 'https://bad.example/2'
+      click_button('Submit (and exit)', match: :first)
+      assert_selector '#repo_public .link-problem + .justification-markdown', text: 'https://bad.example/2'
+    end
+  end
+
   # rubocop:disable-next Metrics/BlockLength
   test 'Can login and edit using custom account' do
     visit projects_path(locale: :en)

@@ -21,9 +21,14 @@ td.license {
 td.project_name {
   word-wrap: break-word;
 }
-// Sample URLs have no spaces, so without this they overflow their panel.
-tt {
+// URLs have no spaces, so without this long ones go past the right edge.
+tt, .alert, .justification-markdown, .discussion-markdown {
   overflow-wrap: anywhere;
+}
+
+// A save can give several warnings, each on its own line.
+.alert-warning {
+  white-space: pre-line;
 }
 
 .criteria-desc {
@@ -189,6 +194,15 @@ tt {
 
   &:hover {
     background-color: #b8d4ee; // Slightly darker on hover
+  }
+}
+
+// Red: after a save, a link in the field that follows this note didn't work
+.link-problem {
+  color: #a94442; // Bootstrap's "danger" text
+  font-weight: bold;
+  + * {
+    border: 2px solid #a94442;
   }
 }
 

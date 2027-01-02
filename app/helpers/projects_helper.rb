@@ -47,6 +47,18 @@ module ProjectsHelper
     )
   end
 
+  # A note to put just before a field's input or text, if the check after a
+  # save found problems with its links. CSS highlights it and what follows it.
+  # @param field [Symbol] member of ProjectLinkChecking::LINK_FIELDS
+  # @return [ActiveSupport::SafeBuffer, nil] the note's HTML, nil if none
+  def link_problem_note(field)
+    numbers = @link_problems&.[](field.name)
+    return unless numbers
+
+    links = numbers.map { |number| "##{number}" }.join(', ')
+    tag.p("#{LinkChecker::BROKEN_LINK_EMOJI} #{t('projects.edit.links_to_check', links: links)}", class: 'link-problem')
+  end
+
   # Invoke markdown processor, which is in its own module.
   # @param content [String] the content to render as Markdown
   # @return [String] rendered HTML
