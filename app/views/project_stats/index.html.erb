@@ -89,6 +89,22 @@
 
 <br><br><br>
 
+<h2><%= t '.projects_baseline' %></h2>
+<%=
+  line_chart baseline_project_stats_path,
+    library: ProjectStatsHelper::DATE_CHART_OPTIONS
+%>
+
+<br><br><br>
+
+<h2><%= t '.projects_baseline_3' %></h2>
+<%=
+  line_chart baseline_3_project_stats_path,
+    library: ProjectStatsHelper::DATE_CHART_OPTIONS
+%>
+
+<br><br><br>
+
 <h2><%= t '.percent_projects_earning_badges' %></h2>
 <%=
   line_chart percent_earning_project_stats_path,

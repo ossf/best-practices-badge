@@ -139,6 +139,8 @@ six:
   created_since_yesterday: 0
   updated_since_yesterday: 0
 
+# Only the later records have baseline values, because we added baseline
+# long after we started recording statistics.
 seven:
   created_at: 2014-05-24 23:30:19
   percent_ge_0: 19
@@ -157,6 +159,15 @@ seven:
   percent_2_ge_75: 1
   percent_2_ge_90: 1
   percent_2_ge_100: 1
+  percent_baseline_1_ge_50: 9
+  percent_baseline_1_ge_75: 8
+  percent_baseline_1_ge_90: 7
+  percent_baseline_1_ge_100: 5
+  percent_baseline_2_ge_100: 3
+  percent_baseline_3_ge_50: 4
+  percent_baseline_3_ge_75: 3
+  percent_baseline_3_ge_90: 2
+  percent_baseline_3_ge_100: 0
   reminders_sent: 0
   reactivated_after_reminder: 0
   created_since_yesterday: 0
@@ -180,6 +191,15 @@ eight:
   percent_2_ge_75: 1
   percent_2_ge_90: 1
   percent_2_ge_100: 1
+  percent_baseline_1_ge_50: 12
+  percent_baseline_1_ge_75: 10
+  percent_baseline_1_ge_90: 8
+  percent_baseline_1_ge_100: 6
+  percent_baseline_2_ge_100: 3
+  percent_baseline_3_ge_50: 7
+  percent_baseline_3_ge_75: 5
+  percent_baseline_3_ge_90: 4
+  percent_baseline_3_ge_100: 1
   reminders_sent: 0
   reactivated_after_reminder: 0
   created_since_yesterday: 0
