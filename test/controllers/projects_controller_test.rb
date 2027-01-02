@@ -1672,6 +1672,23 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     assert_equal new_name, @project.name
   end
 
+  test 'a save shows the warnings about both automation and links' do
+    log_in_as(@project.user)
+    checker = Object.new
+    checker.define_singleton_method(:url_status) { |_url| :fail }
+    LinkChecker.stub(:new, ->(*) { checker }) do
+      Chief.stub(:new, ->(*) { raise StandardError, 'boom' }) do
+        patch "/en/projects/#{@project.id}/passing/edit",
+              params: { project: { homepage_url: 'https://example.org/broken' } }
+      end
+    end
+    assert_response :success
+    warnings = css_select('.alert-warning').text.lines
+    assert_equal 2, warnings.size
+    assert_match(/analysis failed/, warnings.first)
+    assert_match(/We couldn't reach \d+ of your links.*broken/, warnings.last)
+  end
+
   # Save with 20 links that don't work, and return the warning shown.
   # @param query [String] the end of every link
   # @param results [Array<Symbol>] the links' results, repeated as needed

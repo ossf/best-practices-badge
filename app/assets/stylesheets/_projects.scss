@@ -26,6 +26,11 @@ tt, .alert, .justification-markdown, .discussion-markdown {
   overflow-wrap: anywhere;
 }
 
+// A save can give several warnings, each on its own line.
+.alert-warning {
+  white-space: pre-line;
+}
+
 .criteria-desc {
 }
 

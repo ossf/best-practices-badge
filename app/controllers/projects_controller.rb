@@ -1713,6 +1713,11 @@ class ProjectsController < ApplicationController
     @chief_failed || @overridden_fields&.any? || params[:continue] ? flash.now : flash
   end
 
+  # Warn in this response, along with any warning it already has.
+  def add_warning_now(text)
+    flash.now[:warning] = [text, flash[:warning]].compact.join("\n")
+  end
+
   # Determines the current working level based on criteria level or badge level.
   # For baseline levels, returns the project's actual achieved baseline badge level
   # so that gains/losses are detected correctly (e.g., 'in_progress' -> 'baseline-2').
@@ -2391,16 +2396,19 @@ class ProjectsController < ApplicationController
   # rubocop:disable-next Metrics/PerceivedComplexity, Metrics/CyclomaticComplexity
   def perform_html_redirect_after_save(section)
     if @chief_failed
-      flash.now[:warning] = t(
-        'projects.edit.automation.analysis_failed',
-        count: @chief_failed_fields&.size || 0,
-        fields: @chief_failed_fields&.join(', ') || ''
+      add_warning_now(
+        t(
+          'projects.edit.automation.analysis_failed',
+          count: @chief_failed_fields&.size || 0,
+          fields: @chief_failed_fields&.join(', ') || ''
+        )
       )
       render :edit
     elsif @overridden_fields&.any?
-      flash.now[:warning] =
+      add_warning_now(
         t('projects.edit.automation.chief_overrode', count: @overridden_fields.size) +
         "\n" + format_override_details
+      )
       Rails.logger.info( # integer IDs and field names only — no PII
         "Chief override: project=#{@project.id} user=#{current_user&.id} " \
         "fields=#{@overridden_fields.keys.join(',')}"
