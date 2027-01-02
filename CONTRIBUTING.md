@@ -1131,7 +1131,7 @@ e.g., `git config core.symlinks true`.
 
 This project is led by the OpenSSF Best Practices Badge
 Technical Steering Committee (TSC).
-For current members, see [TSC.md](./TSC.md).
+For current members, see [TSC.md](./docs/TSC.md).
 The TSC is supported by a technical lead.
 
 The file [governance.md](docs/governance.md) describes our governance model
