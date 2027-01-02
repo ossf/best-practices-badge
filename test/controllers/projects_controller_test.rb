@@ -1703,6 +1703,7 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
             params: { project: { contribution_justification: links.join(' ') } }
     end
     assert_response :redirect
+    assert_operator cookies['_BadgeApp_session'].bytesize, :<, 2000 # Its limit is 4096
     flash[:warning]
   end
 
@@ -1719,7 +1720,7 @@ class ProjectsControllerTest < ActionDispatch::IntegrationTest
     warning = broken_links_warning_for('a' * 370, %i[fail timeout])
     assert_match(/\AWe couldn't reach \d+ of your links/, warning)
     assert_match(/ \d+ of your links took too long to answer/, warning)
-    assert_equal 2, warning.scan(' (contribution)').size
+    assert_equal 4, warning.scan(' (contribution)').size
   end
 
   # JSON escapes "&" as 6 bytes, so these need more room; show fewer.

@@ -921,8 +921,8 @@ class ProjectsController < ApplicationController
 
   # Limits on the broken links named in a warning; see broken_links_warning.
   BROKEN_LINKS_SHOWN = 3
-  BROKEN_LINK_MAX_BYTES = 400
-  BROKEN_LINKS_MAX_JSON_BYTES = 1350
+  BROKEN_LINK_MAX_BYTES = 100
+  BROKEN_LINKS_MAX_JSON_BYTES = 600
 
   # Database fields for HTML index display (performance optimization)
   HTML_INDEX_FIELDS = 'projects.id, projects.name, description, entry_locale, ' \
@@ -2239,7 +2239,8 @@ class ProjectsController < ApplicationController
   # is stored in the session cookie, and a cookie over 4 KB makes the request
   # fail. Each byte of JSON takes about 1.9 bytes of cookie, and JSON escapes
   # some characters (e.g., "&" takes 6 bytes), so limit the total size as
-  # JSON too. That leaves about 900 bytes of the cookie for everything else.
+  # JSON too. That leaves most of the cookie for everything else, and there's
+  # always room for at least one link.
   # @param kind [Symbol] :fail or :timeout
   # @param links [Array<Array>] from Project#check_links_after_save!
   # @param warnings [Integer] how many of these warnings share the space
